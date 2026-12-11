@@ -1,0 +1,4486 @@
+"""Rebirth desktop app - the whole jailbreak as a click-through wizard.
+
+Tkinter only, no extra dependencies. The terminal app and this one share the same
+catalogue, preflight checks, step text and exploit runners; this file adds the
+window, the device/target pickers, the ready check and the Next button.
+
+Nothing here reimplements an exploit. Commands still run through the step engine,
+their output is streamed into the window (and the log file), and fastbrick or
+firebreak get a real console window when they need to ask a question.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import webbrowser
+from typing import Dict, List, Optional
+
+from . import (
+    __app_name__,
+    __version__,
+    detect,
+    diagnostics,
+    downloads,
+    drivers,
+    preflight,
+    recovery,
+    ui,
+)
+from .catalog import CHECKERS, Device, FirmwareOption, all_devices, firmware_verdict, resolve
+from .methods import checkers as checkers_method
+from .queue import DeviceQueue, FAILED, PASSED, PENDING, RUNNING, SKIPPED
+from .runner import Stop
+from .session import FileSlot, Session, default_assets, fetch_slot, file_slots, slot_path
+from .state import JournalError, State, clean_serial
+
+try:
+    import tkinter as tk
+    from tkinter import filedialog, font as tkfont
+    from tkinter import messagebox, simpledialog, ttk
+except Exception:  # pragma: no cover - tkinter ships with python.org builds
+    tk = None
+
+
+# --------------------------------------------------------------------------- look
+BG = "#101217"
+RAIL = "#0b0d11"
+PANEL = "#191c24"
+PANEL_2 = "#222630"
+BORDER = "#2c313d"
+GHOST_HOVER = "#2b313d"
+TEXT = "#e7eaf1"
+MUTED = "#98a2b4"
+ACCENT = "#ff6b35"
+ACCENT_HOVER = "#ff8255"
+ACCENT_INK = "#171310"
+OK = "#46d99b"
+WARN = "#ffc857"
+BAD = "#ff6b6b"
+LINK = "#79c0ff"
+
+WINGET = {
+    "adb": "winget install --id Google.PlatformTools -e --accept-source-agreements --accept-package-agreements",
+    "fastboot": "winget install --id Google.PlatformTools -e --accept-source-agreements --accept-package-agreements",
+    "uv": "winget install --id astral-sh.uv -e --accept-source-agreements --accept-package-agreements",
+}
+
+STEP_SLOTS = {
+    "amonet": ("amonet",),
+    "bootroot": ("bootroot",),
+    "rom-files": ("rom", "gapps"),
+    "stock-file": ("stock",),
+    "pmos-files": ("pmos_backup", "pmos", "fireos"),
+    "pmos-undo-files": ("pmos_stock", "fireos"),
+    "pmos-backup": ("pmos_backup",),
+    "pmos-install": ("pmos",),
+}
+
+# Steps that fetch a file, so the only one that can use a Cancel button.
+DOWNLOAD_STEPS = {"amonet", "bootroot", "rom-files", "pmos-files", "pmos-undo-files", "fire-play"}
+
+
+def asset_path(name: str) -> str:
+    """Path to a bundled asset, also from inside the one-file PyInstaller exe.
+
+    PyInstaller unpacks the bundle into ``sys._MEIPASS``; a source run keeps the
+    files in ``rebirth/assets``. Missing files are not an error: the window then
+    keeps Tk's default icon instead of failing to start.
+    """
+    base = getattr(sys, "_MEIPASS", "")
+    if base:
+        candidate = os.path.join(base, "rebirth", "assets", name)
+        if os.path.exists(candidate):
+            return candidate
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", name)
+
+
+def step_needs_run(step) -> bool:
+    """True when clicking the primary button has work to do.
+
+    A read-only page with nothing to execute is a single click: Next marks it
+    read and moves on. Gated or confirmed pages still go through the step engine,
+    because the gate or the confirmation is the work.
+    """
+    if step.command is not None or step.prepare is not None:
+        return True
+    if step.gate is not None or step.confirm:
+        return True
+    return False
+
+
+def auto_action(step, done: bool) -> str:
+    """What unattended mode should do with this step.
+
+    advance: already done, just move on. read: a page with nothing to run.
+    run: safe to start. manual/confirm/console: stop and ask the person.
+    """
+    if done:
+        return "advance"
+    if getattr(step, "manual", False):
+        return "manual"
+    if step.confirm:
+        return "confirm"
+    if step.console:
+        return "console"
+    if step.command is None and step.prepare is None and step.gate is None:
+        return "read"
+    return "run"
+
+NEXT_STEPS = {
+    ("checkers", "rooted-stock"): [
+        "Fire OS is still Amazon's. Block updates before you reconnect Wi-Fi, or an OTA can undo this.",
+        "To use a normal launcher, install its APK, then disable the Amazon launcher. The XDA thread has the exact settings.",
+    ],
+    ("checkers", "lineageos"): [
+        "First boot takes several minutes; that is the runtime being built, not a hang.",
+        "Set the Show up like any Android 11 tablet. Play Store is there through MindTheGapps.",
+        "The verified pre-flash restore point is in the workspace: `rebirth restore-point --restore` brings Fire OS back.",
+    ],
+    ("checkers", "twrp-only"): [
+        "Fire OS is untouched. Hold Volume Up while applying power to boot TWRP.",
+        "Hold Volume Down while applying power for fastboot; MUTE + Volume Down + power gives the insecure preloader.",
+    ],
+    ("checkers", "restore-stock"): [
+        "The Show is back on Amazon's firmware. Reconnect it and set it up as usual.",
+    ],
+    ("biscuit", "fireos6"): [
+        "Root adb is live over USB; adb shell id -u returns 0.",
+        "Keep your adb key safe: anyone with it has root on the Dot.",
+    ],
+    ("biscuit", "fireos5"): [
+        "Fire OS 5.5.5.4 is installed with TWRP 3.7.0_9-bboe2.",
+        "Vol Up while applying power boots TWRP.",
+    ],
+    ("biscuit", "factory-reset"): [
+        "The Dot is erased and running rooted Fire OS 6 with TWRP available.",
+    ],
+    ("biscuit", "stock"): [
+        "The Dot is erased and back on Amazon's firmware, with the bootloader locked again.",
+    ],
+    ("biscuit", "postmarketos"): [
+        "The Dot runs postmarketOS: its settings page is http://<name>.local:8080.",
+        "Updates come over the network from that page; a new install zip is only needed for a fresh install.",
+        "Keep the biscuit-backup folder from the install: it is the only way back to Fire OS.",
+    ],
+    ("biscuit", "echomuse"): [
+        "emOS is installed; the EchoMuse controller in Home Assistant manages it from here.",
+        "Keep the echomuse-stock-boot-*.img the wizard downloaded: it restores the original boot image in about ten seconds.",
+        "Volume Up while applying power reaches TWRP; on amonet v1 it is Mute instead.",
+    ],
+    ("biscuit", "postmarketos-stock"): [
+        "The stock layout and Fire OS 6 are back. amonet and TWRP are still installed, so the Dot is still unlocked.",
+        "Run `rebirth unlock biscuit --option fireos6` if you want root adb again.",
+    ],
+    ("firetablet", "google-play"): [
+        "If Play still says the tablet is uncertified, give Google up to 24 hours, then recheck Play Store > Settings > About.",
+        "Fire OS 6 uses the legacy Android 7.1 Google stack. If the install/update test failed, run the Debloat target instead and use Fire Toolbox for Play.",
+        "Turn USB debugging off when you are done; ADB access is powerful.",
+        "Restore Amazon apps re-enables every package this plan disabled, including the updater.",
+    ],
+    ("firetablet", "debloat"): [
+        "The tablet stays on Fire OS with its bootloader locked; this is not root or a custom ROM.",
+        "Rebirth checks the home screen after each batch and automatically re-enables every changed package if it stops responding.",
+        "Restore Amazon apps undoes the package changes if an Amazon service is missed.",
+    ],
+    ("firetablet", "restore"): [
+        "Updates and telemetry are back on. Nothing was reinstalled, only re-enabled.",
+    ],
+    ("firetv", "debloat"): [
+        "Turn ADB debugging back off under Settings > My Fire TV > Developer Options.",
+        "If Fire OS protected the OTA client, block updates at the router instead.",
+        "A bootloader unlock exists for some 4K models, but it needs Linux and TWRP; it is not part of this build.",
+    ],
+    ("firetv", "restore"): [
+        "Ads, telemetry and updates are back on. Nothing was reinstalled, only re-enabled.",
+    ],
+}
+
+
+# --------------------------------------------------------------------------- widgets
+class ScrollFrame:
+    """A frame that scrolls inside a canvas, with the mouse wheel wired up.
+
+    Composition rather than subclassing keeps `import rebirth.gui` working even
+    on a Python without tkinter, so the launcher can print a useful message.
+    """
+
+    def __init__(self, master, bg=BG):
+        self.frame = tk.Frame(master, bg=bg)
+        self.canvas = tk.Canvas(self.frame, bg=bg, bd=0, highlightthickness=0)
+        self.bar = ttk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.bar.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.bar.pack(side="right", fill="y")
+        self._bar_packed = True
+        self.body = tk.Frame(self.canvas, bg=bg)
+        self._window = self.canvas.create_window((0, 0), window=self.body, anchor="nw")
+        self.body.bind("<Configure>", self._body_changed)
+        self.canvas.bind("<Configure>", self._canvas_changed)
+        self.canvas.bind_all("<MouseWheel>", self._wheel, add="+")
+        self.canvas.bind_all("<Button-4>", self._wheel_linux, add="+")
+        self.canvas.bind_all("<Button-5>", self._wheel_linux, add="+")
+
+    def pack(self, **kwargs):
+        self.frame.pack(**kwargs)
+
+    def _body_changed(self, event) -> None:
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        self._sync_bar()
+
+    def _canvas_changed(self, event) -> None:
+        self.canvas.itemconfigure(self._window, width=event.width)
+        self._sync_bar()
+
+    def _sync_bar(self) -> None:
+        """Only show the scrollbar when the page is actually taller than the view."""
+        try:
+            box = self.canvas.bbox("all")
+            if not box:
+                return
+            needed = (box[3] - box[1]) > self.canvas.winfo_height() + 2
+            if needed and not self._bar_packed:
+                self.bar.pack(side="right", fill="y")
+                self._bar_packed = True
+            elif not needed and self._bar_packed:
+                self.bar.pack_forget()
+                self._bar_packed = False
+        except tk.TclError:
+            pass
+
+    def _under_pointer(self, event) -> bool:
+        try:
+            if not self.frame.winfo_exists():
+                return False
+            widget = self.frame.winfo_containing(event.x_root, event.y_root)
+        except Exception:
+            return False
+        while widget is not None:
+            if widget is self.frame:
+                return True
+            widget = getattr(widget, "master", None)
+        return False
+
+    def _scroll(self, units: int) -> None:
+        try:
+            first, last = self.canvas.yview()
+        except tk.TclError:
+            return
+        if first <= 0.0 and last >= 1.0:
+            return
+        self.canvas.yview_scroll(units, "units")
+
+    def _wheel(self, event) -> None:
+        if not self._under_pointer(event):
+            return
+        delta = event.delta
+        if delta == 0:
+            return
+        self._scroll(-1 if delta > 0 else 1)
+
+    def _wheel_linux(self, event) -> None:
+        if not self._under_pointer(event):
+            return
+        self._scroll(-1 if event.num == 4 else 1)
+
+
+def _enable_dpi_awareness() -> None:
+    """Declare this process DPI-aware before any Tk window exists.
+
+    Without this, Windows renders the window at 96 DPI and bitmap-stretches it
+    on a scaled display: everything is blurry, and a 620-pixel minimum is
+    multiplied by the scale until it no longer fits a 768-pixel-tall laptop.
+    """
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+    except ImportError:
+        return
+    try:
+        # PER_MONITOR_AWARE_V2, Windows 10 1703 and later.
+        if ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            return
+    except (AttributeError, OSError, ValueError):
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PROCESS_PER_MONITOR_DPI_AWARE
+        return
+    except (AttributeError, OSError, ValueError):
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
+TIP_DELAY = 450
+
+
+class Tooltip:
+    """A short hover hint for one widget, shown in a single shared popup.
+
+    The popup is created on first use and reused, so moving the pointer across a
+    row of buttons never stacks windows. It appears after `delay` milliseconds,
+    sits just below the pointer, and is clamped to the screen edge. A click, a
+    leave, or the widget being destroyed withdraws it. Every Tk call is guarded,
+    because a page change can destroy the widget while the delay is pending.
+    """
+
+    _popup: Optional[tk.Toplevel] = None
+    _label: Optional[tk.Label] = None
+
+    def __init__(self, widget, text: str, delay: int = TIP_DELAY):
+        self.widget = widget
+        self.text = text
+        self.delay = delay
+        self._job = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+        widget.bind("<Destroy>", self._hide, add="+")
+
+    def _schedule(self, _event=None) -> None:
+        """Start the delay again from zero on every fresh hover."""
+        self._cancel()
+        try:
+            self._job = self.widget.after(self.delay, self._show)
+        except tk.TclError:
+            self._job = None
+
+    def _cancel(self) -> None:
+        if self._job is None:
+            return
+        try:
+            self.widget.after_cancel(self._job)
+        except tk.TclError:
+            pass
+        self._job = None
+
+    def _show(self) -> None:
+        self._job = None
+        if not self.text:
+            return
+        try:
+            if not self.widget.winfo_exists():
+                return
+            x = self.widget.winfo_pointerx() + 14
+            y = self.widget.winfo_pointery() + 18
+            screen_width = self.widget.winfo_screenwidth()
+            screen_height = self.widget.winfo_screenheight()
+        except tk.TclError:
+            return
+
+        popup = Tooltip._popup
+        label = Tooltip._label
+        try:
+            if popup is None or not popup.winfo_exists():
+                popup = tk.Toplevel(self.widget)
+                popup.wm_overrideredirect(True)
+                popup.configure(bg=BORDER)
+                label = tk.Label(
+                    popup,
+                    text="",
+                    bg=PANEL_2,
+                    fg=TEXT,
+                    font=("Segoe UI", 9),
+                    justify="left",
+                    wraplength=420,
+                    padx=10,
+                    pady=6,
+                )
+                label.pack(padx=1, pady=1)
+                Tooltip._popup = popup
+                Tooltip._label = label
+            label.configure(text=self.text)
+            width = label.winfo_reqwidth()
+            height = label.winfo_reqheight()
+            x = max(4, min(x, screen_width - width - 8))
+            y = max(4, min(y, screen_height - height - 8))
+            popup.geometry("+%d+%d" % (x, y))
+            popup.deiconify()
+            popup.lift()
+        except tk.TclError:
+            return
+
+    def _hide(self, _event=None) -> None:
+        self._cancel()
+        popup = Tooltip._popup
+        if popup is None:
+            return
+        try:
+            popup.withdraw()
+        except tk.TclError:
+            pass
+
+
+class RebirthApp:
+    """The desktop wizard: one window, one page per stage of a plan."""
+
+    def __init__(
+        self,
+        device: Optional[Device] = None,
+        option: Optional[FirmwareOption] = None,
+        assets: Optional[str] = None,
+    ):
+        if tk is None:
+            raise RuntimeError("tkinter is not available")
+        _enable_dpi_awareness()
+        self.root = tk.Tk()
+        self.root.title("%s %s  -  Amazon device unlock" % (__app_name__, __version__))
+        self.root.configure(bg=BG)
+        self._set_window_icon()
+        self.auto_var = tk.BooleanVar(master=self.root, value=True)
+        self.scale = self._apply_dpi()
+        # The layout is designed at 900x520; scale that minimum with the display
+        # so it still fits a 1366x768 laptop at 125% (where it becomes 1125x650).
+        min_width = int(900 * self.scale)
+        min_height = int(520 * self.scale)
+        self.root.minsize(min_width, min_height)
+
+        self._pick_fonts()
+        self._style()
+
+        work_x, work_y, work_w, work_h = self._work_area()
+        width = min(int(1180 * self.scale), max(min_width, work_w - 80))
+        height = min(int(800 * self.scale), max(min_height, work_h - 80))
+        x = work_x + max(8, (work_w - width) // 2)
+        y = work_y + max(8, (work_h - height) // 3)
+        self.root.geometry("%dx%d+%d+%d" % (width, height, x, y))
+
+        self.state = State()
+        self.assets = os.path.abspath(assets or default_assets())
+        os.makedirs(self.assets, exist_ok=True)
+
+        self.device = device
+        self.option = option
+        self.session: Optional[Session] = None
+        self.slots: List[FileSlot] = []
+        self.files: Dict[str, str] = {}
+
+        # A queue is built before it starts. Entries get their serial at the
+        # cable-swap screen; queue_mode is true only while that sequence runs.
+        self.device_queue = DeviceQueue()
+        self.queue_mode = False
+        self.queue_index = 0
+        self.queue_serial = ""
+        self.queue_transition = False
+
+        self.index = 0
+        self.busy = False
+        self.cancel_event = threading.Event()
+        self.closing = False
+        self.finished_recorded = False
+
+        # Unattended running and the live "still working" spinner. `manual`
+        # steps pause the run; everything else is advanced automatically.
+        self.auto_run = False
+        self.auto_advance = True
+        self._resume_auto = False
+        self._advance_job = None
+        self._auto_job = None
+        self._spin_job = None
+        self._spin_angle = 0
+        self._busy_since = 0.0
+        self._busy_label = "Working"
+        self.spinner = None
+        self._spin_arc = None
+        self.attention_box = None
+        self.auto_check = None
+        self.runall_btn = None
+
+        self.screen = ""
+        self.log: Optional[tk.Text] = None
+        self.log_empty = True
+        self.primary: Optional[tk.Button] = None
+        self.back_btn: Optional[tk.Button] = None
+        self.status_label: Optional[tk.Label] = None
+        self.fetch_label: Optional[tk.Label] = None
+        self.fetching = False
+        self.scan_label: Optional[tk.Label] = None
+        self.firmware_label: Optional[tk.Label] = None
+        self.diagnostics_link: Optional[tk.Label] = None
+        self.diagnostics_busy = False
+        self.recovery_link: Optional[tk.Label] = None
+        self.recovery_busy = False
+        self.build_text = ""
+        self._chips: Dict[str, tk.Label] = {}
+        self.stage_widgets = []
+        self.detected = set()
+        self.serials: Dict[str, List[str]] = {}
+        self.scanning = False
+        self.pending_asks = []
+        self.probe_token = 0
+
+        self.queue: "queue.Queue" = queue.Queue()
+        ui.set_output(self._thread_emit)
+        ui.set_prompts(ask=self._ask, confirm=self._confirm)
+
+        self._build_shell()
+
+        if self.device is not None and self.option is not None:
+            self.show_ready()
+        elif self.device is not None:
+            self.show_target()
+        else:
+            self.show_welcome()
+
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.after(60, self._pump)
+        self._scan()
+
+    # ------------------------------------------------------------------ setup
+    def _work_area(self):
+        """The desktop minus the taskbar, so the window never opens under it."""
+        if os.name == "nt":
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                rect = wintypes.RECT()
+                if ctypes.windll.user32.SystemParametersInfoW(
+                    0x0030, 0, ctypes.byref(rect), 0
+                ):
+                    return (
+                        rect.left,
+                        rect.top,
+                        rect.right - rect.left,
+                        rect.bottom - rect.top,
+                    )
+            except (AttributeError, OSError, ValueError):
+                pass
+        return (0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
+
+    def _apply_dpi(self) -> float:
+        """Match Tk's point sizes to the real display DPI, and return the scale."""
+        dpi = 0
+        if os.name == "nt":
+            try:
+                import ctypes
+
+                dpi = int(ctypes.windll.user32.GetDpiForWindow(self.root.winfo_id()))
+            except (AttributeError, OSError, ValueError):
+                dpi = 0
+        if dpi <= 0:
+            try:
+                dpi = int(round(self.root.winfo_fpixels("1i")))
+            except tk.TclError:
+                dpi = 96
+        dpi = max(96, min(dpi, 288))
+        try:
+            self.root.tk.call("tk", "scaling", dpi / 72.0)
+        except tk.TclError:
+            pass
+        return dpi / 96.0
+
+    def _pick_fonts(self) -> None:
+        try:
+            families = set(tkfont.families(self.root))
+        except Exception:
+            families = set()
+        family = "Segoe UI" if "Segoe UI" in families else "Helvetica"
+        mono = "Consolas" if "Consolas" in families else "Courier New"
+        self.family = family
+        self.f_small = (family, 9)
+        self.f_small_bold = (family, 9, "bold")
+        self.f_body = (family, 10)
+        self.f_bold = (family, 10, "bold")
+        self.f_medium = (family, 11)
+        self.f_medium_bold = (family, 11, "bold")
+        self.f_h2 = (family, 15, "bold")
+        self.f_h1 = (family, 24, "bold")
+        self.f_logo = (family, 20, "bold")
+        self.f_tag = (family, 9, "bold")
+        self.f_mono = (mono, 9)
+        self.f_mono_big = (mono, 10)
+
+    def _style(self) -> None:
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure(
+            "Rebirth.Horizontal.TProgressbar",
+            troughcolor=PANEL_2,
+            background=ACCENT,
+            bordercolor=PANEL_2,
+            lightcolor=ACCENT,
+            darkcolor=ACCENT,
+            thickness=6,
+        )
+        style.configure(
+            "Vertical.TScrollbar",
+            background=PANEL_2,
+            troughcolor=BG,
+            bordercolor=BG,
+            arrowcolor=MUTED,
+            darkcolor=PANEL_2,
+            lightcolor=PANEL_2,
+            relief="flat",
+            borderwidth=0,
+            arrowsize=10,
+        )
+        style.map(
+            "Vertical.TScrollbar",
+            background=[("active", BORDER), ("!active", PANEL_2)],
+        )
+
+    def _build_shell(self) -> None:
+        self.root.grid_rowconfigure(0, weight=1)
+        self.root.grid_columnconfigure(1, weight=1)
+
+        rail = tk.Frame(self.root, bg=RAIL, width=252)
+        rail.grid(row=0, column=0, sticky="ns")
+        rail.grid_propagate(False)
+
+        brand = tk.Frame(rail, bg=RAIL)
+        brand.pack(fill="x", padx=24, pady=(30, 26))
+        tk.Label(brand, text="REBIRTH", bg=RAIL, fg=TEXT, font=self.f_logo).pack(anchor="w")
+        tk.Label(
+            brand,
+            text="Amazon device unlock toolkit",
+            bg=RAIL,
+            fg=ACCENT,
+            font=self.f_small_bold,
+        ).pack(anchor="w", pady=(2, 0))
+
+        stages = tk.Frame(rail, bg=RAIL)
+        stages.pack(fill="x", padx=24)
+        for number, name in enumerate(
+            ["Pick the device", "Choose the target", "Ready check", "Run the steps"], 1
+        ):
+            row = tk.Frame(stages, bg=RAIL)
+            row.pack(fill="x", pady=4)
+            badge = tk.Label(
+                row,
+                text=str(number),
+                width=3,
+                bg=PANEL_2,
+                fg=MUTED,
+                font=self.f_small_bold,
+                padx=2,
+                pady=3,
+            )
+            badge.pack(side="left")
+            label = tk.Label(row, text=name, bg=RAIL, fg=MUTED, font=self.f_body)
+            label.pack(side="left", padx=(10, 0))
+            self.stage_widgets.append((badge, label, name))
+
+        bottom = tk.Frame(rail, bg=RAIL)
+        bottom.pack(side="bottom", fill="x", padx=24, pady=(0, 22))
+        tk.Label(
+            bottom,
+            text="v%s" % __version__,
+            bg=RAIL,
+            fg="#5b6474",
+            font=self.f_small,
+        ).pack(anchor="w")
+        sources = tk.Label(
+            bottom,
+            text="Sources & credits",
+            bg=RAIL,
+            fg=MUTED,
+            font=self.f_small,
+            cursor="hand2",
+        )
+        sources.pack(anchor="w", pady=(6, 0))
+        sources.bind("<Button-1>", lambda event: self._show_sources())
+        Tooltip(sources, "Every upstream project Rebirth drives, with links.")
+        recovery_link = tk.Label(
+            bottom,
+            text="Recovery guide",
+            bg=RAIL,
+            fg=MUTED,
+            font=self.f_small,
+            cursor="hand2",
+        )
+        recovery_link.pack(anchor="w", pady=(6, 0))
+        recovery_link.bind("<Button-1>", lambda event: self._show_recovery())
+        self.recovery_link = recovery_link
+        Tooltip(recovery_link, "What to do when a run stops on the device.")
+        bundle_link = tk.Label(
+            bottom,
+            text="Diagnostics bundle",
+            bg=RAIL,
+            fg=MUTED,
+            font=self.f_small,
+            cursor="hand2",
+        )
+        bundle_link.pack(anchor="w", pady=(4, 0))
+        bundle_link.bind("<Button-1>", lambda event: self._save_diagnostics())
+        self.diagnostics_link = bundle_link
+        Tooltip(bundle_link, "Bundle the logs, doctor output and journal into one ZIP.")
+
+        self.rail_summary = tk.Frame(rail, bg=RAIL)
+        self.rail_summary.pack(side="bottom", fill="x", padx=24, pady=(0, 16))
+
+        self.content = tk.Frame(self.root, bg=BG)
+        self.content.grid(row=0, column=1, sticky="nsew")
+
+    # ------------------------------------------------------------------ helpers
+    def _button(self, parent, text, command, kind="ghost", tip="", **kwargs):
+        """Make one flat button in the app's palette.
+
+        `tip` is a short hover hint; it is attached here so every button gets
+        the same delay and popup. `kind` picks the colours: primary for the one
+        orange call to action on a page, ghost for a normal grey action, subtle
+        for a quiet one.
+        """
+        colors = {
+            "primary": (ACCENT, ACCENT_INK, ACCENT_HOVER),
+            "ghost": (PANEL_2, TEXT, GHOST_HOVER),
+            "subtle": (PANEL, MUTED, PANEL_2),
+        }
+        bg, fg, active = colors.get(kind, colors["ghost"])
+        button = tk.Button(
+            parent,
+            text=text,
+            command=command,
+            bg=bg,
+            fg=fg,
+            activebackground=active,
+            activeforeground=fg,
+            disabledforeground="#5f6878",
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            font=self.f_medium_bold,
+            cursor="hand2",
+            padx=16,
+            pady=8,
+            **kwargs,
+        )
+        if tip:
+            Tooltip(button, tip)
+        return button
+
+    def _small_button(self, parent, text, command, kind="ghost", tip=""):
+        """A compact button for dense rows; the font and padding are smaller."""
+        button = self._button(parent, text, command, kind, tip=tip)
+        button.configure(font=self.f_small_bold, padx=10, pady=5)
+        return button
+
+    def _set_primary(self, text, command, enabled=True):
+        """Re-label and re-point the primary button, or grey it out."""
+        if self.primary is None:
+            return
+        self.primary.configure(
+            text=text,
+            command=command,
+            state="normal" if enabled else "disabled",
+            bg=ACCENT if enabled else PANEL_2,
+            fg=ACCENT_INK if enabled else MUTED,
+            activebackground=ACCENT_HOVER,
+            cursor="hand2" if enabled else "arrow",
+            highlightthickness=0,
+            highlightbackground=BG,
+            highlightcolor=BG,
+        )
+
+    def _chip(self, parent, text, fg=MUTED, bg=PANEL_2):
+        """A small inline status pill, for firmware state and similar facts."""
+        return tk.Label(
+            parent,
+            text=text,
+            bg=bg,
+            fg=fg,
+            font=self.f_small_bold,
+            padx=8,
+            pady=2,
+        )
+
+    def _set_stage(self, active: int) -> None:
+        """Light the rail's stage badges up to and including `active`."""
+        for index, (badge, label, name) in enumerate(self.stage_widgets):
+            if index < active:
+                badge.configure(text="\u2713", bg="#1b352c", fg=OK)
+                label.configure(text=name, fg=MUTED, font=self.f_body)
+            elif index == active:
+                badge.configure(text=str(index + 1), bg=ACCENT, fg=ACCENT_INK)
+                label.configure(text=name, fg=TEXT, font=self.f_bold)
+            else:
+                badge.configure(text=str(index + 1), bg=PANEL_2, fg=MUTED)
+                label.configure(text=name, fg=MUTED, font=self.f_body)
+
+    def _clear(self) -> None:
+        """Destroy the current page and forget the widget handles it owned."""
+        self._cancel_job("_advance_job")
+        self._cancel_job("_auto_job")
+        self._cancel_job("_spin_job")
+        self.spinner = None
+        self._spin_arc = None
+        self.attention_box = None
+        self.auto_check = None
+        self.runall_btn = None
+        self.log = None
+        self.primary = None
+        self.back_btn = None
+        self.status_label = None
+        self.fetch_label = None
+        self.scan_label = None
+        self.firmware_label = None
+        self._chips = {}
+        for child in self.content.winfo_children():
+            child.destroy()
+
+    def _header(self, parent, kicker, title, subtitle=""):
+        """The kicker, title and optional wrapped subtitle at the top of a page."""
+        box = tk.Frame(parent, bg=BG)
+        tk.Label(box, text=kicker.upper(), bg=BG, fg=ACCENT, font=self.f_tag).pack(anchor="w")
+        tk.Label(box, text=title, bg=BG, fg=TEXT, font=self.f_h1).pack(anchor="w", pady=(2, 4))
+        if subtitle:
+            note = tk.Label(
+                box,
+                text=subtitle,
+                bg=BG,
+                fg=MUTED,
+                font=self.f_body,
+                justify="left",
+                wraplength=660,
+            )
+            note.pack(anchor="w")
+            self._fit_wrap(note, box)
+        return box
+
+    def _page(self, kicker, title, subtitle=""):
+        """Clear the content area and lay out a scrolling page with a footer."""
+        self._clear()
+        outer = tk.Frame(self.content, bg=BG)
+        outer.pack(fill="both", expand=True)
+
+        footer = tk.Frame(outer, bg=BG)
+        footer.pack(side="bottom", fill="x", padx=44, pady=(12, 22))
+        tk.Frame(outer, bg=BORDER, height=1).pack(side="bottom", fill="x", padx=44)
+
+        head = self._header(outer, kicker, title, subtitle)
+        head.pack(fill="x", padx=44, pady=(32, 6))
+
+        scroll = ScrollFrame(outer, BG)
+        scroll.pack(fill="both", expand=True, padx=(44, 26), pady=(0, 0))
+        inner = tk.Frame(scroll.body, bg=BG)
+        inner.pack(fill="both", expand=True, padx=(0, 12), pady=(10, 16))
+
+        left = tk.Frame(footer, bg=BG)
+        left.pack(side="left", fill="x", expand=True)
+        right = tk.Frame(footer, bg=BG)
+        right.pack(side="right")
+        return inner, left, right
+
+    def _subhead(self, parent, text, note=""):
+        row = tk.Frame(parent, bg=BG)
+        row.pack(fill="x", pady=(20, 8))
+        tk.Label(row, text=text, bg=BG, fg=TEXT, font=self.f_medium_bold).pack(side="left")
+        if note:
+            tk.Label(row, text=note, bg=BG, fg=MUTED, font=self.f_small).pack(
+                side="left", padx=(10, 0)
+            )
+        return row
+
+    def _panel(self, parent):
+        outer = tk.Frame(parent, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        inner = tk.Frame(outer, bg=PANEL)
+        inner.pack(fill="both", expand=True, padx=18, pady=14)
+        outer.pack(fill="x", pady=(0, 4))
+        return inner
+
+    def _fit_wrap(self, label, container, reserve=0, floor=200):
+        """Keep wrapped text inside its column instead of clipping at small sizes."""
+        def fit(event):
+            room = event.width - reserve
+            if room >= floor:
+                try:
+                    label.configure(wraplength=room)
+                except tk.TclError:
+                    pass
+
+        container.bind("<Configure>", fit, add="+")
+        return label
+
+    def _place_dialog(self, window, width, height):
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - width) // 2)
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - height) // 3)
+        x = max(8, min(x, self.root.winfo_screenwidth() - width - 8))
+        y = max(8, min(y, self.root.winfo_screenheight() - height - 56))
+        window.geometry("%dx%d+%d+%d" % (width, height, x, y))
+
+    def _update_rail(self) -> None:
+        for child in self.rail_summary.winfo_children():
+            child.destroy()
+        if self.screen in ("queue", "queue_connect", "queue_summary") and self.device_queue:
+            tk.Label(
+                self.rail_summary,
+                text="QUEUE",
+                bg=RAIL,
+                fg="#5b6474",
+                font=self.f_tag,
+            ).pack(anchor="w")
+            if self.screen == "queue_summary":
+                value = "%d of %d passed" % (
+                    self.device_queue.passed,
+                    len(self.device_queue),
+                )
+            elif self.screen == "queue_connect" and self.queue_mode:
+                value = "Device %d of %d" % (
+                    self.queue_index + 1,
+                    len(self.device_queue),
+                )
+            else:
+                value = "%d device%s" % (
+                    len(self.device_queue),
+                    "" if len(self.device_queue) == 1 else "s",
+                )
+            tk.Label(
+                self.rail_summary,
+                text=value,
+                bg=RAIL,
+                fg=TEXT,
+                font=self.f_bold,
+                wraplength=180,
+                justify="left",
+            ).pack(anchor="w", pady=(3, 10))
+            if self.screen == "queue_connect" and self.queue_mode:
+                entry = self.device_queue.entries[self.queue_index]
+                tk.Label(
+                    self.rail_summary,
+                    text="TARGET",
+                    bg=RAIL,
+                    fg="#5b6474",
+                    font=self.f_tag,
+                ).pack(anchor="w")
+                tk.Label(
+                    self.rail_summary,
+                    text=entry.option.name,
+                    bg=RAIL,
+                    fg=MUTED,
+                    font=self.f_small,
+                    wraplength=180,
+                    justify="left",
+                ).pack(anchor="w", pady=(3, 0))
+            return
+        if self.device is None:
+            tk.Label(
+                self.rail_summary,
+                text="NO DEVICE SELECTED",
+                bg=RAIL,
+                fg="#5b6474",
+                font=self.f_tag,
+            ).pack(anchor="w")
+            return
+        tk.Label(
+            self.rail_summary,
+            text="DEVICE",
+            bg=RAIL,
+            fg="#5b6474",
+            font=self.f_tag,
+        ).pack(anchor="w")
+        tk.Label(
+            self.rail_summary,
+            text=self.device.name,
+            bg=RAIL,
+            fg=TEXT,
+            font=self.f_bold,
+            wraplength=180,
+            justify="left",
+        ).pack(anchor="w", pady=(3, 10))
+        if self.option is not None:
+            tk.Label(
+                self.rail_summary,
+                text="TARGET",
+                bg=RAIL,
+                fg="#5b6474",
+                font=self.f_tag,
+            ).pack(anchor="w")
+            tk.Label(
+                self.rail_summary,
+                text=self.option.name,
+                bg=RAIL,
+                fg=MUTED,
+                font=self.f_small,
+                wraplength=180,
+                justify="left",
+            ).pack(anchor="w", pady=(3, 0))
+
+    def _bind_click(self, widget, command) -> None:
+        widget.configure(cursor="hand2")
+        widget.bind("<Button-1>", lambda event: command())
+        for child in widget.winfo_children():
+            self._bind_click(child, command)
+
+    def _open_path(self, path: str) -> None:
+        try:
+            if os.name == "nt":
+                os.startfile(path)  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", path])
+            else:
+                subprocess.Popen(["xdg-open", path])
+        except Exception as error:
+            messagebox.showerror("Rebirth", "Could not open:\n%s\n\n%s" % (path, error))
+
+    def _open_workspace(self) -> None:
+        self._open_path(self.workdir if self.device else self.assets)
+
+    @property
+    def workdir(self) -> str:
+        if self.device is None:
+            return self.assets
+        return os.path.join(self.assets, self.device.codename)
+
+    # ------------------------------------------------------------------ screen 1
+    def show_welcome(self) -> None:
+        self.screen = "welcome"
+        self._set_stage(0)
+        body, left, right = self._page(
+            "Step 1 of 4",
+            "Which Amazon device is on your desk?",
+            "Echo speakers and displays, Kindle e-readers, one click-through plan each. "
+            "Pick the one you are unlocking.",
+        )
+
+        cards = tk.Frame(body, bg=BG)
+        cards.pack(fill="x", pady=(6, 4))
+        cards.grid_columnconfigure(0, weight=1, uniform="cards")
+        cards.grid_columnconfigure(1, weight=1, uniform="cards")
+        self._device_cards = {}
+
+        for index, device in enumerate(all_devices()):
+            row, column = divmod(index, 2)
+            outer = self._device_card(cards, device)
+            outer.grid(
+                row=row,
+                column=column,
+                sticky="nsew",
+                padx=(0, 12) if column == 0 else (12, 0),
+                pady=(0, 10),
+            )
+            self._device_cards[device.codename] = outer
+
+        self._detection_note = tk.Label(
+            body,
+            text="",
+            bg=BG,
+            fg=MUTED,
+            font=self.f_small,
+            justify="left",
+            wraplength=660,
+        )
+        self._detection_note.pack(anchor="w", pady=(10, 0))
+
+        tk.Label(
+            body,
+            text=(
+                "Not supported: the Echo Show (1st gen, 2017) has no known unlock. "
+                "Fire tablets and Fire TV get the no-root plan (Google Play with "
+                "certification, debloat, update blocking); their bootloader unlocks "
+                "need Linux and, on some "
+                "models, opening the case, so they are not automated here."
+            ),
+            bg=BG,
+            fg="#6b7485",
+            font=self.f_small,
+            justify="left",
+            wraplength=660,
+        ).pack(anchor="w", pady=(8, 0))
+
+        self.scan_label = tk.Label(left, text="", bg=BG, fg=MUTED, font=self.f_small)
+        self.scan_label.pack(side="left")
+        rescan = self._button(left, "Rescan USB", self._scan, "ghost")
+        rescan.pack(side="left", padx=(14, 0))
+        recovery_button = self._button(
+            left, "Recovery guide", self._show_recovery, "ghost"
+        )
+        recovery_button.pack(side="left", padx=(8, 0))
+        self.primary = self._button(right, "Continue", self._welcome_continue, "primary")
+        self.primary.pack(side="right")
+        queue_label = "Queue several"
+        if self.device_queue:
+            queue_label = "Queue (%d)" % len(self.device_queue)
+        queue_button = self._button(right, queue_label, self.show_queue, "ghost")
+        queue_button.pack(side="right", padx=(0, 8))
+
+        for codename, card in self._device_cards.items():
+            self._bind_click(card, lambda code=codename: self._select_device(code))
+        self._select_device(self.device.codename if self.device else None)
+        self._update_detection_ui()
+        self._update_rail()
+
+    def _device_card(self, parent, device: Device):
+        outer = tk.Frame(parent, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        inner = tk.Frame(outer, bg=PANEL)
+        inner.pack(fill="both", expand=True)
+        bar = tk.Frame(inner, bg=BORDER, width=4)
+        bar.pack(side="left", fill="y")
+        pad = tk.Frame(inner, bg=PANEL)
+        pad.pack(side="left", fill="both", expand=True, padx=18, pady=18)
+
+        tk.Label(
+            pad,
+            text=device.name,
+            bg=PANEL,
+            fg=TEXT,
+            font=self.f_medium_bold,
+            wraplength=280,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w")
+
+        meta = tk.Frame(pad, bg=PANEL)
+        meta.pack(fill="x", pady=(2, 10))
+        tk.Label(
+            meta,
+            text="%s  \u00b7  %d  \u00b7  %s" % (device.model, device.year, device.codename),
+            bg=PANEL,
+            fg=MUTED,
+            font=self.f_small,
+        ).pack(side="left")
+        chip = self._chip(meta, "Not on USB", MUTED, PANEL_2)
+        chip.pack(side="right")
+        self._chips[device.codename] = chip
+
+        for label, value in (
+            ("Method", device.unlock_short),
+            ("Level", device.difficulty),
+            ("Time", device.time_estimate),
+        ):
+            row = tk.Frame(pad, bg=PANEL)
+            row.pack(fill="x", pady=2)
+            tk.Label(
+                row, text=label.upper(), bg=PANEL, fg="#6b7485", font=self.f_tag, width=8, anchor="w"
+            ).pack(side="left")
+            tk.Label(
+                row,
+                text=value,
+                bg=PANEL,
+                fg=TEXT,
+                font=self.f_body,
+                wraplength=230,
+                justify="left",
+            ).pack(side="left", anchor="w")
+
+        tk.Frame(pad, bg=BORDER, height=1).pack(fill="x", pady=(12, 10))
+        tk.Label(
+            pad,
+            text=device.transport,
+            bg=PANEL,
+            fg=MUTED,
+            font=self.f_small,
+            wraplength=280,
+            justify="left",
+        ).pack(anchor="w")
+        return outer
+
+    def _select_device(self, codename: Optional[str]) -> None:
+        self.device = None
+        for key, card in getattr(self, "_device_cards", {}).items():
+            selected = key == codename
+            card.configure(highlightbackground=ACCENT if selected else BORDER)
+            bar = card.winfo_children()[0].winfo_children()[0]
+            bar.configure(bg=ACCENT if selected else BORDER)
+            if selected:
+                self.device = resolve(key)
+        if self.device is not None:
+            self.option = None
+            self._update_rail()
+        if self.primary is not None:
+            self._set_primary("Continue", self._welcome_continue, self.device is not None)
+
+    def _welcome_continue(self) -> None:
+        if self.device is None:
+            return
+        self.show_target()
+
+    def _update_detection_ui(self) -> None:
+        if getattr(self, "_chips", None):
+            for codename, chip in list(self._chips.items()):
+                try:
+                    if not chip.winfo_exists():
+                        continue
+                    if codename in self.detected:
+                        chip.configure(text="On USB", bg="#1b352c", fg=OK)
+                    else:
+                        chip.configure(text="Not on USB", bg=PANEL_2, fg=MUTED)
+                except tk.TclError:
+                    continue
+        if self.scan_label is not None and self.screen == "welcome":
+            try:
+                if self.scanning:
+                    self.scan_label.configure(text="Scanning USB...", fg=MUTED)
+                elif self.detected:
+                    names = [
+                        device.name
+                        for device in all_devices()
+                        if device.codename in self.detected
+                    ]
+                    self.scan_label.configure(
+                        text="Found: " + ", ".join(names), fg=OK
+                    )
+                else:
+                    self.scan_label.configure(
+                        text="No supported device detected. Plug one in and rescan.",
+                        fg=MUTED,
+                    )
+            except tk.TclError:
+                pass
+        if getattr(self, "_detection_note", None) is not None and self.screen == "welcome":
+            try:
+                if self.detected:
+                    self._detection_note.configure(
+                        text="The device is on USB. Select it and continue.", fg=OK
+                    )
+                else:
+                    self._detection_note.configure(
+                        text=(
+                            "Use a data cable, power the Echo from its own adapter, "
+                            "and leave it connected. A Kindle is picked by hand and "
+                            "does not need to show up here."
+                        ),
+                        fg=MUTED,
+                    )
+            except tk.TclError:
+                pass
+
+    # ------------------------------------------------------------------ queue
+    def show_queue(self) -> None:
+        """Build or review the list of devices for one queue run."""
+        self.queue_mode = False
+        self.screen = "queue"
+        self._set_stage(0)
+        body, left, right = self._page(
+            "Queue",
+            "Set up several devices in one run",
+            "Build the list now, then move the cable when Rebirth asks. Each "
+            "physical device keeps its own journal.",
+        )
+
+        if not self.device_queue:
+            panel = self._panel(body)
+            tk.Label(
+                panel,
+                text=(
+                    "No devices queued yet. Add one or more model-and-target "
+                    "plans. Rebirth runs them in order and pauses before every "
+                    "cable swap."
+                ),
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_body,
+                justify="left",
+                wraplength=640,
+            ).pack(anchor="w")
+        else:
+            self._subhead(body, "Plans", "run in this order")
+            labels = {
+                PENDING: ("READY", MUTED, PANEL_2),
+                RUNNING: ("STOPPED", WARN, "#3a3220"),
+                PASSED: ("PASS", OK, "#1b352c"),
+                FAILED: ("FAIL", BAD, "#3a2226"),
+                SKIPPED: ("SKIPPED", WARN, "#3a3220"),
+            }
+            for index, entry in enumerate(self.device_queue, 1):
+                panel = self._panel(body)
+                row = tk.Frame(panel, bg=PANEL)
+                row.pack(fill="x")
+                status_text, status_fg, status_bg = labels.get(
+                    entry.status, (entry.status.upper(), MUTED, PANEL_2)
+                )
+                self._chip(row, "  %s  " % status_text, status_fg, status_bg).pack(
+                    side="left", anchor="n"
+                )
+                column = tk.Frame(row, bg=PANEL)
+                column.pack(side="left", fill="x", expand=True, padx=(10, 0))
+                tk.Label(
+                    column,
+                    text="%d. %s" % (index, entry.device.name),
+                    bg=PANEL,
+                    fg=TEXT,
+                    font=self.f_bold,
+                    wraplength=500,
+                    justify="left",
+                ).pack(anchor="w")
+                tk.Label(
+                    column,
+                    text=entry.option.name,
+                    bg=PANEL,
+                    fg=MUTED,
+                    font=self.f_body,
+                    wraplength=500,
+                    justify="left",
+                ).pack(anchor="w")
+                if entry.serial:
+                    tk.Label(
+                        column,
+                        text="serial %s" % entry.serial,
+                        bg=PANEL,
+                        fg=OK if entry.status == PASSED else MUTED,
+                        font=self.f_small,
+                    ).pack(anchor="w")
+                remove = self._small_button(
+                    row, "Remove", lambda item=index - 1: self._queue_remove(item)
+                )
+                remove.pack(side="right", anchor="n")
+            note = tk.Label(
+                body,
+                text=(
+                    "Starting the queue resets these PASS/FAIL marks. The "
+                    "journals on disk stay as they are."
+                ),
+                bg=BG,
+                fg=MUTED,
+                font=self.f_small,
+                justify="left",
+            )
+            note.pack(anchor="w", pady=(10, 0))
+            self._fit_wrap(note, body)
+
+        add = self._button(left, "Add a device", self._queue_add_dialog, "ghost")
+        add.pack(side="left")
+        back = self._button(left, "Back", self.show_welcome, "subtle")
+        back.pack(side="left", padx=(8, 0))
+        if self.device_queue:
+            clear = self._button(left, "Clear queue", self._queue_clear, "subtle")
+            clear.pack(side="left", padx=(8, 0))
+        self.primary = self._button(
+            right,
+            "Start queue (%d)" % len(self.device_queue)
+            if self.device_queue
+            else "Add a device first",
+            self._queue_start,
+            "primary",
+        )
+        self.primary.pack(side="right")
+        self._set_primary(
+            self.primary.cget("text"), self._queue_start, bool(self.device_queue)
+        )
+        self._update_rail()
+
+    def _queue_add_dialog(self) -> None:
+        """Pick one model and target without disturbing the main wizard."""
+        window = tk.Toplevel(self.root)
+        window.title("Rebirth - add a device")
+        window.configure(bg=BG)
+        self._place_dialog(window, 760, 590)
+        window.transient(self.root)
+
+        tk.Label(window, text="QUEUE", bg=BG, fg=ACCENT, font=self.f_tag).pack(
+            anchor="w", padx=24, pady=(22, 2)
+        )
+        tk.Label(
+            window,
+            text="Add a device",
+            bg=BG,
+            fg=TEXT,
+            font=self.f_h2,
+        ).pack(anchor="w", padx=24)
+        tk.Label(
+            window,
+            text=(
+                "Pick the model, then the target. You can add the same model more "
+                "than once; each cable swap gets a separate journal."
+            ),
+            bg=BG,
+            fg=MUTED,
+            font=self.f_small,
+            wraplength=700,
+            justify="left",
+        ).pack(anchor="w", padx=24, pady=(4, 12))
+
+        footer = tk.Frame(window, bg=BG)
+        footer.pack(side="bottom", fill="x", padx=24, pady=(8, 20))
+        body = tk.Frame(window, bg=BG)
+        body.pack(fill="both", expand=True, padx=24)
+        body.grid_columnconfigure(0, weight=1, uniform="queue-list")
+        body.grid_columnconfigure(1, weight=1, uniform="queue-list")
+        body.grid_rowconfigure(1, weight=1)
+
+        tk.Label(body, text="DEVICE", bg=BG, fg=MUTED, font=self.f_tag).grid(
+            row=0, column=0, sticky="w", pady=(0, 6)
+        )
+        tk.Label(body, text="TARGET", bg=BG, fg=MUTED, font=self.f_tag).grid(
+            row=0, column=1, sticky="w", padx=(16, 0), pady=(0, 6)
+        )
+        devices = all_devices()
+        device_list = tk.Listbox(
+            body,
+            exportselection=False,
+            selectmode="browse",
+            bg=PANEL,
+            fg=TEXT,
+            selectbackground=ACCENT,
+            selectforeground=ACCENT_INK,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT,
+            relief="flat",
+            font=self.f_body,
+            activestyle="none",
+            height=9,
+        )
+        device_list.grid(row=1, column=0, sticky="nsew")
+        Tooltip(device_list, "Pick the Amazon device to work on.")
+        option_list = tk.Listbox(
+            body,
+            exportselection=False,
+            selectmode="browse",
+            bg=PANEL,
+            fg=TEXT,
+            selectbackground=ACCENT,
+            selectforeground=ACCENT_INK,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT,
+            relief="flat",
+            font=self.f_body,
+            activestyle="none",
+            height=9,
+        )
+        option_list.grid(row=1, column=1, sticky="nsew", padx=(16, 0))
+        Tooltip(option_list, "Pick what this device should end up as.")
+        for device in devices:
+            device_list.insert("end", "%s  (%s)" % (device.name, device.codename))
+
+        detail = tk.Label(
+            body,
+            text="",
+            bg=BG,
+            fg=MUTED,
+            font=self.f_small,
+            justify="left",
+            wraplength=700,
+            anchor="w",
+        )
+        detail.grid(row=2, column=0, columnspan=2, sticky="w", pady=(10, 0))
+
+        def selected_plan():
+            device_choice = device_list.curselection()
+            option_choice = option_list.curselection()
+            if not device_choice or not option_choice:
+                return None, None
+            device = devices[device_choice[0]]
+            option = device.options[option_choice[0]]
+            return device, option
+
+        def sync_options(_event=None):
+            choice = device_list.curselection()
+            if not choice:
+                return
+            device = devices[choice[0]]
+            option_list.delete(0, "end")
+            for option in device.options:
+                option_list.insert("end", option.name)
+            if device.options:
+                option_list.selection_set(0)
+            detail.configure(
+                text="%s  \u00b7  %s  \u00b7  %s"
+                % (device.name, device.transport, device.unlock_short)
+            )
+
+        def add():
+            device, option = selected_plan()
+            if device is None or option is None:
+                messagebox.showwarning(
+                    "Rebirth", "Pick a device and a target first.", parent=window
+                )
+                return
+            self.device_queue.add(device, option)
+            close()
+            self.show_queue()
+
+        def close():
+            try:
+                window.grab_release()
+            except tk.TclError:
+                pass
+            window.destroy()
+
+        device_list.bind("<<ListboxSelect>>", sync_options)
+        device_list.selection_set(0)
+        sync_options()
+
+        add_button = self._button(
+            footer,
+            "Add to queue",
+            add,
+            "primary",
+            tip="Queue this device and target, then pick the next one.",
+        )
+        add_button.pack(side="right")
+        cancel = self._button(
+            footer, "Cancel", close, "ghost", tip="Close without adding a device."
+        )
+        cancel.pack(side="right", padx=(0, 8))
+        window.protocol("WM_DELETE_WINDOW", close)
+        try:
+            window.grab_set()
+        except tk.TclError:
+            pass
+
+    def _queue_remove(self, index: int) -> None:
+        if 0 <= index < len(self.device_queue):
+            del self.device_queue.entries[index]
+        self.show_queue()
+
+    def _queue_clear(self) -> None:
+        if not self.device_queue:
+            return
+        if not messagebox.askyesno(
+            "Clear the queue",
+            "Remove every queued device? Nothing on any device is changed.",
+            default="no",
+            parent=self.root,
+        ):
+            return
+        self.device_queue.clear()
+        self.show_queue()
+
+    def _queue_start(self) -> None:
+        if not self.device_queue:
+            return
+        try:
+            ui.close_log()
+        except Exception:
+            pass
+        for entry in self.device_queue:
+            entry.status = PENDING
+            entry.serial = ""
+            entry.message = ""
+        self.queue_mode = True
+        self.queue_index = 0
+        self.queue_serial = ""
+        self.queue_transition = False
+        self.session = None
+        self.finished_recorded = False
+        self.files = {}
+        self.build_text = ""
+        self.index = 0
+        self.auto_run = False
+        self._queue_show_connect()
+
+    def _queue_show_connect(self) -> None:
+        """The cable-swap pause for the current queue slot."""
+        if not self.queue_mode or self.queue_index >= len(self.device_queue):
+            self.show_queue_summary()
+            return
+        entry = self.device_queue.entries[self.queue_index]
+        self.device = entry.device
+        self.option = entry.option
+        self.session = None
+        self.queue_serial = ""
+        self.finished_recorded = False
+        self.files = {}
+        self.build_text = ""
+        self.slots = []
+        self.index = 0
+        self.screen = "queue_connect"
+        self._set_stage(1)
+        previous = self.device_queue.entries[self.queue_index - 1] if self.queue_index else None
+        if previous is None:
+            title = "Connect %s" % entry.device.name
+            subtitle = (
+                "Unplug every other supported device, then connect this one. "
+                "Rebirth reads its USB serial before anything is changed."
+            )
+        else:
+            title = "Swap to %s" % entry.device.name
+            previous_serial = previous.serial or "no saved journal"
+            subtitle = (
+                "Unplug the previous device (%s, %s), then connect this one. "
+                "Its journal is separate from every other queue slot."
+                % (previous.device.name, previous_serial)
+            )
+        body, left, right = self._page(
+            "Queue device %d of %d" % (self.queue_index + 1, len(self.device_queue)),
+            title,
+            subtitle,
+        )
+        panel = self._panel(body)
+        for label, value in (
+            ("Device", entry.device.name),
+            ("Codename", entry.device.codename),
+            ("Target", entry.option.name),
+            ("Way in", entry.device.transport),
+        ):
+            row = tk.Frame(panel, bg=PANEL)
+            row.pack(fill="x", pady=3)
+            tk.Label(
+                row,
+                text=label.upper(),
+                bg=PANEL,
+                fg="#6b7485",
+                font=self.f_tag,
+                width=9,
+                anchor="w",
+            ).pack(side="left")
+            tk.Label(
+                row,
+                text=value,
+                bg=PANEL,
+                fg=TEXT,
+                font=self.f_body,
+                wraplength=560,
+                justify="left",
+                anchor="w",
+            ).pack(side="left", fill="x", expand=True)
+        note = tk.Label(
+            body,
+            text=(
+                "Wait until the device is visible to this computer, then press "
+                "the button. If the model exposes no trusted serial, Rebirth "
+                "will ask before continuing with a run-only journal."
+            ),
+            bg=BG,
+            fg=MUTED,
+            font=self.f_small,
+            wraplength=660,
+            justify="left",
+        )
+        note.pack(anchor="w", pady=(10, 0))
+        self._fit_wrap(note, body)
+
+        back = self._button(left, "Back to queue", self.show_queue, "ghost")
+        back.pack(side="left")
+        skip = self._button(left, "Skip this device", self._queue_skip_connect, "subtle")
+        skip.pack(side="left", padx=(8, 0))
+        self.primary = self._button(
+            right, "Device is connected", self._queue_check_connection, "primary"
+        )
+        self.primary.pack(side="right")
+        self._update_rail()
+
+    def _queue_check_connection(self) -> None:
+        """Validate the newly connected device before showing its ready screen."""
+        if not self.queue_mode or self.queue_index >= len(self.device_queue):
+            return
+        entry = self.device_queue.entries[self.queue_index]
+        if entry.device.codename == "kindle":
+            if not messagebox.askyesno(
+                "No saved journal for this Kindle",
+                "A Kindle mounts as a USB drive. Rebirth cannot read a trusted "
+                "serial for it, so queue slot %d will keep its journal for this "
+                "run only. Continue?" % (self.queue_index + 1),
+                default="no",
+                parent=self.root,
+            ):
+                return
+            self.queue_serial = ""
+            entry.serial = ""
+            self.device_queue.mark(self.queue_index, RUNNING, "", serial="")
+            self.show_ready()
+            return
+        try:
+            serials = detect.tool_serials(entry.device.codename)
+        except Exception as error:  # noqa: BLE001 - shown to the user
+            messagebox.showerror(
+                "Rebirth", "Could not read the USB serial:\n\n%s" % error, parent=self.root
+            )
+            return
+        if len(serials) > 1:
+            messagebox.showwarning(
+                "More than one matching device",
+                "Rebirth sees these serials:\n\n%s\n\nUnplug all but the device "
+                "for queue slot %d." % ("\n".join(serials), self.queue_index + 1),
+                parent=self.root,
+            )
+            return
+        serial = serials[0].strip() if serials else ""
+        if serial:
+            if not clean_serial(serial):
+                if not messagebox.askyesno(
+                    "No saved journal for this device",
+                    "The serial reported (%s) is a generic bootloader value. Queue "
+                    "slot %d will keep its journal for this run only. Continue?"
+                    % (serial, self.queue_index + 1),
+                    default="no",
+                    parent=self.root,
+                ):
+                    return
+                self.queue_serial = serial
+                entry.serial = serial
+                self.device_queue.mark(self.queue_index, RUNNING, "", serial=serial)
+                self.show_ready()
+                return
+            owner = self.device_queue.serial_owner(serial, exclude=self.queue_index)
+            if owner is not None:
+                messagebox.showwarning(
+                    "That device is already in the queue",
+                    "%s is already used by queue slot %d.\n\nConnect a different "
+                    "physical device for this slot; a journal cannot belong to two "
+                    "devices." % (serial, owner + 1),
+                    parent=self.root,
+                )
+                return
+            self.queue_serial = serial
+            entry.serial = serial
+            self.device_queue.mark(self.queue_index, RUNNING, "", serial=serial)
+            self.show_ready()
+            return
+
+        try:
+            found = detect.detect()
+        except Exception:
+            found = []
+        matching = [
+            item
+            for item in found
+            if item.device is not None
+            and item.device.codename == entry.device.codename
+        ]
+        if not matching:
+            messagebox.showwarning(
+                "Device not found",
+                "Rebirth does not see %s yet.\n\nCheck the data cable, power and "
+                "USB debugging, then try again." % entry.device.name,
+                parent=self.root,
+            )
+            return
+        if len(matching) > 1:
+            messagebox.showwarning(
+                "More than one matching device",
+                "Rebirth sees more than one %s but cannot read their serials. "
+                "Unplug all but the device for queue slot %d."
+                % (entry.device.name, self.queue_index + 1),
+                parent=self.root,
+            )
+            return
+        if not messagebox.askyesno(
+            "No saved journal for this device",
+            "%s is visible, but it exposes no trusted USB serial.\n\nIts progress "
+            "will be kept for this run only and cannot be resumed later. Continue "
+            "with queue slot %d?" % (entry.device.name, self.queue_index + 1),
+            default="no",
+            parent=self.root,
+        ):
+            return
+        self.queue_serial = ""
+        entry.serial = ""
+        self.device_queue.mark(self.queue_index, RUNNING, "", serial="")
+        self.show_ready()
+
+    def _queue_advance(self) -> None:
+        """Move to the next slot, or to the final summary."""
+        self.session = None
+        self.queue_serial = ""
+        try:
+            ui.close_log()
+        except Exception:
+            pass
+        self.queue_index += 1
+        if self.queue_index >= len(self.device_queue):
+            self.queue_mode = False
+            self.show_queue_summary()
+            return
+        self._queue_show_connect()
+
+    def _queue_record_current(self, passed: bool, message: str = "") -> None:
+        if not self.queue_mode or self.queue_index >= len(self.device_queue):
+            return
+        if self.session is not None and not self.finished_recorded:
+            try:
+                self.session.record("done" if passed else "stopped")
+            except Stop as error:
+                self._log_line("[!] " + error.message, "warn")
+            self.finished_recorded = True
+        status = PASSED if passed else FAILED
+        self.device_queue.mark(
+            self.queue_index,
+            status,
+            message,
+            serial=self.queue_serial,
+        )
+
+    def _queue_mark_failed(self, message: str) -> None:
+        if not self.queue_mode or self.queue_index >= len(self.device_queue):
+            return
+        entry = self.device_queue.entries[self.queue_index]
+        if entry.status != PASSED:
+            entry.status = FAILED
+            entry.message = message
+            if self.queue_serial:
+                entry.serial = self.queue_serial
+
+    def _queue_skip_connect(self) -> None:
+        if not self.queue_mode or self.queue_index >= len(self.device_queue):
+            return
+        self.device_queue.mark(
+            self.queue_index,
+            SKIPPED,
+            "No device was connected for this slot.",
+            serial=self.queue_serial,
+        )
+        self._queue_advance()
+
+    def _queue_skip_failed(self) -> None:
+        if not self.queue_mode or self.queue_index >= len(self.device_queue):
+            return
+        entry = self.device_queue.entries[self.queue_index]
+        entry.status = FAILED
+        entry.message = entry.message or "Stopped after an error."
+        if self.session is not None and not self.finished_recorded:
+            try:
+                self.session.record("stopped")
+            except Stop as error:
+                self._log_line("[!] " + error.message, "warn")
+            self.finished_recorded = True
+        self._queue_advance()
+
+    def show_queue_summary(self) -> None:
+        """The pass/fail result of the whole queue."""
+        self.queue_mode = False
+        try:
+            ui.close_log()
+        except Exception:
+            pass
+        self.screen = "queue_summary"
+        self._set_stage(4)
+        passed = self.device_queue.passed
+        total = len(self.device_queue)
+        if total and passed == total:
+            title = "Queue complete."
+            subtitle = "All %d devices passed. Their journals are separate." % total
+        else:
+            title = "Queue finished with failures."
+            subtitle = (
+                "%d of %d devices passed. A failed device keeps the work it "
+                "finished, and a serial-backed journal stays on disk so it can "
+                "be fixed and run again on its own." % (passed, total)
+            )
+        body, left, right = self._page("Queue summary", title, subtitle)
+
+        panel = self._panel(body)
+        headers = ["#", "DEVICE", "TARGET", "JOURNAL", "RESULT"]
+        for column, header in enumerate(headers):
+            tk.Label(
+                panel,
+                text=header,
+                bg=PANEL,
+                fg="#6b7485",
+                font=self.f_tag,
+                anchor="w",
+            ).grid(row=0, column=column, sticky="w", padx=(0, 14), pady=(0, 6))
+        result_color = {
+            PASSED: OK,
+            FAILED: BAD,
+            SKIPPED: WARN,
+            RUNNING: WARN,
+            PENDING: MUTED,
+        }
+        for row_index, row in enumerate(self.device_queue.summary_rows(), 1):
+            for column, value in enumerate(row):
+                fg = TEXT if column < 4 else result_color.get(
+                    self.device_queue.entries[row_index - 1].status, MUTED
+                )
+                tk.Label(
+                    panel,
+                    text=value,
+                    bg=PANEL,
+                    fg=fg,
+                    font=self.f_bold if column == 4 else self.f_body,
+                    anchor="w",
+                    justify="left",
+                    wraplength=210 if column in (1, 2) else 170,
+                ).grid(
+                    row=row_index,
+                    column=column,
+                    sticky="nw",
+                    padx=(0, 14),
+                    pady=4,
+                )
+        counts = self.device_queue.counts()
+        note = tk.Label(
+            body,
+            text=(
+                "%d passed, %d failed, %d skipped. Serial-keyed journals are kept "
+                "on disk; a run-only slot has no saved journal. Reconnect one "
+                "device and run its plan again to continue it."
+                % (counts[PASSED], counts[FAILED], counts[SKIPPED])
+            ),
+            bg=BG,
+            fg=MUTED,
+            font=self.f_small,
+            wraplength=660,
+            justify="left",
+        )
+        note.pack(anchor="w", pady=(10, 0))
+        self._fit_wrap(note, body)
+
+        queue = self._button(left, "Queue", self.show_queue, "ghost")
+        queue.pack(side="left")
+        folder = self._button(left, "Open folder", self._open_workspace, "subtle")
+        folder.pack(side="left", padx=(8, 0))
+        diagnostics_button = self._button(
+            left, "Save diagnostics", self._save_diagnostics, "subtle"
+        )
+        diagnostics_button.pack(side="left", padx=(8, 0))
+        again = self._button(right, "Start over", self._queue_start_over, "primary")
+        again.pack(side="right")
+        self._update_rail()
+
+    def _queue_start_over(self) -> None:
+        self._start_over()
+
+    # ------------------------------------------------------------------ screen 2
+    def show_target(self) -> None:
+        if self.device is None:
+            self.show_welcome()
+            return
+        self.screen = "target"
+        self._set_stage(1)
+        body, left, right = self._page(
+            "Step 2 of 4",
+            "What should it run?",
+            self.device.firmware_note,
+        )
+
+        if self.option is None:
+            last = self._journal().last_option()
+            self.option = self.device.options[0]
+            for option in self.device.options:
+                if option.id == last:
+                    self.option = option
+
+        self._option_cards = {}
+        self._option_chips = {}
+        for option in self.device.options:
+            outer = tk.Frame(
+                body, bg=PANEL, highlightthickness=1, highlightbackground=BORDER
+            )
+            outer.pack(fill="x", pady=(0, 10))
+            inner = tk.Frame(outer, bg=PANEL)
+            inner.pack(fill="both", expand=True)
+            bar = tk.Frame(inner, bg=BORDER, width=4)
+            bar.pack(side="left", fill="y")
+            pad = tk.Frame(inner, bg=PANEL)
+            pad.pack(side="left", fill="both", expand=True, padx=18, pady=14)
+
+            heading = tk.Frame(pad, bg=PANEL)
+            heading.pack(fill="x")
+            tk.Label(
+                heading,
+                text=option.name,
+                bg=PANEL,
+                fg=TEXT,
+                font=self.f_medium_bold,
+                wraplength=600,
+                justify="left",
+            ).pack(side="left", anchor="w")
+            if option.id == self.option.id:
+                chip = self._chip(heading, "  SELECTED  ", ACCENT, "#33201a")
+            else:
+                chip = self._chip(heading, "  " + option.id.upper() + "  ", MUTED, PANEL_2)
+            chip.pack(side="right", anchor="n")
+            self._option_chips[option.id] = chip
+
+            tagline = tk.Label(
+                pad,
+                text=option.tagline,
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_body,
+                wraplength=640,
+                justify="left",
+            )
+            tagline.pack(anchor="w", pady=(4, 6))
+            self._fit_wrap(tagline, pad)
+            detail = tk.Label(
+                pad,
+                text=option.detail,
+                bg=PANEL,
+                fg="#c3cad7",
+                font=self.f_body,
+                wraplength=640,
+                justify="left",
+            )
+            detail.pack(anchor="w")
+            self._fit_wrap(detail, pad)
+            if option.risk:
+                risk = tk.Frame(pad, bg=PANEL)
+                risk.pack(fill="x", pady=(8, 0))
+                tk.Label(
+                    risk, text="RISK", bg=PANEL, fg=WARN, font=self.f_tag, width=6, anchor="w"
+                ).pack(side="left", anchor="n")
+                risk_note = tk.Label(
+                    risk,
+                    text=option.risk,
+                    bg=PANEL,
+                    fg="#e8cf94",
+                    font=self.f_small,
+                    wraplength=560,
+                    justify="left",
+                )
+                risk_note.pack(side="left", anchor="w")
+                self._fit_wrap(risk_note, pad, reserve=56)
+            if option.needs:
+                needs = tk.Label(
+                    pad,
+                    text="Needs: " + ", ".join(option.needs),
+                    bg=PANEL,
+                    fg=MUTED,
+                    font=self.f_mono,
+                    wraplength=640,
+                    justify="left",
+                )
+                needs.pack(anchor="w", pady=(8, 0))
+                self._fit_wrap(needs, pad)
+
+            self._option_cards[option.id] = (outer, bar)
+            self._bind_click(outer, lambda opt=option: self._select_option(opt))
+
+        self._select_option(self.option)
+
+        back = self._button(left, "Back", self.show_welcome, "ghost")
+        back.pack(side="left")
+        self.primary = self._button(right, "Continue", self.show_ready, "primary")
+        self.primary.pack(side="right")
+        self._update_rail()
+
+    def _select_option(self, option: FirmwareOption) -> None:
+        self.option = option
+        for key, (card, bar) in getattr(self, "_option_cards", {}).items():
+            selected = key == option.id
+            card.configure(highlightbackground=ACCENT if selected else BORDER)
+            bar.configure(bg=ACCENT if selected else BORDER)
+        for key, chip in getattr(self, "_option_chips", {}).items():
+            if key == option.id:
+                chip.configure(text="  SELECTED  ", bg="#33201a", fg=ACCENT)
+            else:
+                chip.configure(text="  " + key.upper() + "  ", bg=PANEL_2, fg=MUTED)
+        self._update_rail()
+
+    # ------------------------------------------------------------------ screen 3
+    def _raw_serials(self) -> List[str]:
+        if self.device is None:
+            return []
+        values: List[str] = []
+        seen = set()
+        for raw in self.serials.get(self.device.codename, []):
+            text = str(raw).strip()
+            if not text or text.upper() in seen:
+                continue
+            seen.add(text.upper())
+            values.append(text)
+        return values
+
+    def _matching_serials(self) -> List[str]:
+        raw = self._raw_serials()
+        if len(raw) != 1:
+            return []
+        serial = clean_serial(raw[0])
+        return [serial] if serial else []
+
+    def _selected_serial(self) -> str:
+        values = self._matching_serials()
+        return values[0] if len(values) == 1 else ""
+
+    def _journal(self):
+        if self.device is None:
+            raise RuntimeError("no device selected")
+        serial = self.queue_serial if self.queue_mode else self._selected_serial()
+        return self.state.journal(self.device.codename, serial)
+
+    def _update_identity(self) -> None:
+        label = getattr(self, "identity_label", None)
+        if label is None:
+            return
+        if self.queue_mode and self.queue_serial and clean_serial(self.queue_serial):
+            text = (
+                "Queue slot %d uses serial %s. Progress is saved for this "
+                "physical device only."
+                % (self.queue_index + 1, clean_serial(self.queue_serial))
+            )
+            color = OK
+        elif self.queue_mode and self.queue_serial:
+            text = (
+                "Queue slot %d reports serial %s, but it is not a trusted USB "
+                "serial. Its progress is kept for this run only."
+                % (self.queue_index + 1, self.queue_serial)
+            )
+            color = WARN
+        elif self.queue_mode:
+            text = (
+                "Queue slot %d has no trusted USB serial. Its progress is kept "
+                "for this run only and cannot resume later."
+                % (self.queue_index + 1)
+            )
+            color = WARN
+        else:
+            raw = self._raw_serials()
+            if len(raw) > 1:
+                text = (
+                    "More than one matching Echo is connected (%s). Unplug all but "
+                    "one; Rebirth will not guess which serial owns the progress."
+                    % ", ".join(raw)
+                )
+                color = BAD
+            elif raw:
+                serial = clean_serial(raw[0])
+                if serial:
+                    text = (
+                        "Serial %s. Progress is saved for this physical Echo only."
+                        % serial
+                    )
+                    color = OK
+                else:
+                    text = (
+                        "The serial reported (%s) is a generic bootloader value. "
+                        "Progress is kept for this run only, so another Echo cannot "
+                        "inherit it." % raw[0]
+                    )
+                    color = WARN
+            else:
+                text = (
+                    "No serial is readable yet. Progress is kept for this run only, "
+                    "so a second identical Echo cannot inherit it. Connect this Echo "
+                    "with adb or fastboot to enable resume."
+                )
+                color = WARN
+        try:
+            if not label.winfo_exists():
+                return
+            label.configure(text=text, fg=color)
+        except tk.TclError:
+            pass
+
+    def show_ready(self) -> None:
+        if self.device is None:
+            self.show_welcome()
+            return
+        if self.option is None:
+            self.show_target()
+            return
+        self.screen = "ready"
+        self._set_stage(2)
+        self.slots = file_slots(self.device, self.option)
+        kicker = (
+            "Queue device %d of %d" % (self.queue_index + 1, len(self.device_queue))
+            if self.queue_mode
+            else "Step 3 of 4"
+        )
+        body, left, right = self._page(
+            kicker,
+            "Ready check",
+            "Rebirth checks the PC, the firmware and the files before it touches the device.",
+        )
+
+        self._subhead(body, "This device", "progress is tied to its serial")
+        panel = self._panel(body)
+        self.identity_label = tk.Label(
+            panel,
+            text="",
+            bg=PANEL,
+            fg=MUTED,
+            font=self.f_body,
+            justify="left",
+            wraplength=640,
+        )
+        self.identity_label.pack(anchor="w")
+        self._fit_wrap(self.identity_label, panel)
+        self._update_identity()
+        for note in self.state.notes:
+            note_label = tk.Label(
+                panel,
+                text=note,
+                bg=PANEL,
+                fg=WARN,
+                font=self.f_small,
+                justify="left",
+                wraplength=640,
+            )
+            note_label.pack(anchor="w", pady=(8, 0))
+            self._fit_wrap(note_label, panel)
+
+        self._subhead(body, "This computer", "everything here is read-only")
+        self.checks = preflight.requirements_for(self.device.codename, self.option.id)
+        panel = self._panel(body)
+        for check in self.checks:
+            row = tk.Frame(panel, bg=PANEL)
+            row.pack(fill="x", pady=3)
+            good = check.ok
+            status = self._chip(
+                row,
+                "  OK  " if good else "  MISSING  ",
+                OK if good else WARN,
+                "#1b352c" if good else "#3a3220",
+            )
+            status.configure(width=9)
+            status.pack(side="left", anchor="n")
+            column = tk.Frame(row, bg=PANEL)
+            tk.Label(column, text=check.name, bg=PANEL, fg=TEXT, font=self.f_bold).pack(
+                anchor="w"
+            )
+            detail = check.version if good else (check.install or check.version)
+            detail_label = tk.Label(
+                column,
+                text=(detail or "")[:120],
+                bg=PANEL,
+                fg=MUTED if good else "#e8cf94",
+                font=self.f_mono if not good else self.f_small,
+                justify="left",
+                wraplength=600,
+            )
+            detail_label.pack(anchor="w")
+            self._fit_wrap(detail_label, column, reserve=6)
+            if not good and check.key == "drivers" and os.name == "nt":
+                install = self._small_button(row, "Install drivers", self._install_drivers)
+                install.pack(side="right", anchor="n")
+            elif not good and check.key in WINGET and os.name == "nt":
+                install = self._small_button(
+                    row,
+                    "Install",
+                    lambda key=check.key: self._install_tool(key),
+                )
+                install.pack(side="right", anchor="n")
+            column.pack(side="left", fill="x", expand=True, padx=(10, 0))
+
+        if self.device.codename in ("checkers", "crown", "cronos"):
+            self._subhead(body, "Firmware", "the one check that can refuse the whole run")
+            panel = self._panel(body)
+            if self.device.codename == "checkers":
+                firmware_intro = (
+                    "Build 8848 (Fire OS 6575.1) has the bootloader patch and cannot be "
+                    "unlocked with fastbrick. Every other known checkers build can."
+                )
+            else:
+                firmware_intro = self.device.firmware_note
+            intro = tk.Label(
+                panel,
+                text=firmware_intro,
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_small,
+                wraplength=640,
+                justify="left",
+            )
+            intro.pack(anchor="w", pady=(0, 8))
+            self._fit_wrap(intro, panel)
+            row = tk.Frame(panel, bg=PANEL)
+            row.pack(fill="x")
+            tk.Label(
+                row, text="Fire OS build", bg=PANEL, fg=TEXT, font=self.f_bold
+            ).pack(side="left")
+            self.build_var = tk.StringVar(value=self.build_text)
+            entry = tk.Entry(
+                row,
+                textvariable=self.build_var,
+                bg=PANEL_2,
+                fg=TEXT,
+                insertbackground=TEXT,
+                relief="flat",
+                highlightthickness=1,
+                highlightbackground=BORDER,
+                highlightcolor=ACCENT,
+                font=self.f_mono_big,
+                width=10,
+            )
+            entry.pack(side="left", padx=10)
+            tk.Label(
+                row,
+                text="Settings > Device Options > About > Device Software Version",
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_small,
+            ).pack(side="left")
+            self.firmware_label = tk.Label(
+                panel,
+                text="Reading the build over adb...",
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_small,
+                wraplength=640,
+                justify="left",
+            )
+            self.firmware_label.pack(anchor="w", pady=(8, 0))
+            self._fit_wrap(self.firmware_label, panel)
+            self.build_var.trace_add("write", self._build_changed)
+            self._read_build_async()
+
+        if self.slots:
+            self._subhead(
+                body, "Files", "Rebirth fetches what it can; anything else can be picked here"
+            )
+            panel = self._panel(body)
+            for slot in self.slots:
+                found = slot_path(slot, self.workdir, self.files)
+                row = tk.Frame(panel, bg=PANEL)
+                row.pack(fill="x", pady=5)
+                if found:
+                    chip_text, chip_fg, chip_bg = "  READY  ", OK, "#1b352c"
+                elif slot.auto:
+                    chip_text, chip_fg, chip_bg = "  AUTO DOWNLOAD  ", LINK, "#1b2530"
+                else:
+                    chip_text, chip_fg, chip_bg = "  NEEDED  ", WARN, "#3a3220"
+                chip = self._chip(row, chip_text, chip_fg, chip_bg)
+                chip.configure(width=15 if slot.auto and not found else 9)
+                chip.pack(side="left", anchor="n")
+                column = tk.Frame(row, bg=PANEL)
+                tk.Label(
+                    column, text=slot.label, bg=PANEL, fg=TEXT, font=self.f_bold
+                ).pack(anchor="w")
+                hint_label = tk.Label(
+                    column,
+                    text=os.path.basename(found) if found else slot.hint,
+                    bg=PANEL,
+                    fg=MUTED,
+                    font=self.f_mono if found else self.f_small,
+                    wraplength=560,
+                    justify="left",
+                )
+                hint_label.pack(anchor="w")
+                self._fit_wrap(hint_label, column)
+                if slot.auto and not found:
+                    fetch = self._small_button(
+                        row,
+                        "Download now",
+                        lambda item=slot: self._download_slot(item),
+                        "primary",
+                    )
+                    fetch.pack(side="right", anchor="n")
+                if slot.page:
+                    open_page = self._small_button(
+                        row,
+                        "Open page",
+                        lambda url=slot.page: downloads.open_page(url),
+                    )
+                    open_page.pack(side="right", anchor="n", padx=(0, 6))
+                choose = self._small_button(
+                    row,
+                    "Replace" if found else "Have it already?",
+                    lambda item=slot: self._pick_file(item),
+                )
+                choose.pack(side="right", anchor="n", padx=(0, 6))
+                column.pack(side="left", fill="x", expand=True, padx=(10, 0))
+            auto_note = tk.Label(
+                panel,
+                text=(
+                    "AUTO DOWNLOAD means Rebirth fetches the file for you, checks it "
+                    "and keeps it in the workspace. Press Download now to do it here, "
+                    "or let the step download it when it runs. Nothing has to be "
+                    "copied by hand."
+                ),
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_body,
+                justify="left",
+            )
+            auto_note.pack(anchor="w", pady=(8, 0))
+            self._fit_wrap(auto_note, panel, reserve=4)
+            self.fetch_label = tk.Label(
+                panel,
+                text="",
+                bg=PANEL,
+                fg=LINK,
+                font=self.f_body,
+                justify="left",
+                wraplength=640,
+            )
+            self.fetch_label.pack(anchor="w", pady=(4, 0))
+            self._fit_wrap(self.fetch_label, panel, reserve=4)
+
+        self._subhead(body, "Administration", "needed for driver setup, not for reading")
+        panel = self._panel(body)
+        row = tk.Frame(panel, bg=PANEL)
+        row.pack(fill="x")
+        elevated = preflight.is_admin()
+        self._chip(
+            row,
+            "  ELEVATED  " if elevated else "  STANDARD  ",
+            OK if elevated else WARN,
+            "#1b352c" if elevated else "#3a3220",
+        ).pack(side="left")
+        if not elevated and os.name == "nt":
+            restart = self._small_button(row, "Restart elevated", self._restart_admin)
+            restart.pack(side="right")
+        admin_note = tk.Label(
+            row,
+            text=(
+                "Rebirth is running as Administrator."
+                if elevated
+                else "Driver installs and firebreak's Windows setup want Administrator."
+            ),
+            bg=PANEL,
+            fg=MUTED if elevated else "#e8cf94",
+            font=self.f_small,
+            wraplength=480,
+            justify="left",
+        )
+        admin_note.pack(side="left", fill="x", expand=True, padx=10)
+        self._fit_wrap(admin_note, row, reserve=210)
+
+        completed = len(self._journal().done(self.option.id))
+        if completed:
+            self._subhead(body, "Resume", "%d steps already completed" % completed)
+            panel = self._panel(body)
+            row = tk.Frame(panel, bg=PANEL)
+            row.pack(fill="x")
+            reset = self._small_button(row, "Start over", self._reset_target)
+            reset.pack(side="right")
+            resume_note = tk.Label(
+                row,
+                text=(
+                    "Rebirth will continue after the last completed step. Starting over "
+                    "forgets this target's progress, not the device."
+                ),
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_small,
+                wraplength=480,
+                justify="left",
+            )
+            resume_note.pack(side="left", fill="x", expand=True)
+            self._fit_wrap(resume_note, row, reserve=110)
+
+        back = self._button(
+            left,
+            "Queue" if self.queue_mode else "Back",
+            self.show_queue if self.queue_mode else self.show_target,
+            "ghost",
+        )
+        back.pack(side="left")
+        recheck = self._button(left, "Recheck", self._recheck, "ghost")
+        recheck.pack(side="left", padx=(8, 0))
+        workspace = self._button(left, "Open folder", self._open_workspace, "subtle")
+        workspace.pack(side="left", padx=(8, 0))
+
+        self.primary = self._button(right, "Begin unlock", self._begin, "primary")
+        self.primary.pack(side="right")
+        self._refresh_begin()
+        self._update_rail()
+
+    def _firmware_verdict(self):
+        digits = re.sub(r"\D", "", self.build_var.get() if hasattr(self, "build_var") else "")
+        if not digits:
+            return (
+                "unknown",
+                "No build entered. If you know it, type it above; the steps will also ask "
+                "before anything is written.",
+            )
+        return firmware_verdict(self.device or CHECKERS, int(digits))
+
+    def _build_changed(self, *_args) -> None:
+        if hasattr(self, "build_var"):
+            self.build_text = self.build_var.get()
+        if self.screen != "ready" or self.firmware_label is None:
+            return
+        level, message = self._firmware_verdict()
+        colors = {"ok": OK, "warn": WARN, "blocked": BAD, "unknown": MUTED}
+        try:
+            self.firmware_label.configure(text=message, fg=colors.get(level, MUTED))
+        except tk.TclError:
+            return
+        self._refresh_begin()
+
+    def _refresh_begin(self) -> None:
+        if self.primary is None:
+            return
+        missing = [
+            check
+            for check in getattr(self, "checks", [])
+            if not check.ok and check.key in preflight.HARD_REQUIREMENTS
+        ]
+        ambiguous = False if self.queue_mode else len(self._raw_serials()) > 1
+        blocked = False
+        if self.device is not None and self.device.codename in (
+            "checkers",
+            "crown",
+            "cronos",
+        ):
+            blocked = self._firmware_verdict()[0] == "blocked"
+        enabled = not missing and not blocked and not ambiguous
+        label = "Begin device" if self.queue_mode else "Begin unlock"
+        if ambiguous:
+            label = "Unplug the extra Echo"
+        elif blocked:
+            label = "Build 8848 - blocked"
+        elif missing:
+            label = "Install the missing tools"
+        self._set_primary(label, self._begin, enabled)
+
+    def _read_build_async(self) -> None:
+        def work():
+            try:
+                value = checkers_method.read_build()
+            except Exception:
+                value = None
+            self.queue.put(("build", value))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _install_drivers(self) -> None:
+        if os.name != "nt":
+            return
+        if not messagebox.askyesno(
+            "Install the Windows drivers",
+            "Rebirth runs one PowerShell script: Android platform-tools, the "
+            "bootloader and MediaTek drivers, the UsbDk filter driver and the "
+            "libusb DLL.\n\nWindows will ask for Administrator. This changes "
+            "drivers on this PC; it does not touch the Echo.",
+            parent=self.root,
+        ):
+            return
+        try:
+            command = drivers.command()
+        except OSError as error:
+            messagebox.showerror(
+                "Rebirth", "Could not write the driver script:\n%s" % error, parent=self.root
+            )
+            return
+        try:
+            process = subprocess.Popen(
+                command,
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+        except OSError as error:
+            messagebox.showerror(
+                "Rebirth", "Could not start PowerShell:\n%s" % error, parent=self.root
+            )
+            return
+        threading.Thread(target=self._await_install, args=(process,), daemon=True).start()
+        messagebox.showinfo(
+            "Rebirth",
+            "A console window is installing the drivers. This screen rechecks "
+            "itself when it finishes.",
+            parent=self.root,
+        )
+
+    def _install_tool(self, key: str) -> None:
+        command = WINGET.get(key)
+        if not command or os.name != "nt":
+            return
+        try:
+            process = subprocess.Popen(
+                command,
+                shell=True,
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+        except OSError as error:
+            messagebox.showerror("Rebirth", "Could not start winget:\n%s" % error)
+            return
+        threading.Thread(
+            target=self._await_install, args=(process,), daemon=True
+        ).start()
+        messagebox.showinfo(
+            "Rebirth",
+            "A console window is installing %s. This screen rechecks itself as soon "
+            "as that finishes." % key,
+        )
+
+    def _await_install(self, process) -> None:
+        try:
+            code = process.wait()
+        except Exception:
+            code = -1
+        # Re-probe here, not in the Tk handler: the driver check starts PowerShell
+        # and can take a few seconds, which would freeze the window.
+        try:
+            drivers.status(refresh=True)
+        except Exception:
+            pass
+        self.queue.put(("installed", code))
+
+    def _restart_admin(self) -> None:
+        if os.name != "nt":
+            return
+        if not messagebox.askyesno(
+            "Restart as Administrator",
+            "Windows will ask for permission. Rebirth will reopen at the ready check.",
+        ):
+            return
+        frozen = bool(getattr(sys, "frozen", False))
+        params = "" if frozen else "-m rebirth.gui"
+        if self.device is not None:
+            params += ' --device "%s"' % self.device.codename
+        if self.option is not None:
+            params += ' --option "%s"' % self.option.id
+        params += ' --assets "%s"' % self.assets
+        try:
+            import ctypes
+
+            if frozen:
+                cwd = os.path.dirname(os.path.abspath(sys.executable))
+            else:
+                cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            result = ctypes.windll.shell32.ShellExecuteW(
+                None, "runas", sys.executable, params.strip(), cwd, 1
+            )
+        except Exception as error:
+            messagebox.showerror("Rebirth", "Could not restart elevated:\n%s" % error)
+            return
+        if result <= 32:
+            messagebox.showwarning(
+                "Rebirth", "The elevated start was cancelled, so this window stays open."
+            )
+            return
+        self._on_close()
+
+    def _recheck(self) -> None:
+        """Re-read the PC and rescan USB, then redraw the ready check."""
+        self._scan()
+        self.show_ready()
+
+    def _reset_target(self) -> None:
+        if self.device is None or self.option is None:
+            return
+        if not messagebox.askyesno(
+            "Start over",
+            "Forget every completed step for:\n\n%s\n\nA later run begins at step 1. "
+            "Nothing on the Echo is changed." % self.option.name,
+            default="no",
+        ):
+            return
+        try:
+            self._journal().clear(self.option.id)
+        except JournalError as error:
+            messagebox.showerror("Rebirth", error.message, parent=self.root)
+            return
+        self.session = None
+        self.show_ready()
+
+    def _begin(self) -> None:
+        if self.device is None or self.option is None:
+            return
+        if self.queue_mode:
+            serial = self.queue_serial.strip()
+            wanted = clean_serial(serial)
+            if wanted:
+                try:
+                    current = detect.tool_serials(self.device.codename)
+                except Exception:
+                    current = []
+                clean_current = {clean_serial(value) for value in current}
+                if len(current) != 1 or wanted not in clean_current:
+                    messagebox.showwarning(
+                        "The device changed",
+                        "Queue slot %d was checked with serial %s, but that exact "
+                        "device is not the only one connected now.\n\nReconnect it, "
+                        "or go back to the queue and swap this slot."
+                        % (self.queue_index + 1, wanted),
+                        parent=self.root,
+                    )
+                    return
+        else:
+            try:
+                serials = detect.tool_serials(self.device.codename)
+            except Exception:
+                serials = []
+            if len(serials) > 1:
+                messagebox.showwarning(
+                    "More than one matching Echo",
+                    "Rebirth sees these serials:\n\n%s\n\nUnplug all but one. It "
+                    "will not guess which Echo owns the saved progress."
+                    % "\n".join(serials),
+                    parent=self.root,
+                )
+                return
+            serial = clean_serial(serials[0]) if serials else ""
+            if not serial:
+                messagebox.showwarning(
+                    "Serial not confirmed",
+                    "Rebirth could not read a serial from adb or fastboot just now.\n\n"
+                    "This run can continue, but its progress will not be saved; a "
+                    "second identical Echo cannot inherit it. Reconnect the Echo in "
+                    "Fire OS, fastboot or TWRP to enable resume.",
+                    parent=self.root,
+                )
+        extra = dict(self.files)
+        if self.device.codename == "checkers" and hasattr(self, "build_var"):
+            digits = re.sub(r"\D", "", self.build_var.get())
+            if digits:
+                extra["build"] = digits
+        self.session = Session(
+            self.device,
+            self.option,
+            assets=self.assets,
+            state=self.state,
+            serial=serial,
+            extra=extra,
+        )
+        self.cancel_event.clear()
+        self.session.ctx.cancel = self.cancel_event.is_set
+        self.finished_recorded = False
+        try:
+            ui.open_log(os.path.join(self.assets, "logs", self.device.codename + ".log"))
+        except OSError:
+            pass
+        self.index = self.session.first_pending()
+        self.show_steps()
+
+    # ------------------------------------------------------------------ files
+    def _pick_file(self, slot: FileSlot) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title=slot.label,
+            filetypes=[(slot.filter_name, slot.filter_pattern), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        if slot.copy_name:
+            try:
+                os.makedirs(self.workdir, exist_ok=True)
+                destination = os.path.join(self.workdir, slot.copy_name)
+                if os.path.abspath(path) != os.path.abspath(destination):
+                    shutil.copy2(path, destination)
+            except OSError as error:
+                messagebox.showerror(
+                    "Rebirth", "Could not copy that file into the workspace:\n%s" % error
+                )
+                return
+            self.files[slot.key] = destination
+        else:
+            self.files[slot.key] = path
+        if self.session is not None:
+            self.session.ctx.extra[slot.key] = self.files[slot.key]
+        if self.screen == "ready":
+            self.show_ready()
+        else:
+            self._log_line("Added %s:\n%s" % (slot.label, self.files[slot.key]), "ok")
+
+    def _download_slot(self, slot: FileSlot) -> None:
+        """Fetch one AUTO file from the Ready screen, without running its step."""
+        if self.fetching or self.device is None or self.option is None:
+            return
+        self.fetching = True
+        if self.fetch_label is not None:
+            self.fetch_label.configure(
+                text="Downloading %s..." % slot.label, fg=LINK
+            )
+
+        def work():
+            try:
+                path = fetch_slot(
+                    slot,
+                    self.device,
+                    self.option,
+                    self.workdir,
+                    emit=lambda line: self.queue.put(("fetch_log", line)),
+                )
+                self.queue.put(("fetch_done", slot.key, path or "", ""))
+            except Stop as error:
+                self.queue.put(("fetch_done", slot.key, "", error.message + "\n" + error.hint))
+            except Exception as error:  # noqa: BLE001 - surfaced in a dialog
+                self.queue.put(
+                    ("fetch_done", slot.key, "", "Unexpected error: %s" % error)
+                )
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # ------------------------------------------------------------------ screen 4
+    def show_steps(self) -> None:
+        if self.session is None:
+            self.show_ready()
+            return
+        if self.index >= len(self.session.steps):
+            self.show_done()
+            return
+        self.screen = "steps"
+        self._set_stage(3)
+        self._clear()
+        outer = tk.Frame(self.content, bg=BG)
+        outer.pack(fill="both", expand=True)
+        outer.grid_columnconfigure(0, weight=1)
+        outer.grid_rowconfigure(1, weight=1)
+
+        head = tk.Frame(outer, bg=BG)
+        head.grid(row=0, column=0, sticky="ew", padx=44, pady=(28, 0))
+        top = tk.Frame(head, bg=BG)
+        top.pack(fill="x")
+        self.step_pill = tk.Label(
+            top,
+            text="STEP 1 / 1",
+            bg=PANEL_2,
+            fg=ACCENT,
+            font=self.f_small_bold,
+            padx=9,
+            pady=4,
+        )
+        self.step_pill.pack(side="left")
+        self.step_title = tk.Label(top, text="", bg=BG, fg=TEXT, font=self.f_h2)
+        self.step_title.pack(side="left", padx=12)
+        self.step_chip = tk.Label(
+            top, text="", bg=PANEL_2, fg=MUTED, font=self.f_small_bold, padx=9, pady=4
+        )
+        self.step_chip.pack(side="right")
+        self.spinner = tk.Canvas(
+            top, width=22, height=22, bg=BG, highlightthickness=0, bd=0
+        )
+        self.spinner.pack(side="right", padx=(0, 10))
+        self.spinner.create_oval(3, 3, 19, 19, outline=PANEL_2, width=2)
+        self._spin_arc = self.spinner.create_arc(
+            3, 3, 19, 19, start=0, extent=90, style="arc", outline=ACCENT, width=2
+        )
+        self.spinner.itemconfigure(self._spin_arc, state="hidden")
+        self.progress = ttk.Progressbar(
+            head, style="Rebirth.Horizontal.TProgressbar", maximum=1.0
+        )
+        self.progress.pack(fill="x", pady=(14, 4))
+        self.step_meta = tk.Label(head, text="", bg=BG, fg=MUTED, font=self.f_small)
+        self.step_meta.pack(anchor="w")
+
+        body_wrap = tk.Frame(
+            outer, bg=PANEL, highlightthickness=1, highlightbackground=BORDER
+        )
+        body_wrap.grid(row=1, column=0, sticky="nsew", padx=44, pady=(12, 0))
+        self.body = tk.Text(
+            body_wrap,
+            height=10,
+            wrap="word",
+            bg=PANEL,
+            fg=TEXT,
+            bd=0,
+            highlightthickness=0,
+            padx=26,
+            pady=20,
+            insertbackground=TEXT,
+            cursor="arrow",
+            font=self.f_body,
+            spacing1=1,
+            spacing2=4,
+            spacing3=7,
+            state="disabled",
+        )
+        body_scroll = ttk.Scrollbar(body_wrap, orient="vertical", command=self.body.yview)
+        self.body.configure(yscrollcommand=body_scroll.set)
+        self.body.pack(side="left", fill="both", expand=True)
+        body_scroll.pack(side="right", fill="y")
+        self.body.tag_configure(
+            "h", foreground=ACCENT, font=self.f_tag, spacing1=16, spacing3=4
+        )
+        self.body.tag_configure("p", foreground=TEXT, font=self.f_body)
+        self.body.tag_configure("muted", foreground=MUTED, font=self.f_body)
+        self.body.tag_configure("ok", foreground=OK, font=self.f_body)
+        self.body.tag_configure("risk", foreground=BAD, font=self.f_body)
+        self.body.tag_configure(
+            "mono", foreground=MUTED, font=self.f_mono, lmargin1=18, lmargin2=18
+        )
+        self.body.tag_configure("source", foreground="#6b7485", font=self.f_small)
+
+        self.complete_box = tk.Frame(
+            outer, bg="#12261f", highlightthickness=1, highlightbackground="#2a5a45"
+        )
+        complete_inner = tk.Frame(self.complete_box, bg="#12261f")
+        complete_inner.pack(fill="x", padx=14, pady=9)
+        tk.Label(
+            complete_inner,
+            text="\u25cf",
+            bg="#12261f",
+            fg=OK,
+            font=self.f_medium_bold,
+        ).pack(side="left", anchor="n")
+        complete_text = tk.Frame(complete_inner, bg="#12261f")
+        complete_text.pack(side="left", fill="x", expand=True, padx=(9, 0))
+        self.complete_title = tk.Label(
+            complete_text,
+            text="STEP COMPLETE",
+            bg="#12261f",
+            fg=OK,
+            font=self.f_h2,
+            anchor="w",
+        )
+        self.complete_title.pack(fill="x")
+        self.complete_note = tk.Label(
+            complete_text,
+            text="",
+            bg="#12261f",
+            fg="#b9e4cf",
+            font=self.f_medium,
+            anchor="w",
+            justify="left",
+            wraplength=620,
+        )
+        self.complete_note.pack(fill="x")
+        self.complete_box.grid(row=2, column=0, sticky="ew", padx=44, pady=(10, 0))
+        self.complete_box.grid_remove()
+
+        self.attention_box = tk.Frame(
+            outer, bg="#221b10", highlightthickness=1, highlightbackground="#5a4a2a"
+        )
+        attention_inner = tk.Frame(self.attention_box, bg="#221b10")
+        attention_inner.pack(fill="x", padx=14, pady=9)
+        tk.Label(
+            attention_inner,
+            text="\u25cf",
+            bg="#221b10",
+            fg=WARN,
+            font=self.f_medium_bold,
+        ).pack(side="left", anchor="n")
+        attention_text = tk.Frame(attention_inner, bg="#221b10")
+        attention_text.pack(side="left", fill="x", expand=True, padx=(9, 0))
+        self.attention_title = tk.Label(
+            attention_text,
+            text="YOUR TURN",
+            bg="#221b10",
+            fg=WARN,
+            font=self.f_h2,
+            anchor="w",
+        )
+        self.attention_title.pack(fill="x")
+        self.attention_note = tk.Label(
+            attention_text,
+            text="",
+            bg="#221b10",
+            fg="#e8cf94",
+            font=self.f_medium,
+            anchor="w",
+            justify="left",
+            wraplength=620,
+        )
+        self.attention_note.pack(fill="x")
+        self.attention_box.grid(row=2, column=0, sticky="ew", padx=44, pady=(10, 0))
+        self.attention_box.grid_remove()
+
+        self.error_box = tk.Frame(
+            outer, bg="#261a1d", highlightthickness=1, highlightbackground="#4e2c33"
+        )
+        self.error_title = tk.Label(
+            self.error_box,
+            text="",
+            bg="#261a1d",
+            fg="#ff9a9a",
+            font=self.f_bold,
+            anchor="w",
+            justify="left",
+            wraplength=640,
+        )
+        self.error_title.pack(fill="x", padx=16, pady=(12, 2))
+        self.error_hint = tk.Label(
+            self.error_box,
+            text="",
+            bg="#261a1d",
+            fg="#e0b7b7",
+            font=self.f_small,
+            anchor="w",
+            justify="left",
+            wraplength=640,
+        )
+        self.error_hint.pack(fill="x", padx=16)
+        self.error_actions = tk.Frame(self.error_box, bg="#261a1d")
+        self.error_actions.pack(fill="x", padx=12, pady=(6, 10))
+
+        self.error_box.grid(row=3, column=0, sticky="ew", padx=44, pady=(10, 0))
+        self.error_box.grid_remove()
+
+        log_box = tk.Frame(outer, bg=BG)
+        log_box.grid(row=4, column=0, sticky="ew", padx=44, pady=(10, 0))
+        log_head = tk.Frame(log_box, bg=BG)
+        log_head.pack(fill="x")
+        tk.Label(log_head, text="OUTPUT", bg=BG, fg="#6b7485", font=self.f_tag).pack(
+            side="left"
+        )
+        tk.Label(
+            log_head,
+            text="streams here and into the log file",
+            bg=BG,
+            fg="#4f5766",
+            font=self.f_small,
+        ).pack(side="left", padx=8)
+        self.log = tk.Text(
+            log_box,
+            height=6,
+            wrap="word",
+            bg="#0a0c10",
+            fg="#b7c0ce",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground="#232833",
+            padx=14,
+            pady=10,
+            font=self.f_mono,
+            state="disabled",
+        )
+        log_scroll = ttk.Scrollbar(log_box, orient="vertical", command=self.log.yview)
+        self.log.configure(yscrollcommand=log_scroll.set)
+        self.log.pack(side="left", fill="both", expand=True)
+        log_scroll.pack(side="right", fill="y")
+        self.log.tag_configure("cmd", foreground=ACCENT)
+        self.log.tag_configure("ok", foreground=OK)
+        self.log.tag_configure("warn", foreground=WARN)
+        self.log.tag_configure("bad", foreground="#ff8a8a")
+        self.log.tag_configure("out", foreground="#b7c0ce")
+        self.log.tag_configure("hint", foreground="#5f6878")
+
+        divider = tk.Frame(outer, bg=BORDER, height=1)
+        divider.grid(row=5, column=0, sticky="ew", padx=44, pady=(10, 0))
+        footer = tk.Frame(outer, bg=BG)
+        footer.grid(row=6, column=0, sticky="ew", padx=44, pady=(12, 18))
+        self.back_btn = self._button(
+            footer,
+            "Back",
+            self._go_back,
+            "ghost",
+            tip="Go to the previous step without running anything.",
+        )
+        self.back_btn.pack(side="left")
+        self.plan_btn = self._button(
+            footer,
+            "View plan",
+            self._show_plan,
+            "subtle",
+            tip="Read every step of this target in one window.",
+        )
+        self.plan_btn.pack(side="left", padx=(8, 0))
+        self.rerun_btn = self._button(
+            footer,
+            "Run again",
+            self._rerun,
+            "ghost",
+            tip="Run this step again, for example after fixing the cause.",
+        )
+        self.auto_check = tk.Checkbutton(
+            footer,
+            text="Auto-advance",
+            variable=self.auto_var,
+            command=self._toggle_auto_advance,
+            bg=BG,
+            fg=MUTED,
+            activebackground=BG,
+            activeforeground=TEXT,
+            selectcolor=PANEL_2,
+            font=self.f_small,
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+            padx=4,
+        )
+        self.auto_check.pack(side="left", padx=(12, 0))
+        Tooltip(
+            self.auto_check,
+            "Move to the next step by itself when this one finishes.",
+        )
+        self.runall_btn = self._small_button(
+            footer,
+            "Run all",
+            self._toggle_auto_run,
+            "subtle",
+            tip="Run the remaining steps without a click at each one.",
+        )
+        self.runall_btn.pack(side="left", padx=(8, 0))
+        self.status_label = tk.Label(
+            footer, text="", bg=BG, fg=MUTED, font=self.f_body
+        )
+        self.status_label.pack(side="left", padx=14)
+        self.primary = self._button(
+            footer,
+            "Run step",
+            self._on_primary,
+            "primary",
+            tip="Start this step. While a download runs it cancels instead.",
+        )
+        self.primary.pack(side="right")
+
+        self._render_step()
+
+    def _insert_block(self, title, text, tag="p"):
+        if not text:
+            return
+        self.body.insert("end", title.upper() + "\n", ("h",))
+        self.body.insert("end", text.strip() + "\n", (tag,))
+
+    def _render_step(self) -> None:
+        if self.session is None:
+            return
+        if self.index >= len(self.session.steps):
+            self.show_done()
+            return
+        self._spinner_stop()
+        self._hide_attention()
+        self._cancel_job("_advance_job")
+        self.probe_token += 1
+        token = self.probe_token
+        step = self.session.steps[self.index]
+        done = self.session.is_done(step)
+
+        self.step_pill.configure(
+            text="STEP %d / %d" % (self.index + 1, len(self.session.steps))
+        )
+        self.step_title.configure(text=step.title)
+        self.step_meta.configure(
+            text="%s  \u00b7  %s" % (self.device.name, self.option.name)
+        )
+        self.progress.configure(value=float(self.index + 1) / len(self.session.steps))
+        if done:
+            self.step_chip.configure(text="  COMPLETED  ", bg="#1b352c", fg=OK)
+        elif step.optional:
+            self.step_chip.configure(text="  OPTIONAL  ", bg=PANEL_2, fg=MUTED)
+        else:
+            self.step_chip.configure(text="  TO DO  ", bg=PANEL_2, fg=MUTED)
+
+        self.body.configure(state="normal")
+        self.body.delete("1.0", "end")
+        self._insert_block("What this does", step.what)
+        self._insert_block("Why", step.why)
+        self._insert_block("Do", step.do)
+        if step.diagram:
+            self.body.insert("end", step.diagram.strip("\n") + "\n", ("mono",))
+        if step.note:
+            self._insert_block("Note", step.note, "muted")
+        self._insert_block("Success looks like", step.expect, "ok")
+        self._insert_block("Risk", step.risk, "risk")
+        if step.source:
+            self.body.insert("end", "SOURCE\n" + step.source + "\n", ("source",))
+        self.body.configure(state="disabled")
+        self.body.yview_moveto(0)
+
+        self._hide_error()
+        self._clear_log()
+        self.complete_box.grid_remove()
+        self.back_btn.configure(state="normal" if self.index > 0 else "disabled")
+        self.rerun_btn.pack_forget()
+        self.status_label.configure(text="", fg=MUTED, font=self.f_body)
+        if done:
+            self.rerun_btn.pack(
+                side="left", padx=(8, 0), before=self.status_label
+            )
+            self._mark_complete("Already completed - Next skips it.", "ALREADY COMPLETE")
+        elif self._step_needs_run(step):
+            self._set_primary("Run step", self._on_primary, True)
+        else:
+            self._set_primary("Next", self._on_primary, True)
+        self._update_auto_buttons()
+        if not done:
+            # The Show may already be where this step would put it. Ask it off
+            # the Tk thread: adb and fastboot can take seconds to answer.
+            self._probe_step(step, token)
+
+    def _cancel_download(self) -> None:
+        if not self.busy:
+            return
+        self.cancel_event.set()
+        self._set_primary("Cancelling...", None, False)
+        if self.status_label is not None:
+            self.status_label.configure(
+                text="Stopping the transfer; the partial file is kept.", fg=WARN
+            )
+
+    def _go_back(self) -> None:
+        if self.busy or self.index == 0:
+            return
+        if self.auto_run:
+            self._pause_auto("Paused. Nothing later will start by itself.")
+        self.index -= 1
+        self._render_step()
+
+    def _rerun(self) -> None:
+        """Run a step the journal says is finished again (a repair hatch)."""
+        if self.busy or self.session is None:
+            return
+        if self.auto_run:
+            self._pause_auto("Paused for the rerun.")
+        step = self.session.steps[self.index]
+        try:
+            self.session.mark_pending(step)
+        except Stop as error:
+            messagebox.showerror("Rebirth", error.message, parent=self.root)
+            return
+        self._start_step(step)
+
+    def _step_needs_run(self, step) -> bool:
+        return step_needs_run(step)
+
+    def _on_primary(self) -> None:
+        if self.busy or self.session is None:
+            return
+        if self.index >= len(self.session.steps):
+            self.show_done()
+            return
+        step = self.session.steps[self.index]
+        self._hide_attention()
+        if self.session.is_done(step):
+            self._advance()
+            return
+        if not self._step_needs_run(step):
+            try:
+                self.session.mark_done(step)
+            except Stop as error:
+                self._show_error(error.message, error.hint)
+                return
+            if self._resume_auto:
+                self._resume_auto = False
+                self.auto_run = True
+                self._update_auto_buttons()
+            self._advance()
+            return
+        self._start_step(step)
+
+    def _probe_step(self, step, token: int) -> None:
+        """Ask the device in the background whether this step is already done."""
+        if step.already is None or self.session is None:
+            return
+        session = self.session
+
+        def work():
+            note = session.probe(step)
+            if note:
+                self.queue.put(("step_already", token, note))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _step_already(self, token: int, note: str) -> None:
+        """A probe came back: mark the step done without redrawing the page."""
+        if token != self.probe_token or self.busy or self.screen != "steps":
+            return
+        if self.session is None or self.index >= len(self.session.steps):
+            return
+        step = self.session.steps[self.index]
+        try:
+            self.session.mark_done(step)
+        except Stop as error:
+            self._show_error(error.message, error.hint)
+            return
+        self._spinner_stop()
+        self.rerun_btn.pack(side="left", padx=(8, 0), before=self.status_label)
+        self._mark_complete("Already done: %s" % note, "ALREADY DONE")
+        if self.auto_run:
+            self._schedule_advance(600)
+
+    def _start_step(self, step) -> None:
+        self.probe_token += 1
+        self._cancel_job("_advance_job")
+        self.busy = True
+        self.cancel_event.clear()
+        self._hide_error()
+        self._hide_attention()
+        self.complete_box.grid_remove()
+        self.status_label.configure(font=self.f_body)
+        if self.back_btn is not None:
+            self.back_btn.configure(state="disabled")
+        if self.step_chip is not None:
+            self.step_chip.configure(text="  RUNNING  ", bg="#332a20", fg=WARN)
+        self._set_primary("Working...", None, False)
+        self._busy_label = "Working. Watch this window, and any console it opens."
+        self.status_label.configure(text=self._busy_label, fg=MUTED)
+        self._spinner_start(self._busy_label)
+        if step.id in DOWNLOAD_STEPS:
+            self._set_primary("Cancel download", self._cancel_download, True)
+        self._update_auto_buttons()
+        self._log_line("Starting: " + step.title, "cmd")
+        threading.Thread(target=self._work_step, args=(step,), daemon=True).start()
+
+    def _work_step(self, step) -> None:
+        session = self.session
+        if session is None:
+            return
+        warnings = []
+
+        def emit(line) -> None:
+            text = str(line)
+            if text.strip().startswith("[!]"):
+                warnings.append(text.strip())
+            self._thread_emit(text)
+
+        try:
+            advance = session.run_step(step, emit)
+            self.queue.put(("step_done", advance, "\n".join(warnings)))
+        except downloads.Cancelled as error:
+            self.queue.put(("download_cancelled", error.message, error.hint))
+        except Stop as error:
+            self.queue.put(("step_failed", error.message, error.hint))
+        except Exception as error:  # noqa: BLE001 - surfaced to the user, not swallowed
+            self.queue.put(
+                (
+                    "step_failed",
+                    "Unexpected error: %s" % error,
+                    traceback.format_exc(),
+                )
+            )
+
+    def _advance(self) -> None:
+        if self.session is None:
+            return
+        self._cancel_job("_advance_job")
+        self.index += 1
+        if self.index >= len(self.session.steps):
+            self.show_done()
+        else:
+            self._render_step()
+            if self.auto_run:
+                self._cancel_job("_auto_job")
+                self._auto_job = self.root.after(350, self._auto_step)
+
+    # ------------------------------------------------------- unattended running
+    def _cancel_job(self, name: str) -> None:
+        job = getattr(self, name, None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except (tk.TclError, ValueError):
+                pass
+            setattr(self, name, None)
+
+    def _schedule_advance(self, delay: int) -> None:
+        """Move on after a successful step, unless the page changed first."""
+        self._cancel_job("_advance_job")
+        token = self.probe_token
+
+        def go():
+            self._advance_job = None
+            try:
+                if (
+                    self.screen == "steps"
+                    and not self.busy
+                    and token == self.probe_token
+                ):
+                    self._advance()
+            except tk.TclError:
+                pass
+
+        self._advance_job = self.root.after(delay, go)
+
+    def _update_auto_buttons(self) -> None:
+        if self.runall_btn is not None:
+            try:
+                self.runall_btn.configure(
+                    text="Pause all" if self.auto_run else "Run all"
+                )
+            except tk.TclError:
+                pass
+
+    def _toggle_auto_advance(self) -> None:
+        self.auto_advance = bool(self.auto_var.get())
+
+    def _toggle_auto_run(self) -> None:
+        if self.auto_run:
+            self._pause_auto("Paused. The current step keeps running; Run all continues later.")
+            return
+        if self.session is None or self.screen != "steps":
+            return
+        self._resume_auto = False
+        self.auto_run = True
+        self._hide_attention()
+        self._update_auto_buttons()
+        if not self.busy:
+            self._auto_step()
+
+    def _pause_auto(self, note: str = "") -> None:
+        self.auto_run = False
+        self._resume_auto = False
+        self._cancel_job("_auto_job")
+        self._update_auto_buttons()
+        if note and self.status_label is not None:
+            try:
+                self.status_label.configure(text=note, fg=MUTED)
+            except tk.TclError:
+                pass
+
+    def _auto_step(self) -> None:
+        """Run the next step that needs no human, or stop and say why."""
+        self._auto_job = None
+        if (
+            not self.auto_run
+            or self.busy
+            or self.screen != "steps"
+            or self.session is None
+        ):
+            return
+        if self.index >= len(self.session.steps):
+            self.show_done()
+            return
+        step = self.session.steps[self.index]
+        action = auto_action(step, self.session.is_done(step))
+        if action == "advance":
+            self._schedule_advance(200)
+        elif action == "read":
+            try:
+                self.session.mark_done(step)
+            except Stop as error:
+                self._show_error(error.message, error.hint)
+                return
+            self._schedule_advance(200)
+        elif action == "manual":
+            self._needs_you(
+                "This step needs something done on the device itself. Read it, "
+                "do it, then press Next. Unattended mode waits here."
+            )
+        elif action == "confirm":
+            self._needs_you(
+                "This step writes to the device, so it asks for confirmation "
+                "first. Press Run step when you are ready; unattended mode "
+                "never answers that question for you."
+            )
+        elif action == "console":
+            self._needs_you(
+                "This step opens its own console window and may ask a question "
+                "there. Press Run step to open it."
+            )
+        else:
+            self._start_step(step)
+
+    def _needs_you(self, note: str, title: str = "YOUR TURN") -> None:
+        # An unattended run that stopped only because a person is needed gets
+        # to carry on by itself once that person has done the thing.
+        self._resume_auto = bool(self.auto_run)
+        self.auto_run = False
+        self._cancel_job("_auto_job")
+        self._update_auto_buttons()
+        self._spinner_stop()
+        if self.attention_box is not None:
+            try:
+                self.attention_title.configure(text=title)
+                self.attention_note.configure(text=note)
+                self.attention_box.grid()
+            except tk.TclError:
+                pass
+        if self.complete_box is not None:
+            try:
+                self.complete_box.grid_remove()
+            except tk.TclError:
+                pass
+        step = None
+        if self.session is not None and self.index < len(self.session.steps):
+            step = self.session.steps[self.index]
+        label = "Run step" if step is None or self._step_needs_run(step) else "Next"
+        self._set_primary(label, self._on_primary, True)
+        if self.status_label is not None:
+            self.status_label.configure(text=note, fg=WARN)
+        self._notify_user()
+
+    def _hide_attention(self) -> None:
+        if self.attention_box is not None:
+            try:
+                self.attention_box.grid_remove()
+            except tk.TclError:
+                pass
+
+    def _notify_user(self) -> None:
+        """A bell and a taskbar flash: the run needs a person."""
+        try:
+            self.root.bell()
+        except tk.TclError:
+            pass
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class FLASHWINFO(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.UINT),
+                    ("hwnd", wintypes.HWND),
+                    ("dwFlags", wintypes.DWORD),
+                    ("uCount", wintypes.UINT),
+                    ("dwTimeout", wintypes.DWORD),
+                ]
+
+            hwnd = ctypes.windll.user32.GetAncestor(self.root.winfo_id(), 2)
+            info = FLASHWINFO(
+                ctypes.sizeof(FLASHWINFO), hwnd, 0x0000000E, 3, 0
+            )
+            ctypes.windll.user32.FlashWindowEx(ctypes.byref(info))
+        except Exception:
+            pass
+
+    # ---------------------------------------------------------------- spinner
+    def _spinner_start(self, label: str = "Working") -> None:
+        self._busy_since = time.monotonic()
+        self._busy_label = label
+        if self.spinner is not None and self._spin_arc is not None:
+            try:
+                self.spinner.itemconfigure(self._spin_arc, state="normal")
+            except tk.TclError:
+                pass
+        self._cancel_job("_spin_job")
+        self._spin_tick()
+
+    def _spin_tick(self) -> None:
+        self._spin_job = None
+        if not self.busy:
+            return
+        try:
+            if self.spinner is None or not self.spinner.winfo_exists():
+                return
+            self._spin_angle = (self._spin_angle - 18) % 360
+            if self._spin_arc is not None:
+                self.spinner.itemconfigure(self._spin_arc, start=self._spin_angle)
+            elapsed = int(time.monotonic() - self._busy_since)
+            if self.status_label is not None and elapsed >= 1:
+                self.status_label.configure(
+                    text="%s  %ds" % (self._busy_label, elapsed), fg=MUTED
+                )
+            self._spin_job = self.root.after(80, self._spin_tick)
+        except tk.TclError:
+            return
+
+    def _spinner_stop(self) -> None:
+        self._cancel_job("_spin_job")
+        if self.spinner is not None and self._spin_arc is not None:
+            try:
+                self.spinner.itemconfigure(self._spin_arc, state="hidden")
+            except tk.TclError:
+                pass
+
+    def _finish_step(self, advance: bool = True, warning: str = "") -> None:
+        self._spinner_stop()
+        if warning:
+            self.auto_run = False
+            self._resume_auto = False
+            self._update_auto_buttons()
+            self._mark_complete(
+                "The step reported a warning. Read the output above, then press Next.",
+                "CHECK THE OUTPUT",
+            )
+            self._needs_you(
+                "The step finished with a warning. Read the output, check the device, "
+                "then press Next or Run again.",
+                title="CHECK THE OUTPUT",
+            )
+            return
+        if self._resume_auto:
+            self._resume_auto = False
+            self.auto_run = True
+            self._update_auto_buttons()
+        self._mark_complete(
+            "Step complete. Moving on..."
+            if (self.auto_advance or self.auto_run)
+            else "Step complete. Press Next when you are ready.",
+            "STEP COMPLETE",
+        )
+        if self.auto_advance or self.auto_run:
+            self._schedule_advance(700)
+
+    def _mark_complete(self, note: str, title: str = "STEP COMPLETE") -> None:
+        self._spinner_stop()
+        self._hide_attention()
+        self.busy = False
+        if self.complete_box is not None:
+            self.complete_title.configure(text=title)
+            self.complete_note.configure(text=note)
+            self.complete_box.grid()
+        if self.step_chip is not None:
+            self.step_chip.configure(text="  COMPLETED  ", bg="#1b352c", fg=OK)
+        if self.status_label is not None:
+            self.status_label.configure(text=note, fg=OK, font=self.f_medium_bold)
+        self._set_primary("Next", self._on_primary, True)
+        if self.primary is not None:
+            self.primary.configure(
+                highlightthickness=2, highlightbackground=OK, highlightcolor=OK
+            )
+
+    def _show_error(self, message: str, hint: str) -> None:
+        self._spinner_stop()
+        self.auto_run = False
+        self._resume_auto = False
+        self._update_auto_buttons()
+        self.busy = False
+        if self.queue_mode:
+            self._queue_mark_failed(message)
+        self.error_title.configure(text=message)
+        self.error_hint.configure(text=hint or "")
+        for child in self.error_actions.winfo_children():
+            child.destroy()
+        step = self.session.steps[self.index] if self.session else None
+        keys = STEP_SLOTS.get(getattr(step, "id", ""), ())
+        slots = [slot for slot in self.slots if slot.key in keys]
+        for slot in slots:
+            button = self._small_button(
+                self.error_actions,
+                "Add " + slot.label,
+                lambda item=slot: self._pick_file(item),
+            )
+            button.pack(side="left", padx=(6, 0))
+        if self.queue_mode:
+            last = self.queue_index + 1 >= len(self.device_queue)
+            skip = self._small_button(
+                self.error_actions,
+                "Finish queue" if last else "Skip to next device",
+                self._queue_skip_failed,
+            )
+            skip.pack(side="left", padx=(6, 0))
+        back_to_ready = self._small_button(
+            self.error_actions, "Ready check", self._back_to_ready
+        )
+        back_to_ready.pack(side="right", padx=(0, 6))
+        open_folder = self._small_button(
+            self.error_actions, "Open workspace folder", self._open_workspace, "subtle"
+        )
+        open_folder.pack(side="right", padx=(0, 6))
+        self.complete_box.grid_remove()
+        self.error_box.grid()
+        self._set_primary("Retry", self._on_primary, True)
+        self._notify_user()
+        self.status_label.configure(text="Stopped - nothing later ran.", fg=BAD, font=self.f_bold)
+        if self.step_chip is not None:
+            self.step_chip.configure(text="  STOPPED  ", bg="#3a2226", fg="#ff9a9a")
+
+    def _hide_error(self) -> None:
+        try:
+            self.error_box.grid_remove()
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _back_to_ready(self) -> None:
+        """Leave the step run without forgetting the journal, and recheck."""
+        if self.busy:
+            return
+        try:
+            ui.close_log()
+        except Exception:
+            pass
+        self.session = None
+        self.show_ready()
+
+    # ------------------------------------------------------------------ output
+    def _thread_emit(self, text: str) -> None:
+        self.queue.put(("log", text))
+
+    def _clear_log(self) -> None:
+        if self.log is None:
+            return
+        try:
+            self.log.configure(state="normal")
+            self.log.delete("1.0", "end")
+            self.log.insert(
+                "end", "This step has not run yet. Its output appears here.\n", ("hint",)
+            )
+            self.log.configure(state="disabled")
+            self.log_empty = True
+        except tk.TclError:
+            pass
+
+    def _log_line(self, text: str, tag: Optional[str] = None) -> None:
+        if self.log is None:
+            return
+        try:
+            if not self.log.winfo_exists():
+                return
+            self.log.configure(state="normal")
+            if self.log_empty:
+                self.log.delete("1.0", "end")
+                self.log_empty = False
+            if tag is None:
+                stripped = text.strip()
+                if stripped.startswith("$ "):
+                    tag = "cmd"
+                elif stripped.startswith("[ok]"):
+                    tag = "ok"
+                elif stripped.startswith("[!]"):
+                    tag = "warn"
+                elif stripped.startswith("[RISK]"):
+                    tag = "bad"
+                else:
+                    tag = "out"
+            self.log.insert("end", text.rstrip() + "\n", (tag,))
+            self.log.see("end")
+            lines = int(self.log.index("end-1c").split(".")[0])
+            if lines > 1200:
+                self.log.delete("1.0", "400.0")
+            self.log.configure(state="disabled")
+        except tk.TclError:
+            return
+
+    # ------------------------------------------------------------------ done
+    def show_done(self) -> None:
+        if self.screen == "done":
+            return
+        if self.queue_mode:
+            if self.queue_transition:
+                return
+            self.queue_transition = True
+            try:
+                self._spinner_stop()
+                self.auto_run = False
+                self._update_auto_buttons()
+                self._hide_attention()
+                self._queue_record_current(True, "Target reached.")
+                self._queue_advance()
+            finally:
+                self.queue_transition = False
+            return
+        self._spinner_stop()
+        self.auto_run = False
+        self._update_auto_buttons()
+        self._hide_attention()
+        self.screen = "done"
+        self._notify_user()
+        self._set_stage(4)
+        if self.session is not None and not self.finished_recorded:
+            try:
+                self.session.record("done")
+            except Stop as error:
+                self._log_line("[!] " + error.message, "warn")
+            self.finished_recorded = True
+        title = "Unlocked."
+        if self.option is not None and self.option.id in ("stock", "restore-stock"):
+            title = "Back on stock."
+
+        body, left, right = self._page(
+            "Target reached",
+            title,
+            "Every step finished. The log below is the record of what ran.",
+        )
+
+        info = self._panel(body)
+        rows = [
+            ("Device", self.device.name if self.device else "-"),
+            ("Target", self.option.name if self.option else "-"),
+            ("Steps", "%d" % (len(self.session.steps) if self.session else 0)),
+            (
+                "Log",
+                os.path.join(
+                    self.assets, "logs", (self.device.codename if self.device else "rebirth") + ".log"
+                ),
+            ),
+        ]
+        for label, value in rows:
+            row = tk.Frame(info, bg=PANEL)
+            row.pack(fill="x", pady=3)
+            tk.Label(
+                row, text=label.upper(), bg=PANEL, fg="#6b7485", font=self.f_tag, width=7, anchor="w"
+            ).pack(side="left")
+            tk.Label(
+                row,
+                text=value,
+                bg=PANEL,
+                fg=TEXT if label != "Log" else MUTED,
+                font=self.f_body if label != "Log" else self.f_mono,
+                wraplength=620,
+                justify="left",
+            ).pack(side="left", anchor="w")
+
+        self._subhead(body, "What now")
+        notes = NEXT_STEPS.get(
+            (self.device.codename if self.device else "", self.option.id if self.option else ""),
+            [],
+        )
+        for note in notes:
+            bullet = tk.Frame(body, bg=BG)
+            bullet.pack(fill="x", pady=3)
+            tk.Label(bullet, text="\u2022", bg=BG, fg=ACCENT, font=self.f_bold).pack(
+                side="left", anchor="n"
+            )
+            tk.Label(
+                bullet,
+                text=note,
+                bg=BG,
+                fg=MUTED,
+                font=self.f_body,
+                wraplength=640,
+                justify="left",
+            ).pack(side="left", anchor="w", padx=(8, 0))
+        if self.device is not None:
+            for note in self.device.notes:
+                bullet = tk.Frame(body, bg=BG)
+                bullet.pack(fill="x", pady=3)
+                tk.Label(bullet, text="\u2022", bg=BG, fg="#4f5766", font=self.f_bold).pack(
+                    side="left", anchor="n"
+                )
+                tk.Label(
+                    bullet,
+                    text=note,
+                    bg=BG,
+                    fg="#6b7485",
+                    font=self.f_small,
+                    wraplength=640,
+                    justify="left",
+                ).pack(side="left", anchor="w", padx=(8, 0))
+
+        log_button = self._button(
+            left, "View log", self._open_log, "ghost", tip="Open the run log file."
+        )
+        log_button.pack(side="left")
+        folder = self._button(
+            left,
+            "Open folder",
+            self._open_workspace,
+            "subtle",
+            tip="Open the workspace folder in Explorer.",
+        )
+        folder.pack(side="left", padx=(8, 0))
+        diagnostics_button = self._button(
+            left,
+            "Save diagnostics",
+            self._save_diagnostics,
+            "subtle",
+            tip="Zip the logs and the device journal for a bug report.",
+        )
+        diagnostics_button.pack(side="left", padx=(8, 0))
+        again = self._button(
+            right,
+            "Start over",
+            self._start_over,
+            "primary",
+            tip="Go back to the device picker and keep the logs.",
+        )
+        again.pack(side="right")
+        self._update_rail()
+        try:
+            ui.close_log()
+        except Exception:
+            pass
+
+    def _save_diagnostics(self) -> None:
+        if self.diagnostics_busy:
+            return
+        self.diagnostics_busy = True
+        if self.diagnostics_link is not None:
+            try:
+                self.diagnostics_link.configure(text="Building diagnostics...", fg=ACCENT)
+            except tk.TclError:
+                pass
+
+        def work():
+            try:
+                bundle = diagnostics.create_bundle(
+                    assets=self.assets,
+                    state_path=self.state.path if self.state is not None else None,
+                )
+            except Exception as error:  # noqa: BLE001 - shown in a dialog
+                self.queue.put(("diagnostics", None, str(error)))
+            else:
+                self.queue.put(("diagnostics", bundle, ""))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_recovery(self) -> None:
+        """Open the read-only recovery report, scanning in the background."""
+        if self.recovery_busy:
+            return
+        self.recovery_busy = True
+        if self.recovery_link is not None:
+            try:
+                self.recovery_link.configure(text="Reading USB and journal...", fg=ACCENT)
+            except tk.TclError:
+                pass
+
+        def work():
+            try:
+                report = recovery.build_report(
+                    state_path=self.state.path if self.state is not None else None
+                )
+            except Exception as error:  # noqa: BLE001 - shown in a dialog
+                self.queue.put(("recovery", None, str(error)))
+            else:
+                self.queue.put(("recovery", report, ""))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _recovery_ready(self, report, error) -> None:
+        self.recovery_busy = False
+        if self.recovery_link is not None:
+            try:
+                self.recovery_link.configure(text="Recovery guide", fg=MUTED)
+            except tk.TclError:
+                pass
+        if report is None or error:
+            messagebox.showerror(
+                "Rebirth",
+                "Could not build the recovery guide:\n\n%s" % (error or "unknown error"),
+                parent=self.root,
+            )
+            return
+        text = self._text_dialog(
+            "Rebirth - recovery guide",
+            "RECOVERY GUIDE",
+            "Read-only: nothing on the device or in the journal was changed.",
+            "Rebirth read USB, adb and fastboot, then the last saved journal step. "
+            "Use the numbered instructions at the bottom.",
+            820,
+            700,
+        )
+        text.tag_configure("head", foreground=TEXT, font=self.f_medium_bold, spacing1=10)
+        text.tag_configure("plain", foreground=MUTED, font=self.f_small)
+        text.tag_configure("warn", foreground=WARN, font=self.f_small_bold)
+        for line in recovery.report_lines(report):
+            if line in ("WHAT REBIRTH SEES", "LAST SAVED RUN", "WHAT TO DO NOW"):
+                text.insert("end", line + "\n", ("head",))
+            elif line.startswith("READ-ONLY:"):
+                text.insert("end", line + "\n", ("warn",))
+            else:
+                text.insert("end", line + "\n", ("plain",))
+        text.configure(state="disabled")
+
+    def _diagnostics_ready(self, bundle, error) -> None:
+        self.diagnostics_busy = False
+        if self.diagnostics_link is not None:
+            try:
+                self.diagnostics_link.configure(text="Diagnostics bundle", fg=MUTED)
+            except tk.TclError:
+                pass
+        if bundle is None or error:
+            messagebox.showerror(
+                "Rebirth",
+                "Could not build the diagnostics bundle:\n\n%s" % (error or "unknown error"),
+                parent=self.root,
+            )
+            return
+        messagebox.showinfo(
+            "Diagnostics bundle",
+            "Saved to:\n\n%s\n\n%s\n\nThe folder will open now. Review the ZIP "
+            "before attaching it anywhere: the logs contain device serials and "
+            "your user name." % (bundle.path, diagnostics.human_size(bundle.size)),
+            parent=self.root,
+        )
+        self._open_path(os.path.dirname(bundle.path))
+
+    def _open_log(self) -> None:
+        if self.device is None:
+            return
+        path = os.path.join(self.assets, "logs", self.device.codename + ".log")
+        if os.path.isfile(path):
+            self._open_path(path)
+        else:
+            messagebox.showinfo("Rebirth", "No log file exists yet for this device.")
+
+    def _start_over(self) -> None:
+        if self.session is not None:
+            try:
+                ui.close_log()
+            except Exception:
+                pass
+        self.session = None
+        self.device = None
+        self.option = None
+        self.files = {}
+        self.build_text = ""
+        self.index = 0
+        self.device_queue = DeviceQueue()
+        self.queue_mode = False
+        self.queue_index = 0
+        self.queue_serial = ""
+        self.queue_transition = False
+        self.show_welcome()
+
+    def _set_window_icon(self) -> None:
+        """Give the window the phoenix icon, on the taskbar and in the title bar.
+
+        ``iconphoto`` works everywhere; Windows also takes the multi-size .ico
+        through ``iconbitmap``, which is what Explorer and the taskbar use. A
+        missing or unreadable asset leaves Tk's default icon in place.
+        """
+        try:
+            png = asset_path("icon.png")
+            ico = asset_path("icon.ico")
+            if os.path.exists(png):
+                # Tk drops images that have no Python reference left.
+                self.icon_image = tk.PhotoImage(file=png)
+                self.root.iconphoto(True, self.icon_image)
+            if os.name == "nt" and os.path.exists(ico):
+                self.root.iconbitmap(default=ico)
+        except (tk.TclError, OSError):
+            pass
+
+    # ------------------------------------------------------------------ dialogs
+    def _text_dialog(self, title, kicker, heading, blurb, width, height):
+        window = tk.Toplevel(self.root)
+        window.title(title)
+        window.configure(bg=BG)
+        self._place_dialog(window, width, height)
+        window.transient(self.root)
+        tk.Label(
+            window, text=kicker, bg=BG, fg=ACCENT, font=self.f_tag
+        ).pack(anchor="w", padx=24, pady=(22, 2))
+        if heading:
+            tk.Label(
+                window,
+                text=heading,
+                bg=BG,
+                fg=TEXT,
+                font=self.f_h2,
+                justify="left",
+                wraplength=width - 48,
+            ).pack(anchor="w", padx=24)
+        if blurb:
+            tk.Label(
+                window,
+                text=blurb,
+                bg=BG,
+                fg=MUTED if heading else TEXT,
+                font=self.f_small if heading else self.f_body,
+                wraplength=width - 48,
+                justify="left",
+            ).pack(anchor="w", padx=24, pady=(4, 10))
+        dialog_footer = tk.Frame(window, bg=BG)
+        dialog_footer.pack(side="bottom", fill="x", padx=24, pady=(8, 20))
+        self._button(dialog_footer, "Close", window.destroy, "ghost").pack(side="right")
+        text = tk.Text(
+            window,
+            wrap="word",
+            bg=PANEL,
+            fg=TEXT,
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            padx=18,
+            pady=14,
+            font=self.f_body,
+            spacing3=8,
+        )
+        scroll = ttk.Scrollbar(window, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        text.pack(side="left", fill="both", expand=True, padx=(24, 0), pady=(0, 20))
+        scroll.pack(side="right", fill="y", padx=(0, 18), pady=(0, 20))
+        return text
+
+    def _show_plan(self) -> None:
+        if self.session is None:
+            return
+        text = self._text_dialog(
+            "Rebirth - the whole plan",
+            "THE WHOLE PLAN",
+            "%s  -  %s" % (self.device.name, self.option.name),
+            "Read-only. Use Next in the main window to move through it.",
+            760,
+            640,
+        )
+        text.tag_configure("done", foreground=OK)
+        text.tag_configure("next", foreground=ACCENT)
+        text.tag_configure("pending", foreground=MUTED)
+        text.tag_configure("head", font=self.f_bold)
+        for number, step in enumerate(self.session.steps, 1):
+            if self.session.is_done(step):
+                mark, tag = "DONE", "done"
+            elif number - 1 == self.index:
+                mark, tag = "NEXT", "next"
+            else:
+                mark, tag = "    ", "pending"
+            text.insert("end", "%s  %d. %s\n" % (mark, number, step.title), (tag, "head"))
+            if step.what:
+                text.insert("end", "      " + step.what + "\n", ("pending",))
+        text.configure(state="disabled")
+
+    def _show_sources(self) -> None:
+        text = self._text_dialog(
+            "Rebirth - sources and credits",
+            "SOURCES & CREDITS",
+            "",
+            "Rebirth orchestrates other people's exploits. It does not contain or "
+            "repackage their code.",
+            760,
+            600,
+        )
+        Tooltip(
+            text,
+            "Click a name to open the link in your browser. Click an address "
+            "to copy the whole address at once.",
+        )
+        text.tag_configure("head", foreground=TEXT, font=self.f_medium_bold, spacing1=10)
+        text.tag_configure("plain", foreground=MUTED, font=self.f_small)
+        link = 0
+
+        # An xdaforums address is wider than this panel, and word wrap then
+        # breaks it in the middle of a path segment and leaves one stray
+        # character on a line of its own. Measure the real font once and split
+        # each address at "/" boundaries, so every line is a whole piece of it.
+        text.update_idletasks()
+        panel_width = text.winfo_width()
+        if panel_width <= 1:  # not mapped yet: use the width 760 - chrome
+            panel_width = 700
+        url_budget = max(240, panel_width - 44)
+        url_font = tkfont.Font(font=self.f_small)
+        # The whole address for each printed block, keyed by the tag that marks
+        # that block. The lines on screen have breaks that are not part of the
+        # address, so a copy must come from here and never from the screen text.
+        full_urls: Dict[str, str] = {}
+
+        def url_lines(url: str) -> List[str]:
+            """Split one URL into lines that fit the panel, at "/" or "-".
+
+            The last "/" that still fits wins, so an address usually breaks
+            after its host (``https://xdaforums.com/t/``) and keeps the path in
+            one piece. Only a path that is too long on its own is cut, and then
+            at a "-" where it reads as a break, never in the middle of a word.
+            """
+            pieces: List[str] = []
+            rest = url
+            while url_font.measure(rest) > url_budget and len(rest) > 1:
+                # Longest prefix that still fits the panel.
+                low, high = 1, len(rest) - 1
+                while low < high:
+                    middle = (low + high + 1) // 2
+                    if url_font.measure(rest[:middle]) <= url_budget:
+                        low = middle
+                    else:
+                        high = middle - 1
+                cut = rest.rfind("/", 0, low + 1)
+                if cut < 8:  # no usable slash: try a dash before a hard cut
+                    cut = rest.rfind("-", 0, low + 1)
+                if cut < 8:
+                    cut = low - 1  # one unbroken token: cut where it fits
+                pieces.append(rest[: cut + 1])
+                rest = rest[cut + 1 :]
+            if rest:
+                pieces.append(rest)
+            return pieces
+
+        def _muted(tag_name: str) -> None:
+            """Put an address block back to its usual colour."""
+            try:
+                text.tag_configure(tag_name, foreground=MUTED)
+            except tk.TclError:  # the dialog was closed before the timer ran
+                pass
+
+        def copy_url(url: str, tag_name: str) -> None:
+            """Copy a whole address, then flash its block green to confirm.
+
+            The clipboard gets the stored address, not the wrapped lines, so a
+            paste gives a URL that still works.
+            """
+            try:
+                text.clipboard_clear()
+                text.clipboard_append(url)
+            except tk.TclError:
+                return
+            try:
+                text.tag_configure(tag_name, foreground=OK)
+                text.after(1200, lambda: _muted(tag_name))
+            except tk.TclError:
+                pass
+
+        def on_copy(event=None):
+            """Copy a selection; a selection inside one address stays whole."""
+            try:
+                first = text.index("sel.first")
+                last = text.index("sel.last")
+            except tk.TclError:
+                return None
+            for tag_name, url in full_urls.items():
+                span = text.tag_ranges(tag_name)
+                # A tag can cover more than one run; check each run in turn.
+                for index in range(0, len(span) - 1, 2):
+                    start, end = str(span[index]), str(span[index + 1])
+                    if text.compare(first, ">=", start) and text.compare(last, "<=", end):
+                        text.clipboard_clear()
+                        text.clipboard_append(url)
+                        return "break"
+            return None
+
+        def add_link(label: str, url: str) -> None:
+            """A clickable label in this dialog, with the URL printed under it.
+
+            The address wraps at "/" so it reads well, but those breaks are for
+            the eye only: clicking an address copies the whole URL, and a
+            selection inside it copies the whole URL too.
+            """
+            nonlocal link
+            link += 1
+            tag = "link%d" % link
+            block = "address%d" % link
+            full_urls[block] = url
+            text.tag_configure(tag, foreground=LINK, underline=True, font=self.f_small)
+            text.tag_configure(block, foreground=MUTED, font=self.f_small)
+            text.insert("end", "  " + label + "\n", (tag,))
+            for piece in url_lines(url):
+                text.insert("end", "  " + piece + "\n", ("plain", block))
+            text.tag_bind(
+                tag, "<Button-1>", lambda event, target=url: webbrowser.open(target)
+            )
+            text.tag_bind(tag, "<Enter>", lambda event: text.configure(cursor="hand2"))
+            text.tag_bind(tag, "<Leave>", lambda event: text.configure(cursor=""))
+            text.tag_bind(
+                block,
+                "<Button-1>",
+                lambda event, target=url, name=block: copy_url(target, name),
+            )
+            text.tag_bind(block, "<Enter>", lambda event: text.configure(cursor="hand2"))
+            text.tag_bind(block, "<Leave>", lambda event: text.configure(cursor=""))
+
+        text.insert("end", "About\n", ("head",))
+        text.insert(
+            "end",
+            "Rebirth %s - MIT licensed. The tools it drives keep their own "
+            "licences, listed below.\n" % __version__,
+            ("plain",),
+        )
+        # The plain-language disclaimer. The README has the full text; this is
+        # the copy a user of the packaged .exe actually sees, so it names the
+        # one thing that matters most: the exploits are not the author's work.
+        text.insert("end", "What this is, and what you accept\n", ("head",))
+        text.insert(
+            "end",
+            "Rebirth puts other people's open-source tools in one app. The "
+            "exploits, jailbreaks and recovery tools are their authors' work, "
+            "not the Rebirth author's, and they keep their own licences.\n"
+            "Rebirth comes as is, with no warranty. Use it at your own risk: "
+            "the author accepts no liability for a bricked or damaged device, "
+            "lost data, a voided warranty or any other loss. Read \"Who made "
+            "this, and what you accept by using it\" in README.md.\n",
+            ("plain",),
+        )
+        for device in all_devices():
+            text.insert("end", device.name + "\n", ("head",))
+            for label, url in device.sources:
+                add_link(label, url)
+        text.insert("end", "Support Rebirth\n", ("head",))
+        add_link("Buy Me a Coffee", "https://buymeacoffee.com/einnovoeg")
+        text.insert("end", "Project\n", ("head",))
+        add_link("GitHub profile", "https://github.com/einnovoeg")
+        text.insert(
+            "end",
+            "\nRebirth is not affiliated with or endorsed by Amazon. Amazon, Echo, Echo "
+            "Dot and Echo Show are trademarks of Amazon.com, Inc.\n",
+            ("plain",),
+        )
+        # Copy with the keyboard too, so a selection that spans an address
+        # still lands on the clipboard as one usable URL.
+        text.bind("<<Copy>>", on_copy)
+        text.bind("<Control-c>", on_copy)
+        text.configure(state="disabled")
+
+    # ------------------------------------------------------------------ async I/O
+    def _scan(self) -> None:
+        self.scanning = True
+        self._update_detection_ui()
+
+        def work():
+            try:
+                found = detect.detect()
+            except Exception:
+                found = []
+            names = set()
+            serials: Dict[str, List[str]] = {}
+            for item in found:
+                if item.device is None:
+                    continue
+                codename = item.device.codename
+                names.add(codename)
+                if item.kind not in ("adb", "fastboot"):
+                    continue
+                text = (item.serial or "").strip()
+                if not text:
+                    continue
+                bucket = serials.setdefault(codename, [])
+                if text.upper() not in {value.upper() for value in bucket}:
+                    bucket.append(text)
+            self.queue.put(("detected", names, serials))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _pump(self) -> None:
+        try:
+            while True:
+                message = self.queue.get_nowait()
+                try:
+                    self._handle(message)
+                except tk.TclError:
+                    pass
+                except Exception:
+                    self._crash(traceback.format_exc())
+        except queue.Empty:
+            pass
+        try:
+            if self.root.winfo_exists():
+                self.root.after(60, self._pump)
+        except tk.TclError:
+            pass
+
+    def _handle(self, message) -> None:
+        kind = message[0]
+        if kind == "log":
+            self._log_line(message[1])
+        elif kind == "detected":
+            self.scanning = False
+            self.detected = message[1]
+            self.serials = message[2] if len(message) > 2 else {}
+            self._update_detection_ui()
+            if self.screen == "ready":
+                self._update_identity()
+                self._refresh_begin()
+        elif kind == "build":
+            if self.screen == "ready" and message[1] is not None:
+                if not self.build_var.get().strip():
+                    self.build_var.set(str(message[1]))
+            elif (
+                self.screen == "ready"
+                and self.firmware_label is not None
+                and not self.build_var.get().strip()
+            ):
+                self.firmware_label.configure(
+                    text=(
+                        "Could not read the build over adb. Find it under Settings > "
+                        "Device Options > About, or type it above."
+                    ),
+                    fg=MUTED,
+                )
+        elif kind == "installed":
+            if self.screen == "ready":
+                self.show_ready()
+        elif kind == "fetch_log":
+            if self.screen == "ready" and self.fetch_label is not None:
+                line = str(message[1]).strip()
+                if line:
+                    self.fetch_label.configure(text=line, fg=MUTED)
+        elif kind == "fetch_done":
+            self.fetching = False
+            _key, path, problem = message[1], message[2], message[3]
+            if problem:
+                if self.fetch_label is not None:
+                    self.fetch_label.configure(text="", fg=MUTED)
+                messagebox.showerror("Download failed", problem, parent=self.root)
+            else:
+                name = os.path.basename(path) if path else "the file"
+                if self.screen == "ready":
+                    self.show_ready()
+                    if self.fetch_label is not None:
+                        self.fetch_label.configure(
+                            text="Downloaded %s. The step will verify it again." % name,
+                            fg=OK,
+                        )
+        elif kind == "step_done":
+            self._finish_step(
+                bool(message[1]) if len(message) > 1 else True,
+                message[2] if len(message) > 2 else "",
+            )
+        elif kind == "step_already":
+            _, token, note = message
+            self._step_already(token, note)
+        elif kind == "step_failed":
+            self._show_error(message[1], message[2])
+        elif kind == "diagnostics":
+            self._diagnostics_ready(message[1], message[2])
+        elif kind == "recovery":
+            self._recovery_ready(message[1], message[2])
+        elif kind == "download_cancelled":
+            self._spinner_stop()
+            self.auto_run = False
+            self._update_auto_buttons()
+            self.busy = False
+            self._log_line(
+                "Cancelled. The partial download is kept and resumes next time.", "warn"
+            )
+            self._render_step()
+            if self.status_label is not None:
+                self.status_label.configure(
+                    text="Cancelled. The partial file resumes next time.", fg=MUTED
+                )
+            if self.step_chip is not None:
+                self.step_chip.configure(text="  CANCELLED  ", bg="#332a20", fg=WARN)
+        elif kind == "ask":
+            _, prompt, default, box, event = message
+            self._handle_ask(prompt, default, box, event)
+        elif kind == "confirm":
+            _, prompt, default, box, event = message
+            self._handle_confirm(prompt, default, box, event)
+
+    def _handle_ask(self, prompt, default, box, event) -> None:
+        value = simpledialog.askstring(
+            "Rebirth needs one answer",
+            prompt,
+            initialvalue=default or "",
+            parent=self.root,
+        )
+        if value is None:
+            value = default or ""
+        elif not value.strip() and default is not None:
+            value = default
+        box["value"] = value.strip() if isinstance(value, str) else value
+        event.set()
+
+    def _handle_confirm(self, prompt, default, box, event) -> None:
+        answer = messagebox.askyesno(
+            "Rebirth",
+            prompt,
+            parent=self.root,
+            icon="warning" if not default else "question",
+            default="yes" if default else "no",
+        )
+        box["value"] = bool(answer)
+        event.set()
+
+    def _crash(self, text: str) -> None:
+        try:
+            directory = os.path.join(self.assets, "logs")
+            os.makedirs(directory, exist_ok=True)
+            with open(os.path.join(directory, "gui.log"), "a", encoding="utf-8") as handle:
+                handle.write(text.rstrip() + "\n")
+        except OSError:
+            pass
+
+    def _queue_prompt(self, kind, prompt, default):
+        if self.closing:
+            return default
+        event = threading.Event()
+        box = {}
+        self.pending_asks.append((event, box, default))
+        self.queue.put((kind, prompt, default, box, event))
+        event.wait()
+        return box.get("value", default)
+
+    def _ask(self, prompt, default=None):
+        return self._queue_prompt("ask", prompt, default or "")
+
+    def _confirm(self, prompt, default=False):
+        return bool(self._queue_prompt("confirm", prompt, bool(default)))
+
+    def _on_close(self) -> None:
+        if self.busy and not self.closing:
+            if not messagebox.askyesno(
+                "Rebirth",
+                "A step is still running. Closing this window will not stop a console step "
+                "that is already open, and interrupting a boot-chain write can brick the "
+                "Echo.\n\nClose anyway?",
+                parent=self.root,
+                icon="warning",
+                default="no",
+            ):
+                return
+        self.closing = True
+        self._cancel_job("_advance_job")
+        self._cancel_job("_auto_job")
+        self._cancel_job("_spin_job")
+        self.cancel_event.set()
+        for event, box, default in list(self.pending_asks):
+            box["value"] = default
+            event.set()
+        self.pending_asks = []
+        try:
+            ui.close_log()
+        except Exception:
+            pass
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
+
+    def run(self) -> None:
+        try:
+            self.root.mainloop()
+        finally:
+            ui.set_output(None)
+            ui.set_prompts(None, None)
+
+
+# --------------------------------------------------------------------------- launch
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="rebirth-gui",
+        description="Rebirth desktop app: a click-through Echo jailbreak.",
+    )
+    parser.add_argument("--device", default=None, help="checkers or biscuit")
+    parser.add_argument("--option", default=None, help="firmware option id")
+    parser.add_argument("--assets", default=None, help="override the asset folder")
+    args = parser.parse_args(argv)
+
+    if tk is None:
+        if sys.stderr is not None:
+            print(
+                "Rebirth's desktop app needs tkinter, which this Python does not include.\n"
+                "Install Python from python.org (tkinter is part of it), or use the "
+                "terminal app: py -3 -m rebirth",
+                file=sys.stderr,
+            )
+        return 1
+
+    device = resolve(args.device) if args.device else None
+    option = device.option(args.option) if device and args.option else None
+
+    try:
+        app = RebirthApp(device=device, option=option, assets=args.assets)
+    except tk.TclError as error:
+        if sys.stderr is not None:
+            print(
+                "Could not open a window: %s\nOn Linux, install python3-tk and run "
+                "with a graphical session." % error,
+                file=sys.stderr,
+            )
+        return 1
+    app.run()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,781 @@
+# Rebirth
+
+**Unlock Amazon devices from one app: Echo speakers and displays, Kindle
+e-readers, and Fire tablets and Fire TV.**
+
+Echoes use their public amonet/firebreak routes over micro-USB. Kindles use the
+software jailbreaks - SpiderCat, Véra, WinterBreak2, Nosebleed, Sanctuary,
+WinterBreak, SpringBreak and AdBreak - routed by firmware, with no bootloader
+work. Fire tablets and Fire TV
+get the no-root plan: Google Play with certification, a real install/update
+test, debloat and OTA blocking over adb. No case opening, no soldering and no
+test pads for the routes supported here.
+
+```
+  +--------------------------------------------------------------+
+  |  REBIRTH                                                     |
+  |  Echo Show 5 (1st gen)  -  checkers  -  amonet-checkers      |
+  |  Echo Show 8 (1st gen)  -  crown     -  amonet-crown         |
+  |  Echo Show 5 (2nd gen)  -  cronos    -  amonet-cronos        |
+  |  Echo Dot  (2nd gen)    -  biscuit   -  firebreak            |
+  |  Echo      (2nd gen)    -  radar     -  firebreak            |
+  |  Echo Dot  (3rd gen)    -  donut     -  firebreak            |
+  |  Kindle e-readers       -  kindle    -  Jailbreak (routed)    |
+  |  Fire HD 10 (11th gen)  -  trona     -  amonet-trona         |
+  |  Fire tablets           -  firetablet -  ADB tune-up          |
+  |  Fire TV Stick 4K gen2  -  karat     -  amonet-karat         |
+  |  Fire TV / Stick        -  firetv     -  ADB debloat          |
+  +--------------------------------------------------------------+
+```
+
+Rebirth detects which Echo is connected, checks the firmware that decides whether
+the unlock is still possible, lets you choose what to install, and then walks the
+whole chain one step at a time: what it is doing, why, what to do with your hands,
+the exact command, what success looks like, and what the risk is. If a run stops,
+`rebirth recover` reads USB, adb, fastboot and the last saved journal step and
+prints the next action without changing the device.
+
+It is a front end for other people's exploits. It contains no exploit code of its
+own and repackages nothing. The exploits, jailbreaks and recovery tools are the
+work of their own authors; this app only puts them in one place and runs them.
+See [Credits](#credits). Before you start, read
+[Who made this, and what you accept by using it](#who-made-this-and-what-you-accept-by-using-it):
+**the author of this app wrote none of the exploits, and accepts no liability for
+any damage that this app, or the tools it runs, may cause.**
+
+---
+
+## What it supports
+
+| Device | Codename | Model | Way in | Unlock | Status |
+|---|---|---|---|---|---|
+| Echo Show 5 (1st Generation), 2019 | `checkers` | H23K37 | micro-USB, back port | amonet-checkers v2.0.x via `fastbrick` | Supported, Windows-native |
+| Echo Show 8 (1st Generation), 2019 | `crown` | C7H6N3 | micro-USB, back port | amonet-crown v2.0.2 via `fastbrick` | Supported; you supply the amonet ZIP |
+| Echo Show 5 (2nd Generation), 2021 | `cronos` | C76N8S | micro-USB, back port | amonet-cronos v2.0.2 via `fastbrick` | Supported; you supply the amonet ZIP |
+| Echo Dot (2nd Generation), 2016 | `biscuit` | RS03QR | micro-USB, back port | amonet via `firebreak` | Supported, Windows-tested upstream |
+| Echo (2nd Generation), 2017 | `radar` | XC56PY | micro-USB, back port | amonet-radar v1.0.1 via `firebreak` | Supported |
+| Echo Dot (3rd Generation), 2018 | `donut` | D9N29T | micro-USB, back port | kamakiri-donut via `firebreak` | Supported |
+| Kindle e-readers | `kindle` | many | USB drive | One of eight software jailbreaks, routed by firmware | Supported, 5.6.1.1 to 5.20.3 with per-method gaps |
+| Fire tablets, Fire OS 6/7/8 | `firetablet` | Fire 7 / HD 8 / HD 10 | USB adb | Google Play + certification + debloat, no root | Supported, reversible; Fire OS 6 is a legacy Play path |
+| Fire HD 10 / HD 10 Plus (11th gen), 2021 | `trona` | KFTRWI / KFTRPWI | USB-C, adb | GhostLock + amonet-trona `unlock.bat`; LineageOS 24.0 optional | Supported; Windows unlock; needs a temporary root first |
+| Fire TV Stick 4K / 4K Max / 4K Plus (2nd gen), 2023 | `karat` | AFTKRT / AFTKM / AFTMA08C15 | USB, adb | GhostLock + amonet-karat `unlock.bat`; TWRP; Magisk root | Supported; Windows; 8.1.8.6 and newer are patched |
+| Fire TV Stick / Fire TV | `firetv` | many | adb over Wi-Fi | Debloat + OTA blocking, no root | Supported, reversible |
+
+On the Dot 2, Fire OS is not the only target: postmarketOS and EchoMuse/emOS are
+installed from the same wizard, and both can be undone. The 11th-gen HD 10 is
+the one Fire tablet with both routes: the no-root plan, and a real bootloader
+unlock with LineageOS 24.0 on top.
+
+### What this is not
+
+* **Not the original Echo Show (2017, MW46WB, `knight`).** That device has no
+  known unlock. If you have the 7-inch first-generation Show, this tool cannot
+  help. The Echo *Show 5* is a different machine.
+* **Not a Kindle bootloader unlock.** Kindles use one of eight software
+  jailbreaks (SpiderCat, Véra, WinterBreak2, Nosebleed, Sanctuary, WinterBreak,
+  SpringBreak, AdBreak); the bootloader stays locked. That is the only public
+  route, and which method fits is decided by the exact firmware version.
+* **Not a Fire tablet or Fire TV bootloader unlock, with two exceptions.** The
+  2021 Fire HD 10 / HD 10 Plus (11th gen, `trona`) can be unlocked on Windows
+  with GhostLock and amonet-trona's `unlock.bat`, and can run LineageOS 24.0.
+  The 2023 Fire TV Stick 4K family (`karat`, `mantra`, `mantra_plus`) can be
+  unlocked on Windows with GhostLock and amonet-karat's `unlock.bat`, then
+  rooted with Magisk. Every other Fire tablet and Fire TV gets the no-root
+  plan; their bootloader routes need a Linux live USB.
+* **Not a magic wand.** The Show 5 and Echo unlocks rewrite the boot chain. If
+  one is interrupted, the device can brick. Read the warnings.
+* **Not affiliated with Amazon.** Unlocking voids warranties and removes Amazon
+  services from the device if you install LineageOS.
+
+---
+
+## Who made this, and what you accept by using it
+
+**Rebirth mostly puts other people's open-source work in one place.** The
+unlocks, jailbreaks, exploits, recovery images and debloat lists are not mine. I
+did not write them and I did not reverse engineer anything. I wrote the parts
+that find the device, explain each step and run the tools that other people
+published. Every upstream author is named under [Credits](#credits), and each
+project keeps its own copyright and its own licence.
+
+If an exploit itself does not work, or its author stops supporting it, that is
+not something I can fix. Ask on the upstream thread. I am only the person who
+joined these projects into one app.
+
+### No warranty
+
+Rebirth comes with **no warranty at all**. It is provided "as is". I do not
+promise that it works for your device and firmware, that its instructions are
+correct or current, that it will not damage your device, or that you will get
+the result you want. Firmware changes, and a step can stop working without
+warning.
+
+### You use it at your own risk. I accept no liability.
+
+**To the fullest extent that the law allows, I accept no liability for any loss
+or damage that comes from using Rebirth, or from the tools that it runs.** That
+includes, without limit:
+
+* a device that stops working, is bricked, or cannot be recovered;
+* lost or corrupted data, including backups that Rebirth makes;
+* a voided warranty, a banned or limited Amazon account, or a lost service;
+* lost time, lost income, or the cost of a replacement device;
+* damage caused by an exploit, a script, a firmware file, a download, or a
+  third-party tool that Rebirth fetches or that you supply.
+
+This applies whether the claim is based on contract, tort (including
+negligence), strict liability or any other legal theory, and it applies to
+direct, indirect, incidental, special and consequential damage.
+
+**Damage to the device is a real possible result.** Unlocking rewrites the boot
+chain. If a write is interrupted, the device can stop booting, and some routes
+need Linux to recover. Read [Safety](#safety) and
+[What does not work yet](#what-does-not-work-yet--known-gaps) first. If you
+cannot accept the risk of losing the device, do not run Rebirth on it.
+
+### What this section does not change
+
+* It does not remove a right that your local law does not let anyone exclude,
+  for example some consumer rights.
+* It does not change the licence of any upstream project. Those licences apply
+  to those projects, and some of them have their own warranty and liability
+  terms.
+* It is not legal advice. If you plan to unlock devices for other people, to
+  sell unlocked devices, or to run this as a service, get your own advice.
+
+By downloading, building or running Rebirth, you agree to the terms above.
+
+---
+
+## Install
+
+Rebirth runs from source on Windows, Linux and macOS. Windows is the platform
+it is tested on most; see [Known gaps](#what-does-not-work-yet--known-gaps).
+
+**From source.** Needs Python 3.8 or newer with tkinter (the python.org Windows
+installer includes it):
+
+```bat
+cd Rebirth
+py -3 -m pip install -e .
+py -3 -m rebirth          :: terminal menu
+py -3 -m rebirth gui      :: desktop app
+```
+
+On Linux and macOS use `python3` in place of `py -3`. If you do not want to
+install the package, that is fine too: `py -3 -m rebirth` runs from the
+checkout with no install step, because there are no third-party runtime
+dependencies.
+
+**Packaged.** `Rebirth.exe` and `Rebirth CLI.exe` are attached to the Releases
+page, or run `build-exe.cmd` to produce them in `dist\`. They need no Python.
+adb, fastboot and the USB driver are still separate; `rebirth doctor` names
+what is missing.
+
+**First run.** Connect the device, then start with `rebirth doctor`, follow
+with `rebirth detect`, and run the target with `rebirth unlock <device>`. The
+desktop app does the same in four screens.
+
+---
+
+## Requirements and dependencies
+
+Rebirth itself has no third-party Python packages; `requirements.txt` says the
+same. Everything below is a Python build tool or an external program.
+
+| Need | Version | Why | How to get it |
+|---|---|---|---|
+| Python | 3.8+ with tkinter | Runs Rebirth and the desktop app | python.org (the Windows installer includes tkinter) |
+| adb, fastboot | current Android platform-tools | Every device path talks over USB or Wi-Fi adb | `winget install Google.PlatformTools`, or `rebirth doctor drivers --install` |
+| Windows USB driver | Amazon/Google adb driver | Windows needs a driver bound to adb and fastboot interfaces | `rebirth doctor drivers --install` (asks for Administrator) |
+| uv | current | Only the Echo Dot (2nd gen) path, which runs `firebreak` | `winget install astral-sh.uv`; Rebirth offers this when it is missing |
+| PyInstaller | 6.22.3, pinned | Builds the two `.exe` files | `build-exe.cmd` creates `.venv` and installs the pinned version |
+
+Windows is the tested platform. Linux and macOS usually need no driver
+package, and the code covers them, but they get less testing than Windows.
+
+---
+
+## Standalone Windows build (no Python)
+
+The release folder contains two self-contained executables:
+
+| File | What it is |
+|---|---|
+| `Rebirth.exe` | The desktop wizard. Double-click it; no console window, no Python install. |
+| `Rebirth CLI.exe` | The terminal version, with the same commands as `py -3 -m rebirth`. |
+
+`adb`, `fastboot` and the Echo's USB driver are still separate tools. The ready
+check detects them and installs what is missing (`rebirth doctor drivers
+--install`, or the button in the app); only Python and tkinter are bundled inside
+the executables.
+
+---
+
+## Downloads: nothing to find by hand
+
+Every file a run needs is fetched into the workspace and checked before it is
+used. You do not open a forum, pick a mirror or move a file. The one exception
+is the amonet ZIP for the Show 8 and Show 5 (2nd gen): those releases exist only
+as forum attachments with no published hash to pin, so Rebirth takes the ZIP you
+save and checks its name and layout instead.
+
+| File | Where Rebirth gets it | Check |
+|---|---|---|
+| `amonet-checkers` ZIP | XDA attachment, else the Internet Archive copy | SHA-256 pinned to the published value |
+| `amonet-crown`, `amonet-cronos` ZIP | Not downloaded: save the XDA attachment yourself | file name must name the board, and fastbrick must be inside |
+| `amonet-trona` ZIP | Not downloaded: save the XDA attachment yourself | file name must say trona, and `unlock.bat` must be inside |
+| `boot-root.zip` | same | SHA-256 pinned |
+| LineageOS 18.1 for checkers | `amazon-oss/releases`, newest `checkers` build | GitHub release asset |
+| MindTheGapps 11 ARM | `MindTheGapps/11.0.0-arm` releases | GitHub release asset |
+| postmarketOS zips + `SHA256SUMS` | `liamtw22/pmaports-biscuit` releases | checked against `SHA256SUMS` |
+| Fire OS OTA | Not automatic: FTVDB is a third-party archive and the file is large, so the app links its page and takes the `.bin` you pick | file name must match the device |
+| WinterBreak release | `KindleModding/WinterBreak` releases | GitHub release asset, then checked for the app inside |
+| WinterBreak2, Nosebleed, SpringBreak, AdBreak releases | GitHub releases / kindlemodding.org | fetched by the branch that needs them; SpringBreak and AdBreak stay in the workspace |
+| GhostLock `ghostlock-karat` ZIP | Not downloaded: XDA attachment with no published hash | file name must say ghostlock and karat, and `bin/preload` must be inside |
+| amonet-karat ZIP | Not downloaded: XDA attachment with no published hash | file name must say amonet and karat, and `unlock.bat` must be inside |
+| Magisk | `topjohnwu/Magisk` releases | GitHub release asset; pushed to TWRP as `/tmp/magisk.zip` |
+| SpiderCat book | `kindlemodding.org/spidercat/spidercat.azw3` | copied into the Kindle's `documents` folder |
+| Fire-Tools bundle (Google APKs) | `mrhaydendp/Fire-Tools` releases | GitHub release asset; the Google APKs are installed from it, not repackaged |
+| Fire OS 6 Google pair | Google Account Manager 7.1.2 and Services Framework 7.1.2 from APKMirror | SHA-256 pinned to the exact tested releases; local file or Fire Toolbox copy accepted if it matches |
+
+XDA answers scripts with 403, so the two XDA-only files normally come from the
+Internet Archive snapshot. Their hashes are pinned in the code, which means a
+substituted or truncated download is refused rather than flashed. If a download
+ever fails, the error prints every URL it tried, and the same file can still be
+picked from disk.
+
+Transfers resume. A dropped connection keeps the `.part` file and the next
+attempt asks the server for the rest with a Range request, so a 1.8 GB LineageOS
+download does not start over. Progress is printed in bytes (five-percent steps),
+the free space is checked before a large file begins, and a download step shows
+**Cancel download** instead of **Run step** -- cancelling keeps the partial file,
+so running the step again resumes it later.
+
+To rebuild both files from source, run `build-exe.cmd`. It creates a local
+`.venv`, installs the pinned PyInstaller there, and writes the executables to
+`dist\`.
+
+---
+
+## Quick start (Windows, from source)
+
+When running from source you need Python 3.8+ (python.org builds include tkinter)
+and Android platform-tools. `rebirth doctor` tells you what is missing.
+
+**Double-click `Rebirth.cmd`.** It opens the desktop app, not a terminal. The
+wizard is four screens:
+
+1. **Pick the device.** Every supported model is shown; the one Windows can see
+   is marked `On USB`.
+2. **Choose the target.** Rooted Fire OS, LineageOS, TWRP-only or restore stock
+   for the Show 5; Fire OS 6, Fire OS 5, factory-reset or stock for the Dot 2;
+   Google Play/certification/debloat/restore for Fire tablets and Fire TV.
+3. **Ready check.** Tools, the Show's firmware build, the ZIPs you need, and
+   whether Rebirth is elevated. Missing pieces get an install button or a file
+   picker.
+4. **Run.** One click per actionable step: **Auto-advance** is on by default, so
+   Run moves straight on. **Run all** drives the whole plan and stops with a
+   banner and a taskbar flash whenever it needs you (a button press, a cable, a
+   confirmation or a console question). A spinner and elapsed seconds show that
+   a long step is still working. `fastbrick` and `firebreak` open their own
+   console when they need an answer, and completed steps are remembered.
+
+The same thing in a terminal is `Rebirth CLI.cmd` or `py -3 -m rebirth`.
+
+Useful single commands:
+
+```bat
+py -3 -m rebirth detect
+py -3 -m rebirth recover
+py -3 -m rebirth doctor
+py -3 -m rebirth doctor drivers
+py -3 -m rebirth card checkers
+py -3 -m rebirth guide checkers
+py -3 -m rebirth unlock checkers
+py -3 -m rebirth unlock biscuit
+py -3 -m rebirth gui
+```
+
+`guide` is a dry run: it prints every step and command without touching the
+device. `unlock` is the real thing and asks for confirmation first.
+
+### Queue several devices
+
+A queue runs several model-and-target plans in one session. Rebirth prints the
+whole list first, then pauses before every device so the cable can be moved:
+
+```bat
+py -3 -m rebirth queue firetablet:debloat firetablet:debloat
+py -3 -m rebirth queue firetablet:debloat firetv:debloat biscuit:fireos6
+py -3 -m rebirth queue
+```
+
+With no plans, `queue` asks for each model and target interactively. Each
+`DEVICE:TARGET` item is one cable swap. A failed or skipped device does not stop
+the rest of the queue; the final table shows PASS, FAIL, SKIPPED or NOT RUN for
+every slot.
+
+At each swap Rebirth reads the newly connected serial and uses the ordinary
+serial-keyed journal, so two identical tablets cannot inherit each other's
+completed steps. The same serial cannot be used for two queue slots. If a
+device exposes no trusted USB serial (for example a Kindle or adb over Wi-Fi),
+Rebirth asks before continuing and keeps that device's journal for the run only.
+
+`-y` skips the per-step pauses and the initial confirmation, but **never** skips
+the cable-swap pause: a human still has to move the cable. The queue pauses even
+when the first device is already connected.
+
+The desktop app has the same feature: choose **Queue several** on the first
+screen, add model-and-target pairs, then use **Start queue**. The pass/fail
+summary has the same buttons for diagnostics and the workspace folder.
+
+### Echo Show 5 (1st gen)
+
+1. **Do not update it.** Build `6575.1 / 8848` closes the fastboot door.
+   Check *Settings > Device Options > About > Device Software Version* first.
+   Rebirth reads it over adb when it can and refuses on 8848.
+2. Keep it off Wi-Fi until the unlock is done.
+3. `py -3 -m rebirth unlock checkers`
+4. Choose a target:
+   * **Rooted Fire OS** - keep Amazon's software, add root adb.
+   * **LineageOS 18.1 + MindTheGapps** - replace Fire OS with Android 11.
+     Before the wipe, Rebirth makes a TWRP backup of the Fire OS boot and system
+     partitions on the PC, verifies every file, and keeps the restore plan next
+     to it (`rebirth restore-point`).
+   * **TWRP only** - unlock and stop.
+   * **Restore stock** - flash an Amazon OTA back.
+5. Follow the three-key gesture when Rebirth asks:
+   hold **MUTE + VOL- + VOL+**, plug power in, wait for `=> FASTBOOT mode...`,
+   then connect micro-USB. `py -3 -m rebirth modes checkers` prints every mode
+   and the keys for each one.
+6. Type `YES` in the `fastbrick` window. Do not unplug anything for five minutes.
+
+There is no developer mode on this device: Fire OS exposes no USB debugging and
+no adb. Fastboot is the way in, and it is reached with the three keys above.
+Everything the run needs is downloaded by Rebirth; nothing has to be saved from a
+browser.
+
+### Echo Show 8 (1st gen) and Echo Show 5 (2nd gen)
+
+1. **Read the build before anything else.** Build `8848` is patched on both. On
+   cronos, `8851` has that patch reverted, so update to it and unlock at once; on
+   crown, `8851` was still patched when the thread was last updated. Rebirth
+   refuses 8848 on both, and 8851 on crown.
+2. `py -3 -m rebirth unlock crown` (or `cronos`).
+3. Download `amonet-crown-v2.0.2.zip` or `amonet-cronos-v2.0.2.zip` from the
+   thread `rebirth card crown` links and save it in the folder Rebirth prints
+   (or in Downloads). Rebirth checks the package belongs to that board and runs
+   the vendor's `fastbrick` unchanged.
+4. Use the same three keys: hold **MUTE + VOL- + VOL+**, apply power, wait for
+   `=> FASTBOOT mode...`, let go, then connect micro-USB.
+5. Targets: LineageOS 18.1 + MindTheGapps, TWRP only, or restore stock. The
+   LineageOS target has you take a TWRP backup before the wipe; unlike the Show 5
+   (1st gen) it does not make that restore point for you.
+
+### Fire HD 10 / HD 10 Plus (11th gen, 2021)
+
+1. **Do not update it.** Build 4494 (Fire OS 7.3.3.1) patches GhostLock, the
+   temporary root the unlock needs. Rebirth refuses that build.
+2. Turn on USB debugging (Settings > Device Options > About, tap Serial Number
+   seven times), accept the RSA prompt, and take the tablet off Wi-Fi.
+3. `py -3 -m rebirth unlock trona`. Add `--option lineageos` for the optional
+   LineageOS 24.0 target, or `--option unlock` for TWRP only.
+4. The plan stops at the GhostLock step: follow the thread it links, get
+   `adb shell id -u` to print 0, then leave the tablet locked on the lock screen
+   and continue. Rebirth checks the shell before it runs anything.
+5. Save `amonet-trona-v1.2.0.zip` from the unlock thread where Rebirth asks.
+6. `unlock.bat` writes TWRP and the unlocked fastboot. Afterwards **VOLUME UP**
+   is TWRP and **VOLUME DOWN** is hacked fastboot.
+7. **LineageOS 24.0** (`--option lineageos`) flashes `recovery.img` from the same
+   release, then sideloads the ROM and MindTheGapps 17 arm64. It is a beta:
+   touch may not work on some panel revisions, and the tablet does not charge in
+   recovery, so start above 50%.
+
+The no-root targets (`google-play`, `debloat`, `restore`) are still there and
+work before or after the unlock.
+
+### Fire TV Stick 4K (2nd gen family)
+
+The 2023 Fire TV Stick 4K, 2023 4K Max and 2025 4K Plus share the karat
+platform and one unlock. The 1st gen 4K Max (`kara`) and 1st gen 4K (`mantis`)
+do not.
+
+1. **Do not update it.** Fire OS 8.1.8.6 (RS8186/3977) patches GhostLock, the
+   temporary root the unlock needs. Supported builds are 8.1.6.9, 8.1.7.4,
+   8.1.8.0 and 8.1.8.5. Keep the Stick off Wi-Fi until the unlock is done.
+2. Turn on Settings > My Fire TV > Developer Options > ADB debugging, connect a
+   micro-USB data cable, and accept the prompt with the remote.
+3. `py -3 -m rebirth unlock karat`.
+4. Save `ghostlock-karat-v1.0.4.zip` and `amonet-karat-v1.4.0.zip` from the XDA
+   threads where Rebirth asks. Both are attachments with no published hash, so
+   Rebirth checks their names and contents instead.
+5. The plan runs GhostLock (temporary root), verifies `su -c id`, runs
+   `unlock.bat` (which reboots into TWRP), pulls `boot`, `system` and `vendor`
+   to the PC as a restore point, flashes Magisk from TWRP, reboots, and
+   verifies the persistent root.
+6. If Magisk leaves the Stick in a boot loop, boot TWRP and run
+   `rebirth restore-point --restore`; it writes the images back from Windows.
+
+Do not reboot between GhostLock and `unlock.bat`: the temporary shell does not
+survive it. If the unlock fails mid-write, unbricking needs Linux (amonet's
+`bootrom-step.sh`); Rebirth is Windows-native and cannot do that part.
+
+### Kindle e-readers
+
+Kindle firmware decides the method, not the model name, so start with the real
+version: Settings > Device Options > Device Info, or `system/version.txt` on the
+mounted drive (`Kindle 5.18.2 (443455 025)`).
+
+1. Plug the Kindle into the PC with a data cable and unlock it so the drive
+   mounts.
+2. `py -3 -m rebirth unlock kindle`. With the drive mounted, this reads the
+   version and routes to the method the wizard would pick: SpiderCat, Véra,
+   WinterBreak2, Nosebleed, Sanctuary, WinterBreak, SpringBreak or AdBreak.
+3. Follow the plan. Rebirth downloads and unpacks the release where there is
+   one, copies it to the right folder, and walks the browser, Store, book or
+   Settings step that runs the exploit. None of it touches the bootloader.
+
+If the drive cannot mount, the first step explains how to read the version; run
+the command again once it mounts. To override the route, pick a method:
+
+```
+py -3 -m rebirth unlock kindle --option spidercat
+py -3 -m rebirth unlock kindle --option winterbreak2
+py -3 -m rebirth unlock kindle --option adbreak
+```
+
+An explicit `--option` is refused when the mounted firmware is outside that
+method's range, and the error names the method that does cover it.
+
+### Echo Dot (2nd gen)
+
+1. Keep it off Wi-Fi until the unlock is done.
+2. `py -3 -m rebirth unlock biscuit`
+3. If `uv` is missing, Rebirth offers to install it (`winget install astral-sh.uv`).
+4. Plug in micro-USB and the power adapter.
+5. Pick a target: rooted Fire OS 6 (default), rooted Fire OS 5.5.5.4 + TWRP,
+   factory-reset, postmarketOS, EchoMuse/emOS, Fire OS back over postmarketOS, or
+   return to stock.
+
+`firebreak` does the device work itself and keeps a resume journal, so re-running
+the same command continues a stopped run.
+
+### Running something other than Fire OS on the Dot
+
+Two real replacements are supported, and neither sends you off to assemble a
+build:
+
+* **postmarketOS** (`--option postmarketos`) - Linux on the Dot: a voice
+  satellite, a Music Assistant speaker, a Bluetooth speaker, the ring and the
+  buttons, with a settings page at `http://<name>.local:8080`. Rebirth downloads
+  the backup and install zips from the port's release, checks them against its
+  `SHA256SUMS`, makes the backup, marks it copied, installs and verifies the
+  installer's own report.
+* **EchoMuse / emOS** (`--option echomuse`) - Amazon's software replaced, the
+  stock boot image kept in the second slot. Installed from EchoMuse's browser
+  wizard (Chrome or Edge, WebUSB), so it needs Home Assistant OS; Rebirth gets the
+  Dot into TWRP, checks the unlock first, and tells you which button gets you back
+  in.
+
+Both require amonet's unlock and TWRP, so run `rebirth unlock biscuit` first if
+you have not. `--option postmarketos-stock` puts the stock layout back, then Fire
+OS 6 on both slots; it needs the `biscuit-backup` folder from the original
+install, so keep that folder.
+
+LINUX options are marked `[Linux]` in the target picker. Fire OS targets keep
+their `[Fire OS]` label.
+
+---
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `rebirth` | Interactive menu: detect, choose, run |
+| `rebirth detect` | Show every Echo-shaped USB device and its mode |
+| `rebirth recover` | Read USB/adb/fastboot and the last journal step, then print recovery steps without changing anything |
+| `rebirth list` | Supported devices and methods |
+| `rebirth card <device>` | Full device dossier and firmware options |
+| `rebirth guide <device>` | Print the complete plan, change nothing |
+| `rebirth unlock <device>` | Run it |
+| `rebirth queue` | Set up several devices in one run, with a cable-swap pause and one journal per device |
+| `rebirth modes <device>` | Every boot mode, the keys for each, and the USB id |
+| `rebirth doctor` | Host check: Python, adb, fastboot, uv, drivers, workspace |
+| `rebirth doctor drivers` | Which Windows driver pieces are present |
+| `rebirth doctor drivers --install` | Install the missing pieces (asks for Administrator) |
+| `rebirth diagnostics` | One ZIP for support: logs, doctor output, USB inventory, journal |
+| `rebirth restore-point` | List the restore points kept on this PC (Show 5 and Fire TV Stick 4K); `--verify` checks one and `--restore` writes it back |
+| `rebirth gui` | Open the click-through desktop app |
+| `rebirth sources` | Upstream projects, threads and credits |
+
+Flags:
+
+```
+--option <id>       pick a firmware target non-interactively
+-y, --yes           do not pause between steps (still confirms the risky ones)
+--dry-run           print commands, execute nothing
+--restart           ignore saved steps for this target on this run
+--rom PATH          use this LineageOS ZIP instead of downloading it
+--gapps PATH        use this MindTheGapps ZIP instead of downloading it
+--pmos PATH         use this postmarketOS install ZIP (biscuit)
+--pmos-backup PATH  use this amazon-biscuit-backup.zip (biscuit)
+--pmos-stock PATH   use this amazon-biscuit-stock-restore.zip (biscuit)
+--fireos PATH       use this Fire OS 6 update .bin (biscuit)
+--no-color          plain output
+--assets PATH       move the asset folder
+```
+
+Firmware option ids: `rooted-stock`, `lineageos`, `twrp-only`, `restore-stock`
+(checkers); `lineageos`, `twrp-only`, `restore-stock` (crown and cronos);
+`lineageos`, `unlock`, `google-play`, `debloat`, `restore` (trona); `unlock`
+(karat);
+`auto`, `spidercat`, `vera`, `winterbreak2`, `nosebleed`, `sanctuary`,
+`winterbreak`, `springbreak`, `adbreak` (kindle);
+`fireos6`, `fireos5`, `factory-reset`, `postmarketos`, `echomuse`,
+`postmarketos-stock`, `stock` (biscuit); `google-play`, `debloat`, `restore`
+(firetablet); `debloat`, `restore` (firetv).
+
+---
+
+## How it works
+
+**Detection.** Three sources are merged: `adb devices`, `fastboot devices`, and
+raw USB enumeration (`Get-PnpDevice` on Windows, sysfs on Linux,
+`system_profiler` on macOS). The raw pass is the only thing that can see a
+MediaTek bootrom (`0e8d:0003`) or preloader, which have no adb interface.
+
+**Show 5.** `fastbrick.bat` drives amonet-checkers: bootrom payload, preloader
+patch, LK patch, TWRP. Rebirth downloads the vendor ZIP itself, checks it against
+the published SHA-256, verifies it extracts to `fastbrick`, puts the device in
+fastboot, runs the vendor script unchanged, then flashes boot-root or LineageOS
+through TWRP. `boot-root.zip`, LineageOS and MindTheGapps are downloaded and
+checked the same way. On the LineageOS target it also makes a TWRP backup of
+Fire OS `boot` and `system`, pulls it to the PC, verifies every file and writes
+`manifest.json`/`RESTORE.md` before the wipe; `rebirth restore-point --restore`
+pushes it back.
+
+**Dot 2.** Rebirth runs `uvx --managed-python firebreak@latest unlock ...`,
+explains the ring colours, and verifies `adb shell id -u` afterwards. firebreak
+reads the Dot's bootloader and selects the route itself.
+
+**Fire tablets and Fire TV.** Rebirth talks to the device over adb. On a tablet
+it installs Google Play from the Fire-Tools APK set (Framework 9 on Fire OS 7,
+10 on Fire OS 8). Fire OS 6 is Android 7.1, so it also gets the legacy Account
+Manager 7.1.2 and Framework 7.1.2, downloaded from their pinned APKMirror
+releases or reused from a local Fire Toolbox copy. It then registers the GSF ID
+with Google, opens a real Play listing, and checks that an app can actually be
+installed or updated; the certification status is reported even when it has not
+cleared yet. After that it disables a conservative list of Amazon telemetry and
+ad packages and blocks the OTA client. On Fire TV it connects over Wi-Fi and
+does the same debloat/update blocking. The one Fire TV with a bootloader route,
+the 2nd gen 4K family (`karat`), has its own entry and does not use this path. Every change is `pm disable-user` for
+user 0, never an uninstall, and the Restore target re-enables them. The debloat
+is transactional: before the first change it writes a snapshot of the enabled
+packages, launcher and update packages to
+`assets/firetablet/devices/<serial>/debloat-snapshot.json` (or `firetv`), applies
+the changes in small batches, and presses HOME after each batch. A serial is used
+when one is readable; otherwise the files stay in the model workspace. If the
+launcher or home screen stops responding, it re-enables every package it changed
+in that transaction and reopens the update step in the journal. This is not root and does not touch the
+bootloader.
+
+**Resume.** Completed steps are recorded per physical Echo, keyed by its
+codename and USB serial, and per target in
+`%LOCALAPPDATA%\Rebirth\state.json`. A second identical Echo therefore has a
+separate journal and cannot inherit destructive steps. If no trusted serial is
+readable (for example in the MediaTek bootrom), progress is kept for that run
+only and is never written to a shared key. A stopped run picks up at the next
+step. `--restart` ignores that target's saved steps for this run.
+
+The journal keeps `state.json` and `state.json.bak` with a generation number. A
+corrupt or unreadable copy is moved aside (`state.json.corrupt-*`) and the newest
+readable copy is used; a save that cannot be written stops the run instead of
+pretending a step was remembered. Progress saved by older Rebirth versions was
+keyed by codename only: it is preserved under `legacy` in the journal but is not
+used to skip steps, because it cannot say which Echo completed them.
+
+**Logs.** Every run is written to
+`%LOCALAPPDATA%\Rebirth\assets\logs\<codename>.log`.
+
+**Asking for help.** `rebirth diagnostics` writes one ZIP (default: Downloads)
+with those logs, the `doctor` output (including driver detail), the USB
+inventory, the resume journal and version details. In the desktop app, click **Diagnostics
+bundle** in the sidebar - or **Save diagnostics** on the finished screen. **Recovery
+guide** in the sidebar opens the same read-only advice as `rebirth recover`. Read
+the archive before posting it: it contains device serials and your user name.
+Use `--out PATH` to choose where the ZIP goes.
+
+---
+
+## Safety
+
+* Keep the Echo's own power adapter connected during any write.
+* On Windows, Rebirth keeps the PC awake for console and flash steps and
+  releases that request as soon as the command ends. It warns first if the PC
+  is on battery: plug in the power adapter, because Windows can still hibernate
+  at critical battery.
+* Prefer a USB 3 port. firebreak's notes record Echo Dots dropping off USB 2
+  ports during TWRP writes.
+* Never unplug during `fastbrick` after its 10-second grace period.
+* Do not let the Echo reach Amazon's servers before the unlock.
+* USB access is root access. Keep `~/.android/adbkey` private.
+* Rebirth refuses to start the Show 5 path on build 8848.
+* The LineageOS plan makes a verified boot+system restore point on the PC before
+  it wipes anything. Keep that folder: it is the fastest way back to Fire OS.
+
+Read [docs/METHODS.md](docs/METHODS.md) for the technical chain and
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) when something stalls.
+
+---
+
+## What does not work yet / known gaps
+
+Rebirth states where it has and has not been tried. Read this before you trust
+a plan with a device you care about.
+
+* **No hardware in the test suite.** The automated tests use a fake adb and
+  synthetic ZIPs. They check the plan, the gates and the parsers. They cannot
+  prove that a given device and firmware accept the writes.
+* **The Fire TV Stick 4K restore point is new and untested on a Stick.** The
+  `karat-backup` step pulls `boot`, `system` and `vendor` and writes them back
+  with `dd`. The boot image route comes from the post-unlock thread, which
+  documents it. The `system` and `vendor` pulls, and the restore itself, have
+  not been run on hardware yet.
+* **One Magisk install path is fragile on karat.** The post-unlock thread
+  reports `twrp install` from `/tmp` returning code 255 on one build, while the
+  same bytes from `/sdcard/Download` worked. Rebirth still flashes from `/tmp`.
+  If that step fails, push the APK to `/sdcard/Download` by hand and install it
+  from there.
+* **Some files cannot be fetched automatically.** The crown, cronos, trona and
+  karat amonet ZIPs and GhostLock exist only as XDA attachments with no
+  published hash. Rebirth checks their names and contents, and you must save
+  the ZIP yourself.
+* **The desktop app is checked on Windows only.** Fonts, sizing and high-DPI
+  screens on macOS and Linux desktops are untested.
+* **No code signing.** The executables are unsigned, so Windows SmartScreen and
+  some antivirus products warn on first run. Build them yourself if that
+  matters to you.
+* **Unbricking is not automated.** A failed trona or karat write needs amonet's
+  Linux-only `bootrom-step.sh`. Rebirth documents that path and stops there.
+  It cannot rescue a device from Windows.
+* **Kindle routes depend on the exact firmware.** The ranges have gaps. A
+  Kindle outside a method's range is refused, and some very old or very new
+  builds have no route at all.
+* **The Fire TV no-root path needs adb over Wi-Fi**, and downloading a Fire OS
+  OTA stays manual because FTVDB is a third-party archive without a stable
+  direct link.
+* **The Show 8 and Show 5 (2nd gen) LineageOS target does not make a restore
+  point for you.** The Show 5 (1st gen) target does.
+* **No CI.** Each change is checked on one Windows machine, by hand.
+
+---
+
+## Contributing: help make this better
+
+Issues are the most useful thing you can send. If a step fails, attach the ZIP
+from `rebirth diagnostics` (read it first: it contains device serials and your
+user name), and say the model, the Fire OS build, the exact step, and what the
+screen showed. The recovery guide (`rebirth recover`) prints the next action
+without touching the device, so include that output too.
+
+Pull requests are welcome for the gaps above, new firmware build tables, new
+`--option` routes, models Rebirth does not know yet, and wording fixes in the
+step text. Please keep the house rules:
+
+* no bundled exploit code and no repackaged Amazon firmware;
+* every download checked by hash or by content before it is used;
+* credit kept for every upstream author, under that project's licence.
+
+If Rebirth saved you time, you can buy me a coffee:
+<https://buymeacoffee.com/einnovoeg>.
+
+---
+
+## Documentation
+
+| File | Contents |
+|---|---|
+| [docs/DEVICES.md](docs/DEVICES.md) | Device dossiers, build tables, option matrix |
+| [docs/METHODS.md](docs/METHODS.md) | BROM, preloader, LK, amonet, firebreak, TEE |
+| [docs/WINDOWS.md](docs/WINDOWS.md) | Drivers, the full setup block, USB and admin notes |
+| [docs/TP30.md](docs/TP30.md) | The advanced bootrom-short route for a Show on 8848 |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Symptom, cause, fix |
+| [docs/RESTORE-POINTS.md](docs/RESTORE-POINTS.md) | The Show 5 pre-flash backup, its verification and the restore plan |
+| [docs/SOURCES.md](docs/SOURCES.md) | Every upstream project and thread |
+
+---
+
+## Credits
+
+The exploits are not mine. They are:
+
+* **R0rt1z2** - amonet (MediaTek BROM/preloader/LK exploit) and the Echo Show,
+  Echo Dot 2 and Echo 2 unlock threads on XDA.
+* **bboe** - `firebreak`, the Windows-tested automation for the Echo Dot 2,
+  Echo 2 and Echo Dot 3, built on R0rt1z2's work.
+* **bengris32** - the unofficial LineageOS 18.1 builds for the Echo Shows.
+* **xyz, k4y0z** - the original amonet and its Echo Dot port.
+* **topjohnwu** - Magisk, used for the permissive `su` policy.
+* **Gamer92000 / echo-dot-assist** - device pages that pin exact firmware,
+  teardown notes and the "way in" for each model.
+* **KindleModding** - the Kindle side of Amazon device modding, for anyone who
+  wants to extend this.
+* **Datastream33** - Fire Toolbox, the upstream all-in-one for Fire tablets.
+* **mrhaydendp** - Fire-Tools, whose release supplies the pinned Google APKs.
+* **APKMirror** - the two Fire OS 6 legacy Google APKs, pinned by SHA-256.
+* **notmarek** - LanguageBreak, the legacy Kindle route.
+* **26zl / jannikloehr** - tv-tweak and debloatfiretv, the Fire TV package lists.
+* **Pro-me3us** - stock Fire OS images for the Fire TV Sticks.
+* **bkerler** - mtkclient, the generic MediaTek BROM tooling that the amonet
+  work builds on.
+* **bengris32, R0rt1z2, amazon-oss** - the unofficial LineageOS builds,
+  including LineageOS 24.0 for trona.
+* **Team Win Recovery Project** - TWRP, the recovery every unlock path installs.
+* **GhostLock contributors** - the temporary-root exploit for trona and karat.
+
+### Upstream projects and their licences
+
+Rebirth bundles none of these. It downloads them at run time, or expects you to
+supply the file. Each one keeps its own licence, and each author keeps the
+credit. Where this table says "see upstream", the project publishes its own
+terms and Rebirth does not restate them.
+
+| Upstream | Author(s) | Licence |
+|---|---|---|
+| amonet (checkers, crown, cronos, biscuit, trona, karat) | R0rt1z2, on xyz's and k4y0z's original work | mixed: `brom-payload` GPL-2.0, `pl-payload` and `modules` MIT, `idmetool` BSD-3-Clause or GPL-2.0+ (see docs/SOURCES.md) |
+| firebreak | bboe | BSD-2-Clause |
+| GhostLock (trona and karat temporary root) | the GhostLock authors, threads linked in docs/SOURCES.md | see upstream |
+| TWRP | Team Win Recovery Project | GPL-2.0 for the recovery; device trees as published |
+| Magisk | topjohnwu | GPL-3.0 |
+| LineageOS 18.1 and 24.0 builds | bengris32, R0rt1z2, amazon-oss | Apache-2.0 for LineageOS; each build as published |
+| MindTheGapps | MindTheGapps maintainers | see upstream |
+| Kindle jailbreaks: SpiderCat, Véra, WinterBreak2, Nosebleed, Sanctuary, WinterBreak, SpringBreak, AdBreak, jb.sh | KindleModding and their authors | see upstream |
+| LanguageBreak | notmarek | see upstream |
+| Fire-Tools | mrhaydendp | see upstream |
+| Fire Toolbox | Datastream33 | see upstream |
+| tv-tweak | 26zl | see upstream |
+| debloatfiretv | jannikloehr | see upstream |
+| echo-dot-assist, techo5 | Gamer92000, HuskerMinion | see upstream |
+| EchoMuse / emOS | wilbowes | see upstream |
+| pmaports-biscuit | liamtw22 | see upstream |
+| firestick_firmware | Pro-me3us | see upstream |
+| FTVDB | FTVDB | firmware archive; the firmware itself remains Amazon's |
+| mtkclient | bkerler | see upstream |
+| Google APKs (Account Manager, Services Framework) | Google, mirrored by APKMirror | Google's terms; not redistributed here |
+
+If you use this, support the people who did the reverse engineering:
+<https://github.com/sponsors/R0rt1z2> and <https://ko-fi.com/r0rt1z2>.
+
+Amazon, Echo, Echo Dot and Echo Show are trademarks of Amazon.com, Inc.
+Rebirth is not affiliated with, endorsed by, or supported by Amazon.
+
+## License
+
+Rebirth's own code, documentation and artwork are MIT: see [LICENSE](LICENSE).
+The MIT licence has its own warranty disclaimer and limitation of liability.
+[Who made this, and what you accept by using it](#who-made-this-and-what-you-accept-by-using-it)
+says the same in plain words, and says why the exploits are not mine.
+Upstream tools and firmware keep their own licences; none of it is bundled here.
+The credit table above records the licence where it is known, and points to the
+upstream project where it is not.

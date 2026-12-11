@@ -1,0 +1,39 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Rebirth writes these outside the repo by default, but keep a local
+# override or a copied asset folder out of git if one appears. The anchor
+# matters: rebirth/assets/ holds the shipped icon and must stay in git.
+/assets/
+logs/
+state.json
+*.log
+
+# Restore points hold full partition images of a device. They belong to the PC
+# that made them, never to the repository.
+restore-points/
+
+# Operating-system and editor noise.
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*.bak
+*.tmp
+
+# PyInstaller writes a spec next to the build; build-exe.cmd puts its own in
+# build/spec, which is already ignored.
+*.spec
+
+# Local-only notes and agent files. These are never published.
+AGENTS.md
+sessions*.md
+.freebuff/

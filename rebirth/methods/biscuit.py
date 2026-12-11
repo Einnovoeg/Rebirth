@@ -1,0 +1,1102 @@
+"""Echo Dot (2nd gen) - biscuit.
+
+Four routes leave this file:
+
+  * rooted Fire OS, factory-reset and stock - firebreak does the device work,
+  * postmarketOS - TWRP zips from liamtw22/pmaports-biscuit,
+  * EchoMuse's emOS - a browser wizard that writes the boot partition,
+  * Fire OS back over postmarketOS - the project's stock-restore zip.
+
+firebreak is still the unlock. Nothing here reimplements it, amonet or the
+postmarketOS installer: Rebirth drives their own tools, checks the results and
+explains what each step does to the device.
+"""
+
+from __future__ import annotations
+
+import glob
+import hashlib
+import os
+import shutil
+import sys
+from typing import Dict, List, Optional
+
+from .. import detect, downloads, drivers, guides, modes, preflight, ui
+from ..catalog import BISCUIT, FirmwareOption
+from ..runner import Context, Step, Stop
+
+XDA_THREAD = (
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/"
+)
+FIREBREAK = "https://github.com/bboe/firebreak"
+
+PMOS_REPO = "https://github.com/liamtw22/pmaports-biscuit"
+PMOS_RELEASES = PMOS_REPO + "/releases"
+PMOS_GUIDE = PMOS_REPO + "/blob/main/installer/INSTALL.md"
+
+ECHOMUSE = "https://github.com/wilbowes/EchoMuse"
+ECHOMUSE_GUIDE = ECHOMUSE + "/blob/main/docs/quickstart.md"
+
+# Targets that do not go through firebreak's unlock at all.
+LINUX_OPTIONS = ("postmarketos", "echomuse", "postmarketos-stock")
+
+
+# --------------------------------------------------------------------------- firebreak
+
+def _firebreak_command(target: str) -> Optional[List[str]]:
+    """Prefer uvx; fall back to an installed firebreak module."""
+    uvx = shutil.which("uvx")
+    if uvx:
+        command = [uvx, "--managed-python", "firebreak@latest"]
+        command.extend(target.split())
+        return command
+    uv = shutil.which("uv")
+    if uv:
+        # --python makes uv fetch a managed interpreter instead of reusing a
+        # Microsoft Store Python, which adb and fastboot cannot read files from.
+        command = [uv, "tool", "run", "--python", "3.12", "firebreak@latest"]
+        command.extend(target.split())
+        return command
+    if _module_present():
+        command = [sys.executable, "-m", "firebreak"]
+        command.extend(target.split())
+        return command
+    return None
+
+
+def _firebreak_present() -> bool:
+    return bool(shutil.which("uvx") or shutil.which("uv")) or _module_present()
+
+
+def _module_present() -> bool:
+    if getattr(sys, "frozen", False):
+        # The one-file exe cannot import packages from the host's site-packages.
+        return False
+    try:
+        import importlib.util
+
+        return importlib.util.find_spec("firebreak") is not None
+    except Exception:
+        return False
+
+
+def gate_runner(ctx: Context) -> Optional[str]:
+    preflight.refresh_path()
+    if _firebreak_present():
+        return None
+    ui.warning("Neither uv nor the firebreak module is installed.")
+    if ctx.assume_yes or ctx.dry_run:
+        return (
+            "firebreak is required and is not installed. Install uv (winget install "
+            "astral-sh.uv) or firebreak (py -3 -m pip install --user firebreak), "
+            "then run again."
+        )
+    if ui.confirm("Install uv now with winget? (recommended)", default=True):
+        winget = shutil.which("winget")
+        if not winget:
+            return "winget is not available. Install uv from https://docs.astral.sh/uv/ and run again."
+        code = os.system('"%s" install --id astral-sh.uv -e --accept-source-agreements --accept-package-agreements' % winget)
+        if code != 0:
+            return "uv installation did not complete. Install it manually and run again."
+        preflight.refresh_path()
+        if _firebreak_present():
+            ui.ok("uv installed.")
+            return None
+        return (
+            "uv was installed but is not on this shell's PATH yet. Close this window, "
+            "open a new terminal, and run the same command again."
+        )
+    return (
+        "firebreak is required. Install uv (winget install astral-sh.uv) or "
+        "firebreak (py -3 -m pip install --user firebreak), then run again."
+    )
+
+
+def gate_admin(ctx: Context) -> Optional[str]:
+    if os.name != "nt":
+        return None
+    if preflight.is_admin():
+        ui.ok("Running elevated.")
+        return None
+    ui.warning(
+        "Not running as Administrator. firebreak's Windows notes say setup and the "
+        "run were tested from an Administrator PowerShell, and driver installs need it."
+    )
+    if ctx.assume_yes or ctx.dry_run:
+        return None
+    if ui.confirm("Continue anyway?", default=False):
+        return None
+    return (
+        "Close this window, open PowerShell as Administrator, and run the same command."
+    )
+
+
+def run_firebreak_command(ctx: Context) -> Optional[List[str]]:
+    if not _firebreak_present():
+        raise Stop(
+            "firebreak is not installed.",
+            "Install uv (winget install astral-sh.uv) or firebreak "
+            "(py -3 -m pip install --user firebreak), then run again.",
+        )
+    command = _firebreak_command(target_for(ctx.option))
+    if command is None:
+        raise Stop(
+            "Could not build the firebreak command.",
+            "Install uv and open a new terminal so it is on PATH.",
+        )
+    return command
+
+
+def gate_root(ctx: Context) -> Optional[str]:
+    adb = detect.find_tool("adb")
+    if not adb:
+        return "adb is not installed, so root cannot be verified. Install platform-tools and run again."
+    code, out, _ = detect.run([adb, "shell", "id", "-u"], timeout=10)
+    value = (out or "").strip()
+    if value == "0":
+        ui.ok("Root shell confirmed (uid 0).")
+        return None
+    return (
+        "The %s answered adb but not as root (uid=%r). If firebreak finished, "
+        "reconnect the cable and try `adb shell id -u` by hand; if it did not "
+        "finish, re-run the unlock." % (ctx.device.name, value)
+    )
+
+
+def target_for(option: FirmwareOption) -> str:
+    if option.id == "fireos5":
+        return "unlock fireos5"
+    if option.id == "factory-reset":
+        return "unlock fireos6 --factory-reset"
+    if option.id == "stock":
+        return "stock"
+    return "unlock"
+
+
+# --------------------------------------------------------------------------- shared text
+
+def _offline_step() -> Step:
+    return Step(
+        id="offline",
+        title="Keep the Dot offline for now",
+        what="Do not connect the Dot to Wi-Fi or register it until the install is finished.",
+        why=(
+            "firebreak reads the bootloader and picks a route that matches it, so "
+            "there is no build to avoid in advance. Updates still add risk for no "
+            "benefit, and an unregistered Dot is easier to reset if a step stops. "
+            "The postmarketOS install also reuses Fire OS's own firmware files, and "
+            "an OTA can change those underneath it."
+        ),
+        do="Leave the Dot unplugged from the mains until the next step asks for it.",
+        expect="The Dot has no network and no pending setup.",
+        risk="Low, but an update during an unlock is a needless variable.",
+        source=FIREBREAK,
+        manual=True,
+    )
+
+
+def _modes_step() -> Step:
+    return Step(
+        id="modes",
+        title="The modes this Dot uses, and the buttons that reach them",
+        what="There is no screen on a Dot 2, so the ring is the display and the buttons are the only way in.",
+        why=(
+            "Every recovery route on this device is a button held while power is "
+            "applied, and which button reaches TWRP depends on the amonet version "
+            "the unlock installed. Knowing all four modes up front is what turns a "
+            "stuck run into a two-second fix."
+        ),
+        do="Nothing yet. Read the table, then use it whenever a step asks for TWRP, fastboot or the bootrom.",
+        diagram=modes.card(BISCUIT),
+        expect="You know the button for TWRP on this Dot, and what each ring colour means.",
+        risk="None.",
+        source=PMOS_GUIDE,
+        note="`rebirth detect` names the mode the Dot is in right now, so you never have to guess.",
+    )
+
+
+# --------------------------------------------------------------------------- modes / gates
+
+def gate_twrp(ctx: Context) -> Optional[str]:
+    adb = detect.find_tool("adb")
+    if not adb:
+        raise Stop(
+            "adb is not installed, so TWRP cannot be reached.",
+            "Install Android platform-tools (winget install Google.PlatformTools) "
+            "and run again.",
+        )
+    code, out, _ = detect.run([adb, "devices"], timeout=10)
+    for line in (out or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == "recovery":
+            ui.ok("TWRP is answering adb.")
+            return None
+    raise Stop(
+        "TWRP is not answering adb.",
+        "Unplug the Dot, hold VOLUME UP, plug the micro-USB cable back in and let "
+        "go when the ring changes. On a Dot unlocked with `unlock fireos5` (amonet "
+        "v1) hold MUTE instead. Then run the same command again.",
+    )
+
+
+def gate_unlocked(ctx: Context) -> Optional[str]:
+    adb = detect.find_tool("adb")
+    if not adb:
+        raise Stop(
+            "adb is not installed.",
+            "Install Android platform-tools (winget install Google.PlatformTools) "
+            "and run again.",
+        )
+    code, out, _ = detect.run([adb, "devices"], timeout=10)
+    for line in (out or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == "recovery":
+            ui.ok("TWRP is answering adb, so the Dot is unlocked.")
+            return None
+    code, out, _ = detect.run([adb, "shell", "id", "-u"], timeout=10)
+    if (out or "").strip() == "0":
+        ui.ok("Root adb answers, so the Dot is unlocked.")
+        return None
+    raise Stop(
+        "The Dot is not unlocked yet, or it is not answering adb.",
+        "EchoMuse and postmarketOS both install on top of amonet's unlock. Run "
+        "`rebirth unlock biscuit --option fireos6` first, or hold VOLUME UP while "
+        "plugging the Dot in to reach TWRP.",
+    )
+
+
+# --------------------------------------------------------------------------- files
+
+def _sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _locate(
+    ctx: Context,
+    key: str,
+    pattern: str,
+    label: str,
+    hint: str,
+    required: bool = True,
+) -> Optional[str]:
+    explicit = ctx.extra.get(key)
+    if explicit:
+        path = os.path.abspath(os.path.expanduser(explicit))
+        if os.path.isfile(path):
+            return path
+        raise Stop("%s not found: %s" % (label, path), hint)
+    for root in (ctx.workdir, os.path.join(os.path.expanduser("~"), "Downloads")):
+        matches = sorted(glob.glob(os.path.join(root, pattern)))
+        if matches:
+            ctx.extra[key] = matches[0]
+            return matches[0]
+    if not required:
+        return None
+    raise Stop(
+        "%s is not here." % label,
+        "%s\n\nSave it in:\n  %s\nor pick it in the app / pass its path on the "
+        "command line." % (hint, ctx.workdir),
+    )
+
+
+def _sums(ctx: Context) -> Dict[str, str]:
+    """Parse a SHA256SUMS file if one is next to the zips."""
+    for root in (ctx.workdir, os.path.join(os.path.expanduser("~"), "Downloads")):
+        candidate = os.path.join(root, "SHA256SUMS")
+        if not os.path.isfile(candidate):
+            continue
+        parsed: Dict[str, str] = {}
+        try:
+            with open(candidate, "r", encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        parsed[os.path.basename(parts[-1])] = parts[0].lower()
+        except OSError:
+            continue
+        if parsed:
+            return parsed
+    return {}
+
+
+def _verify(path: str, sums: Dict[str, str], label: str) -> None:
+    digest = _sha256(path)
+    expected = sums.get(os.path.basename(path))
+    if expected is None:
+        ui.warning(
+            "%s: no SHA256SUMS entry found. Its SHA-256 is %s" % (label, digest)
+        )
+        return
+    if digest != expected:
+        raise Stop(
+            "%s does not match its SHA-256." % label,
+            "The download is corrupt or the wrong file. Delete it, download it "
+            "again from the same release, and check it against SHA256SUMS.",
+        )
+    ui.ok("%s matches SHA256SUMS." % label)
+
+
+def _fetch(
+    ctx: Context,
+    key: str,
+    asset_pattern: str,
+    local_pattern: str,
+    label: str,
+    required: bool = True,
+) -> Optional[str]:
+    """Use a local copy, download it from the port's release, or return None."""
+    explicit = ctx.extra.get(key)
+    if explicit and os.path.isfile(os.path.abspath(os.path.expanduser(explicit))):
+        return os.path.abspath(os.path.expanduser(explicit))
+    for root in (ctx.workdir, os.path.join(os.path.expanduser("~"), "Downloads")):
+        matches = sorted(glob.glob(os.path.join(root, local_pattern)))
+        if matches:
+            ctx.extra[key] = matches[0]
+            ui.ok("%s is already here: %s" % (label, os.path.basename(matches[0])))
+            return matches[0]
+    if not required:
+        return None
+    source = downloads.github_source("liamtw22/pmaports-biscuit", asset_pattern, "v", label)
+    if source is None:
+        raise Stop(
+            "%s could not be downloaded." % label,
+            "The release page is %s . Download it there and run this step again."
+            % PMOS_RELEASES,
+        )
+    asset = downloads.Asset(
+        filename=os.path.basename(source.url),
+        label=label,
+        sources=[source],
+        page=PMOS_RELEASES,
+    )
+    return downloads.download(asset, ctx.path(asset.filename), cancel=ctx.cancel)
+
+
+def _ensure_sums(ctx: Context) -> Dict[str, str]:
+    sums = _sums(ctx)
+    if sums:
+        return sums
+    source = downloads.github_source("liamtw22/pmaports-biscuit", "SHA256SUMS", "v", "SHA256SUMS")
+    if source is None:
+        return {}
+    try:
+        downloads.download(
+            downloads.Asset(
+                filename="SHA256SUMS",
+                label="SHA256SUMS",
+                sources=[source],
+                magic="",  # plain text: the first byte is a hex digit, not a signature
+                page=PMOS_RELEASES,
+            ),
+            ctx.path("SHA256SUMS"),
+            cancel=ctx.cancel,
+        )
+    except Stop:
+        return {}
+    return _sums(ctx)
+
+
+def prepare_pmos_files(ctx: Context) -> None:
+    ctx.extra["pmos_backup"] = _fetch(
+        ctx, "pmos_backup", "amazon-biscuit-backup.zip", "amazon-biscuit-backup.zip",
+        "amazon-biscuit-backup",
+    ) or ""
+    ctx.extra["pmos"] = _fetch(
+        ctx, "pmos", "pmos-amazon-biscuit-*.zip", "pmos-amazon-biscuit-*.zip",
+        "pmos-amazon-biscuit",
+    ) or ""
+    _locate(
+        ctx,
+        "fireos",
+        "update-kindle-biscuit*.bin",
+        "The Fire OS 6 update",
+        "Amazon ships it as a .bin: %s"
+        % "https://ftvdb.com/echo/firmware/com.amazon.biscuit.android.os/",
+        required=False,
+    )
+    sums = _ensure_sums(ctx)
+    if not sums:
+        ui.warning("SHA256SUMS could not be read, so the zips cannot be checked automatically.")
+    for key, label in (("pmos_backup", "amazon-biscuit-backup"), ("pmos", "pmos-amazon-biscuit")):
+        path = ctx.extra.get(key)
+        if path and sums:
+            _verify(path, sums, label)
+
+
+def prepare_pmos_undo(ctx: Context) -> None:
+    stock = _fetch(
+        ctx, "pmos_stock", "amazon-biscuit-stock-restore.zip",
+        "amazon-biscuit-stock-restore.zip", "amazon-biscuit-stock-restore",
+    )
+    ctx.extra["pmos_stock"] = stock or ""
+    folder = _backup_dir(ctx)
+    if not folder:
+        raise Stop(
+            "The biscuit-backup folder from the original install is not here.",
+            "Copy the `biscuit-backup` folder the install pulled off the Dot into:\n"
+            "  %s\nIt holds this unit's partition table and calibration, and the "
+            "stock-restore zip refuses to run without it." % ctx.workdir,
+        )
+    ctx.extra["pmos_backup_dir"] = folder
+    _locate(
+        ctx,
+        "fireos",
+        "update-kindle-biscuit*.bin",
+        "The Fire OS 6 update",
+        "Amazon ships it as a .bin, from FTVDB.",
+        required=False,
+    )
+
+
+def _backup_dir(ctx: Context) -> Optional[str]:
+    for match in sorted(glob.glob(os.path.join(ctx.workdir, "biscuit-backup", "*", "info.txt"))):
+        return os.path.dirname(match)
+    return None
+
+
+# --------------------------------------------------------------------------- commands
+
+def _adb() -> str:
+    return detect.find_tool("adb") or "adb"
+
+
+def _push_and_install(path: str) -> str:
+    adb = _adb()
+    name = os.path.basename(path)
+    return " && ".join(
+        [
+            '"%s" push "%s" /tmp/' % (adb, path),
+            '"%s" shell twrp install /tmp/%s' % (adb, name),
+        ]
+    )
+
+
+def _pmos_backup_command(ctx: Context) -> str:
+    path = ctx.extra.get("pmos_backup")
+    if not path:
+        raise Stop(
+            "The backup zip has not been located yet.",
+            "The step before this one finds it; run the plan from there.",
+        )
+    return _push_and_install(path)
+
+
+def _pmos_install_command(ctx: Context) -> str:
+    path = ctx.extra.get("pmos")
+    if not path:
+        raise Stop(
+            "The postmarketOS zip has not been located yet.",
+            "The 'Get the postmarketOS zips' step finds it; run the plan from there.",
+        )
+    return _push_and_install(path)
+
+
+def _backup_pull_command(ctx: Context) -> str:
+    adb = _adb()
+    destination = ctx.path("biscuit-backup")
+    return '"%s" pull /sdcard/biscuit-backup "%s"' % (adb, destination)
+
+
+def _backup_remote_dirs(ctx: Context) -> List[str]:
+    """The folders inside /sdcard/biscuit-backup, read over adb.
+
+    The path is resolved here instead of leaving a `*` in the command: adb quotes
+    its arguments, so the device shell receives the star literally and `touch`
+    fails with "No such file or directory".
+    """
+    adb = _adb()
+    code, out, _err = detect.run(
+        [adb, "shell", "ls", "/sdcard/biscuit-backup"], timeout=20
+    )
+    if code != 0:
+        return []
+    names: List[str] = []
+    for line in (out or "").splitlines():
+        name = line.strip()
+        if not name or name in ("lost+found", ".", ".."):
+            continue
+        if "/" in name or "\\" in name or name.startswith("ls:"):
+            continue
+        names.append(name)
+    return names
+
+
+def _backup_mark_command(ctx: Context) -> str:
+    # The installer refuses to run until COPIED exists, so this is not optional.
+    names = _backup_remote_dirs(ctx)
+    if not names:
+        raise Stop(
+            "The backup folder is not on the Dot.",
+            "Make sure TWRP still answers adb, then run the backup step again. "
+            "The folder it creates is /sdcard/biscuit-backup/<serial>/.",
+        )
+    adb = _adb()
+    return " && ".join(
+        '"%s" shell touch "/sdcard/biscuit-backup/%s/COPIED"' % (adb, name)
+        for name in names
+    )
+
+
+def _flash_fireos6(ctx: Context):
+    """Flash Fire OS 6 to both slots, or return None when there is no file."""
+    path = ctx.extra.get("fireos") or _locate(
+        ctx,
+        "fireos",
+        "update-kindle-biscuit*.bin",
+        "The Fire OS 6 update",
+        "Amazon ships it as a .bin, from FTVDB.",
+        required=False,
+    )
+    if not path:
+        ui.warning(
+            "No Fire OS 6 update file was found, so this step only prints what to do."
+        )
+        return None
+    adb = _adb()
+    push = '"%s" push "%s" /tmp/update.zip' % (adb, path)
+    install = '"%s" shell twrp install /tmp/update.zip' % adb
+    return " && ".join(
+        [
+            push,
+            install,
+            '"%s" reboot recovery' % adb,
+            '"%s" wait-for-recovery' % adb,
+            push,
+            install,
+        ]
+    )
+
+
+def _pmos_stock_command(ctx: Context) -> str:
+    adb = _adb()
+    folder = ctx.extra.get("pmos_backup_dir")
+    zip_path = ctx.extra.get("pmos_stock")
+    if not folder or not zip_path:
+        raise Stop(
+            "The stock-restore zip or the backup folder has not been located yet.",
+            "The first step of this plan finds both; run the plan from there.",
+        )
+    return " && ".join(
+        [
+            '"%s" push "%s" /tmp/biscuit-backup/' % (adb, folder),
+            '"%s" push "%s" /tmp/' % (adb, zip_path),
+            '"%s" shell twrp install /tmp/%s' % (adb, os.path.basename(zip_path)),
+        ]
+    )
+
+
+def gate_pmos_installed(ctx: Context) -> Optional[str]:
+    """Read the installer's own report. adb sideload lies; this does not."""
+    adb = detect.find_tool("adb")
+    if not adb:
+        raise Stop(
+            "adb is not installed, so the install cannot be verified.",
+            "Install Android platform-tools and read /tmp/biscuit-install.txt by hand.",
+        )
+    code, out, _ = detect.run(
+        [adb, "shell", "cat", "/tmp/biscuit-install.txt"], timeout=20
+    )
+    text = out or ""
+    if "postmarketOS is installed." not in text:
+        raise Stop(
+            "The postmarketOS installer did not report success.",
+            "Its log is in /tmp/biscuit-install.txt and /tmp/biscuit-install.log "
+            "while TWRP is still running. Run `amazon-biscuit-stock-restore.zip` "
+            "from the same release to get back to the stock layout, then start "
+            "again. Do not reboot into a half-written install.",
+        )
+    ui.ok("The installer reported: postmarketOS is installed.")
+    return None
+
+
+# --------------------------------------------------------------------------- plans
+
+def _fireos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
+    target = target_for(option)
+
+    sequence: List[Step] = [
+        _modes_step(),
+        _offline_step(),
+        Step(
+            id="runner",
+            title="Make sure firebreak can run",
+            what="Check for uv (or a firebreak install) and offer to install it.",
+            why=(
+                "firebreak is distributed on PyPI. `uvx --managed-python` runs the "
+                "latest release without touching your Python, which is why its README "
+                "recommends it. The --managed-python flag matters on Windows: the "
+                "Microsoft Store Python keeps files where adb and fastboot cannot see "
+                "them."
+            ),
+            do="Nothing if uv is present. Otherwise Rebirth offers to install it with winget.",
+            expect="`uvx --version` or `python -m firebreak --help` works.",
+            risk="Installing a tool changes your machine, so it asks first.",
+            source=FIREBREAK,
+            gate=gate_runner,
+        ),
+        Step(
+            id="drivers",
+            title="Windows drivers and USB port",
+            what="Install the drivers the Dot needs as it moves from adb to bootrom, or check them.",
+            why=(
+                "The Dot appears in four different USB modes, and each needs a driver: "
+                "adb (1949), fastboot (0bb4:0c01), the MediaTek bootrom (0e8d:0003) "
+                "and a serial port. Windows libusb cannot open a device a kernel driver "
+                "holds, which is why firebreak uses UsbDk as a filter driver. Rebirth "
+                "installs all of it from one script instead of asking you to copy a "
+                "PowerShell block."
+            ),
+            do=(
+                "Nothing, on Windows: Rebirth offers to install the missing pieces "
+                "and Windows asks for Administrator once. Open a new terminal "
+                "afterwards so PATH is fresh. On Linux install firebreak's udev "
+                "rules; on macOS `brew install libusb uv`. Prefer a USB 3 port: "
+                "firebreak's notes record Dots dropping off USB 2 ports during "
+                "TWRP writes."
+            ),
+            expect="No unknown devices in Device Manager when the Dot changes mode.",
+            risk="Driver installation needs Administrator and a reboot may be asked for.",
+            source=FIREBREAK,
+            note="On Linux, install the udev rules firebreak prints; on macOS, `brew install libusb uv`.",
+            gate=gate_admin,
+        ),
+        Step(
+            id="drivers-install",
+            title="Install the Windows drivers",
+            what="Run Rebirth's driver setup: platform-tools, the two signed drivers, UsbDk and libusb.",
+            why=(
+                "Copying the firebreak setup block by hand is where most Windows runs "
+                "stop. The script does the same work with each step independent, so a "
+                "dead download does not abort the rest, and it reports what landed."
+            ),
+            do=(
+                "Approve the Administrator prompt. It downloads from Microsoft's "
+                "Update Catalog, GitHub and winget, then prints a summary."
+            ),
+            expect="Every line of the summary says OK.",
+            risk="It installs drivers and adds libusb to your user PATH. Nothing else changes.",
+            source=FIREBREAK,
+            gate=drivers.gate,
+            command=drivers.install_command,
+            console=True,
+        ),
+        Step(
+            id="unlock",
+            title="Run firebreak: %s" % target,
+            what="Let firebreak identify the Dot's bootloader and apply the matching amonet route.",
+            why=(
+                "For this Dot the chain is: USB BROM handshake -> amonet payload -> "
+                "patched preloader and LK. On the default target it then installs "
+                "root adb on Fire OS 6 build 8349, using Amazon's 4315 bridge build "
+                "when the Dot is still on Fire OS 5.5.5.4. The fireos5 target instead "
+                "installs rooted 5.5.5.4 on amonet v1.1.0 with TWRP 3.7.0_9-bboe2."
+            ),
+            do=(
+                "Plug the Dot's micro-USB into the PC and its power adapter into the "
+                "mains. Follow the ring: solid blue means it is waiting on you, green "
+                "is fastboot, a rotating rainbow is amonet's fastboot, white is TWRP. "
+                "If firebreak asks you to hold the action button, do it until it says "
+                "to let go."
+            ),
+            diagram=guides.DOT2_RINGS,
+            expect="The run ends with root adb (uid 0), or with TWRP for the fireos5 target.",
+            risk=(
+                "Medium. firebreak writes the boot chain. A power cut in the wrong "
+                "window can leave the Dot needing its bootrom, but firebreak can "
+                "resume a stopped run rather than starting over."
+            ),
+            source=FIREBREAK,
+            confirm="Start firebreak now? Keep the Dot's power connected.",
+            command=run_firebreak_command,
+            console=True,
+        ),
+        Step(
+            id="verify",
+            title="Verify root",
+            what="Ask the Dot what user the shell runs as.",
+            why="`adb shell id -u` returning 0 is the only meaningful check; a ring colour is not proof.",
+            do="Nothing. Give Fire OS a moment to finish booting.",
+            expect="0",
+            risk="None.",
+            source=FIREBREAK,
+            gate=gate_root,
+            command=lambda ctx: [detect.find_tool("adb") or "adb", "shell", "id", "-u"],
+        ),
+    ]
+
+    if option.id == "stock":
+        # The confirmation has to come before the write, not after it.
+        position = next(index for index, item in enumerate(sequence) if item.id == "unlock")
+        sequence.insert(
+            position,
+            Step(
+                id="stock-safety",
+                title="Confirm the erase",
+                what="Return the Dot to Amazon's firmware and lock the bootloader.",
+                why="This is the undo. It erases the Dot and removes root.",
+                do="Nothing. Rebirth asks once.",
+                expect="You confirmed the erase.",
+                risk="HIGH. Everything on the Dot is erased.",
+                source=FIREBREAK,
+                confirm="Erase the Dot and return it to stock?",
+            ),
+        )
+
+    return sequence
+
+
+def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
+    return [
+        _modes_step(),
+        _offline_step(),
+        Step(
+            id="pmos-prereq",
+            title="TWRP has to answer adb",
+            what="postmarketOS is installed from TWRP, so the Dot must be unlocked and in recovery.",
+            why=(
+                "The port is a set of TWRP zips, not a fastboot image. If TWRP does "
+                "not answer, nothing later can run, and the usual cause is the wrong "
+                "button or the wrong amonet version."
+            ),
+            do=(
+                "Unplug the Dot, hold VOLUME UP, plug the micro-USB cable back in and "
+                "let go when the ring changes. On a Dot unlocked with `unlock "
+                "fireos5` hold MUTE instead."
+            ),
+            expect="`adb devices` lists the Dot as `recovery`.",
+            risk="None.",
+            source=PMOS_GUIDE,
+            gate=gate_twrp,
+        ),
+        Step(
+            id="pmos-files",
+            title="Get the postmarketOS zips and check them",
+            what="Fetch amazon-biscuit-backup.zip and pmos-amazon-biscuit-*.zip and check them.",
+            why=(
+                "The project publishes four zips per release. Each prints its own "
+                "version, and the SHA256SUMS file in the same release is the only "
+                "reliable way to know a download is intact. The backup zip collects "
+                "this unit's factory calibration and the Amazon firmware the Linux "
+                "install needs, so it has to be the same release as the install zip."
+            ),
+            do=(
+                "Nothing. Rebirth downloads both zips and the SHA256SUMS file from "
+                "%s, verifies each hash and keeps them in its own workspace. A copy "
+                "already in the workspace or in Downloads is used instead of "
+                "downloading again." % PMOS_RELEASES
+            ),
+            expect="Both zips found; each one matches its SHA256SUMS line, or its hash is shown for you to compare.",
+            risk="None. Nothing is written to the Dot yet.",
+            source=PMOS_GUIDE,
+            prepare=prepare_pmos_files,
+        ),
+        Step(
+            id="pmos-firmware",
+            title="Fire OS 6 on both slots",
+            what="Make sure the Dot is running Fire OS 6, flashed twice, before postmarketOS replaces it.",
+            why=(
+                "The postmarketOS zip takes the Wi-Fi, Bluetooth and microphone "
+                "firmware and the speaker correction curve from Fire OS 6's system "
+                "partition. On an empty slot it cannot, and the install stops. The Dot "
+                "has two system slots, so the update is flashed once per slot."
+            ),
+            do=(
+                "If you already flashed Fire OS 6 twice after unlocking, nothing: move "
+                "on. Otherwise put update-kindle-biscuit*.bin in the workspace (or "
+                "pass --fireos) and this step pushes and installs it twice."
+            ),
+            expect="Fire OS 6 present on both slots; the second install reports success.",
+            risk="Erases both Fire OS data partitions. Nothing on the Dot is set up yet at this point.",
+            source=PMOS_GUIDE,
+            command=_flash_fireos6,
+            destructive=True,
+        ),
+        Step(
+            id="pmos-backup",
+            title="Back up the Dot",
+            what="Install amazon-biscuit-backup.zip through TWRP: about 110 MB of things that exist nowhere else.",
+            why=(
+                "The backup holds the partition tables, both eMMC boot areas (one of "
+                "them is this unit's factory calibration), partitions 1-12, the "
+                "Wi-Fi/Bluetooth/microphone firmware, the speaker curve, the sounds "
+                "and 265 ring animations. Installing postmarketOS erases the only "
+                "other copy."
+            ),
+            do="Nothing. Do not unplug the Dot.",
+            expect="The zip reports 4 firmware files, 4 fireos6 files, 1 speaker file, 67 earcons and 265 ring animations.",
+            risk="None. It only reads the Dot and writes to /sdcard.",
+            source=PMOS_GUIDE,
+            command=_pmos_backup_command,
+        ),
+        Step(
+            id="pmos-backup-pull",
+            title="Copy the backup to this computer",
+            what="Pull /sdcard/biscuit-backup off the Dot and keep it.",
+            why=(
+                "This folder is the only way back to Fire OS, and the next step erases "
+                "the storage it currently sits on. The install refuses to run until "
+                "it sees the COPIED marker, which is what the following step writes."
+            ),
+            do="Nothing. It is about a minute.",
+            expect="A biscuit-backup folder in the workspace, with info.txt inside.",
+            risk="None.",
+            source=PMOS_GUIDE,
+            command=_backup_pull_command,
+        ),
+        Step(
+            id="pmos-backup-mark",
+            title="Mark the backup as copied",
+            what="Create the COPIED marker the installer checks for.",
+            why="It is a deliberate speed bump: the zip will not erase the Dot until you have the backup somewhere else.",
+            do="Nothing.",
+            expect="The next step no longer refuses with 'backup not copied'.",
+            risk="None.",
+            source=PMOS_GUIDE,
+            command=_backup_mark_command,
+        ),
+        Step(
+            id="pmos-install",
+            title="Install postmarketOS",
+            what="Flash pmos-amazon-biscuit through TWRP. About five minutes.",
+            why=(
+                "The zip checks the backup, builds this Dot's boot image from its own "
+                "kernel in memory, merges the Fire OS system, cache and userdata "
+                "partitions, writes and verifies the system, and writes the boot image "
+                "to both slots. The bootloaders, amonet and TWRP are not touched, so "
+                "the Dot stays recoverable."
+            ),
+            do="Nothing. Do not unplug the Dot while it runs.",
+            expect="The zip prints `postmarketOS is installed.`",
+            risk=(
+                "Medium. It rewrites the partition layout. If it stops, the stock-restore "
+                "zip is how you get back; do not reboot into a half-written install."
+            ),
+            source=PMOS_GUIDE,
+            confirm="Erase Fire OS and install postmarketOS on this Dot?",
+            command=_pmos_install_command,
+            destructive=True,
+        ),
+        Step(
+            id="pmos-verify",
+            title="Check the installer's own report",
+            what="Read /tmp/biscuit-install.txt instead of trusting the exit code.",
+            why="`adb sideload` and TWRP both report success for a zip that stopped with an error, and that report is the only reliable proof.",
+            do="Nothing.",
+            expect="It ends with the line `postmarketOS is installed.`",
+            risk="None.",
+            source=PMOS_GUIDE,
+            gate=gate_pmos_installed,
+        ),
+        Step(
+            id="pmos-reboot",
+            title="Reboot into postmarketOS",
+            what="Start the new system for the first time.",
+            why="It boots in about ninety seconds, opens a Wi-Fi network and chimes.",
+            do="Nothing.",
+            expect="The ring lights; about a minute and a half later a `biscuit-XXXX` network appears.",
+            risk="None.",
+            source=PMOS_GUIDE,
+            command=lambda ctx: [detect.find_tool("adb") or "adb", "reboot"],
+        ),
+        Step(
+            id="pmos-setup",
+            title="Set it up from a phone",
+            what="Join the Dot's own network and use its setup page.",
+            why=(
+                "The setup page creates your account, checks you are standing in front "
+                "of the right Dot, joins your Wi-Fi and installs the optional voice and "
+                "music apps. Until it finishes the Dot has postmarketOS's default "
+                "account (user / 147147), so do not leave it half set up."
+            ),
+            do=(
+                "Join `biscuit-XXXX` from a phone; the page opens by itself, or browse "
+                "to http://192.168.4.1/. Password must be WPA2: WPA3-only networks fail. "
+                "Afterwards the settings page is http://<name>.local:8080."
+            ),
+            expect="PROVISIONING COMPLETE, and the ring fills and turns white.",
+            risk="None.",
+            source=PMOS_GUIDE,
+            note="The settings page is plain HTTP and the setup hotspot is open, so finish setup where the network is yours.",
+        ),
+    ]
+
+
+def _echomuse_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
+    return [
+        _modes_step(),
+        _offline_step(),
+        Step(
+            id="emuse-prereq",
+            title="The Dot must already be unlocked",
+            what="EchoMuse installs on top of amonet's unlock. It does not unlock anything itself.",
+            why=(
+                "The emOS wizard writes the boot partition and keeps the original in "
+                "the second slot. Without amonet and TWRP underneath, there is no way "
+                "back from a bad write."
+            ),
+            do="Run `rebirth unlock biscuit` first if you have not. Then leave the Dot plugged in.",
+            expect="TWRP or root adb answers.",
+            risk="None. This step only checks.",
+            source=ECHOMUSE_GUIDE,
+            gate=gate_unlocked,
+        ),
+        Step(
+            id="emuse-controller",
+            title="Install the EchoMuse controller in Home Assistant",
+            what="Add the EchoMuse app to Home Assistant OS and start it.",
+            why=(
+                "The controller is the other half: it detects the wake word, manages "
+                "the Dot and serves the provisioning wizard. Home Assistant Container "
+                "cannot install apps, so the Docker route in the README is the "
+                "alternative."
+            ),
+            do=(
+                "In Home Assistant: Settings > Apps > App store > EchoMuse > Install, "
+                "then Start. Open its web UI. Copy the controller LAN address it "
+                "prints in the log if Home Assistant has more than one interface."
+            ),
+            expect="The EchoMuse dashboard opens and offers `Provision Device`.",
+            risk="None on the Dot.",
+            source=ECHOMUSE_GUIDE,
+        ),
+        Step(
+            id="emuse-twrp",
+            title="Put the Dot in TWRP",
+            what="The wizard talks to TWRP, so start the Dot in recovery.",
+            why=(
+                "firebreak can do it for you, which avoids guessing the button. If "
+                "firebreak is not installed, the button is VOLUME UP while plugging "
+                "in (MUTE on amonet v1)."
+            ),
+            do="Nothing if firebreak is installed. Otherwise unplug, hold the button, plug back in.",
+            expect="`adb devices` shows the Dot as `recovery`, and the ring is white.",
+            risk="None.",
+            source=ECHOMUSE_GUIDE,
+            note="Moving the cable to another computer restarts the Dot out of TWRP, so run the wizard where the Dot is plugged in.",
+            command=lambda ctx: _firebreak_command("twrp"),
+        ),
+        Step(
+            id="emuse-wizard",
+            title="Run the wizard: eight steps, Chrome or Edge only",
+            what="Replace the boot partition with emOS through the browser.",
+            why=(
+                "The wizard uses WebUSB, which only Chromium browsers have, and needs "
+                "a secure page. It escrows the original boot image to your computer, "
+                "installs EchoMuse, builds emOS from your Dot's own kernel, flashes it, "
+                "verifies the write and then walks the Wi-Fi setup."
+            ),
+            do=(
+                "Open the dashboard in Chrome or Edge, `Provision Device`, then follow "
+                "steps 1-8. Keep `Wipe data and cache` off. KEEP the "
+                "echomuse-stock-boot-*.img file it downloads: it is your undo. Do not "
+                "unplug the Dot at any point; the cable is its power."
+            ),
+            expect="The transcript says `emOS is running.` and the ring shows two blue segments waiting for Wi-Fi.",
+            risk=(
+                "Medium. It writes the boot partition. The wizard's `Restore escrowed "
+                "boot image` puts it back in about ten seconds, so keep that file."
+            ),
+            source=ECHOMUSE_GUIDE,
+            note=(
+                "If the ring goes red and stops, or one segment orbits for over a "
+                "minute, use Restore escrowed boot image. Solid amber means it is "
+                "recovering by itself: do not unplug it."
+            ),
+        ),
+        Step(
+            id="emuse-verify",
+            title="Confirm emOS is up",
+            what="Check the ring and the console before you close the wizard.",
+            why=(
+                "A Dot has no screen. The ring pattern is the only status display, and "
+                "the serial console over the same USB cable is the only log."
+            ),
+            do=(
+                "Expect a blue arc while it starts, then the Wi-Fi setup. After setup "
+                "the ring fills white. Reach TWRP again with VOLUME UP (MUTE on amonet "
+                "v1) if you ever need the restore."
+            ),
+            expect="The ring is white and the wizard reports provisioning complete.",
+            risk="None.",
+            source=ECHOMUSE_GUIDE,
+        ),
+    ]
+
+
+def _postmarketos_stock_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
+    return [
+        _modes_step(),
+        Step(
+            id="pmos-undo-files",
+            title="Find the stock-restore zip and the backup folder",
+            what="Two things are needed: amazon-biscuit-stock-restore.zip and the biscuit-backup folder from the first install.",
+            why=(
+                "The stock-restore zip refuses to guess at a partition table. It uses "
+                "this unit's own tables and partitions from the backup, then clears the "
+                "space postmarketOS used."
+            ),
+            do="Download the zip from the same release as the install, and point Rebirth at the backup folder if it is not in the workspace.",
+            expect="Both found; the backup has an info.txt.",
+            risk="None yet.",
+            source=PMOS_GUIDE,
+            prepare=prepare_pmos_undo,
+        ),
+        Step(
+            id="pmos-stock-restore",
+            title="Put the stock layout back",
+            what="Flash amazon-biscuit-stock-restore.zip. About three minutes.",
+            why=(
+                "This restores the stock partition table and this Dot's own persist, "
+                "boot and misc partitions. amonet and TWRP stay installed, so the Dot "
+                "stays unlocked."
+            ),
+            do="Nothing. Do not unplug the Dot.",
+            expect="The zip prints the Fire OS install commands and finishes.",
+            risk="Erases postmarketOS and everything installed on it.",
+            source=PMOS_GUIDE,
+            confirm="Erase postmarketOS and restore the stock layout?",
+            command=_pmos_stock_command,
+            destructive=True,
+        ),
+        Step(
+            id="pmos-stock-fireos",
+            title="Install Fire OS 6 twice, once per slot",
+            what="Flash Amazon's update through TWRP, reboot recovery, flash it again.",
+            why=(
+                "The stock-restore leaves the data partition blank, and the Dot has two "
+                "system slots. The update has to be installed once for each of them or "
+                "the second slot boots nothing."
+            ),
+            do="Nothing if the update .bin is in the workspace or Downloads. Otherwise download it from FTVDB first.",
+            expect="Both installs report success, and the Dot boots Fire OS 6.",
+            risk="Medium. Only use an update that names biscuit.",
+            source=PMOS_GUIDE,
+            command=_flash_fireos6,
+            destructive=True,
+        ),
+        Step(
+            id="pmos-stock-reboot",
+            title="Reboot",
+            what="Start Fire OS again.",
+            why="The stock layout is back, the update is on both slots, and TWRP is still there.",
+            do="Nothing.",
+            expect="Fire OS boots. Re-run `rebirth unlock biscuit` if you want root back.",
+            risk="None.",
+            source=PMOS_GUIDE,
+            command=lambda ctx: [detect.find_tool("adb") or "adb", "reboot"],
+        ),
+    ]
+
+
+def steps(option: FirmwareOption, ctx: Context) -> List[Step]:
+    if option.id == "postmarketos":
+        return _postmarketos_steps(option, ctx)
+    if option.id == "postmarketos-stock":
+        return _postmarketos_stock_steps(option, ctx)
+    if option.id == "echomuse":
+        return _echomuse_steps(option, ctx)
+    return _fireos_steps(option, ctx)

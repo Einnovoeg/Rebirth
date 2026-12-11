@@ -1,0 +1,315 @@
+"""The step engine.
+
+A method is a list of Steps. Each step is printed in full - what it does, why it
+exists, what to do with your hands, the command, what success looks like, and the
+risk - and then either executed or held until you press Enter.
+
+Design rules:
+  * Nothing is silent. Every write is announced before it happens.
+  * Interactive children (fastbrick.bat) inherit the terminal, so they can ask
+    their own questions.
+  * A step that already completed can be skipped on a rerun; --restart clears it.
+  * --dry-run prints the whole plan and touches nothing.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional
+
+from . import ui
+from .catalog import Device, FirmwareOption
+from .keepawake import keep_awake as keep_awake_guard
+from .state import DeviceJournal, JournalError, State
+
+
+class Stop(Exception):
+    def __init__(self, message: str, hint: str = ""):
+        super().__init__(message)
+        self.message = message
+        self.hint = hint
+
+
+@dataclass
+class Context:
+    device: Device
+    option: FirmwareOption
+    state: State
+    assets: str
+    serial: str = ""
+    dry_run: bool = False
+    assume_yes: bool = False
+    restart: bool = False
+    extra: Dict[str, str] = field(default_factory=dict)
+    cancel: Optional[Callable[[], bool]] = None
+    # Where a long prepare step reports progress. The desktop app replaces this
+    # with its log queue for the duration of a step; the terminal uses ui.info.
+    emit: Callable[[str], None] = ui.info
+    journal: DeviceJournal = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.journal = self.state.journal(self.device.codename, self.serial)
+
+    @property
+    def workdir(self) -> str:
+        path = os.path.join(self.assets, self.device.codename)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def path(self, *parts: str) -> str:
+        return os.path.join(self.workdir, *parts)
+
+    def confirm(self, message: str, default: bool = False) -> bool:
+        if self.assume_yes:
+            return True
+        if self.dry_run:
+            return True
+        return ui.confirm(message, default)
+
+    def hold(self, message: str = "Press Enter to continue") -> None:
+        if self.assume_yes or self.dry_run:
+            return
+        ui.pause(message)
+
+
+@dataclass
+class Step:
+    id: str
+    title: str
+    what: str
+    why: str = ""
+    do: str = ""
+    command: object = None          # str | list | callable(ctx) -> str | list | None
+    expect: str = ""
+    risk: str = ""
+    source: str = ""
+    diagram: str = ""
+    optional: bool = False
+    allow_fail: bool = False
+    # The step asks for something done on the device itself (a button held, a
+    # cable moved, a menu read). Unattended mode stops here instead of skipping
+    # past an action nobody performed.
+    manual: bool = False
+    console: bool = False          # needs a real console window (interactive child)
+    destructive: bool = False      # writes flash/partitions; keep the PC awake
+    gate: Optional[Callable[[Context], Optional[str]]] = None
+    prepare: Optional[Callable[[Context], None]] = None
+    already: Optional[Callable[[Context], Optional[str]]] = None  # outcome on the device -> note
+    confirm: str = ""
+    note: str = ""
+
+    def render_command(self, ctx: Context):
+        command = self.command
+        if callable(command):
+            command = command(ctx)
+        return command
+
+    @property
+    def needs_keep_awake(self) -> bool:
+        """Console steps can wait on a human; flash steps must not be cut off."""
+        return self.console or self.destructive
+
+
+def pretty_command(command) -> str:
+    """One canonical rendering for both the terminal and the desktop log."""
+    if isinstance(command, str):
+        return command
+    return subprocess.list2cmdline([str(part) for part in command])
+
+
+def _execute(command, cwd: Optional[str] = None, keep_awake: bool = False) -> int:
+    ui.info("$ " + pretty_command(command))
+    with keep_awake_guard(keep_awake, ui.warning):
+        try:
+            if isinstance(command, str):
+                completed = subprocess.run(command, cwd=cwd, shell=True)
+            else:
+                completed = subprocess.run(command, cwd=cwd)
+            return completed.returncode
+        except FileNotFoundError:
+            raise Stop(
+                "Command not found: %s" % pretty_command(command),
+                "Install it and run again, or use `rebirth doctor` to see what is missing.",
+            )
+        except KeyboardInterrupt:
+            raise Stop(
+                "Stopped by you.",
+                "Nothing after this point ran. Re-run to resume; if the Echo was mid-write, "
+                "reconnect it and run again.",
+            )
+
+
+def already_done(ctx: Context, step: Step) -> Optional[str]:
+    """A note when the device already shows this step's outcome, or None.
+
+    Probes are read-only. An unknown answer is a 'no', so the step runs normally
+    and reports whatever is really wrong instead of being skipped on a guess.
+    """
+    if ctx.dry_run or step.already is None:
+        return None
+    try:
+        return step.already(ctx)
+    except Exception:  # noqa: BLE001 - a probe must never break the plan
+        return None
+
+
+GATE_HINT = "Fix that, then try this step again."
+COMMAND_HINT = (
+    "Read the last lines of the output. Nothing later in the plan ran. "
+    "Fix the cause and try again: completed steps stay completed."
+)
+
+
+def prepare_step(ctx: Context, step: Step):
+    """Gate, prepare and confirm a step, then return its command (or None)."""
+    if step.gate is not None:
+        problem = step.gate(ctx)
+        if problem:
+            raise Stop(problem, GATE_HINT)
+    if step.prepare is not None:
+        step.prepare(ctx)
+    if step.confirm and not ctx.confirm(step.confirm):
+        raise Stop(
+            "You chose not to continue.",
+            "Nothing was written. Try the step again when you are ready.",
+        )
+    if step.command is None:
+        return None
+    return step.render_command(ctx)
+
+
+def command_failure(step: Step, code: int) -> Optional[str]:
+    """Raise for a failed command, or return the tolerated-failure message."""
+    if code == 0:
+        return None
+    message = "Command exited with code %d." % code
+    if step.allow_fail:
+        return message + " Continuing; the next step checks the result."
+    raise Stop(message, COMMAND_HINT)
+
+
+class Runner:
+    def __init__(self, ctx: Context, steps: List[Step]):
+        self.ctx = ctx
+        self.steps = steps
+
+    # ------------------------------------------------------------------ helpers
+    def _done(self, step: Step) -> bool:
+        if self.ctx.dry_run or self.ctx.restart:
+            return False
+        return step.id in self.ctx.journal.done(self.ctx.option.id)
+
+    def _mark(self, step: Step) -> None:
+        if self.ctx.dry_run:
+            return
+        try:
+            self.ctx.journal.mark(self.ctx.option.id, step.id)
+        except JournalError as error:
+            raise Stop(error.message, error.hint)
+        warning = self.ctx.state.take_warning()
+        if warning:
+            ui.warning(warning)
+
+    # ------------------------------------------------------------------ run
+    def run(self) -> None:
+        ctx = self.ctx
+        ui.section("%s  -  %s" % (ctx.device.name, ctx.option.name))
+        ui.kv("Device", "%s  (%s)" % (ctx.device.name, ctx.device.codename))
+        if ctx.journal.identified:
+            ui.kv("Journal", "serial %s (this Echo only)" % ctx.journal.serial)
+        elif not ctx.dry_run:
+            ui.warning(
+                "No device serial is readable, so progress is kept for this run "
+                "only. Another identical Echo cannot inherit it; reconnect this "
+                "one and the steps will be confirmed again."
+            )
+        ui.kv("Target", ctx.option.name)
+        ui.kv("Way in", ctx.device.transport)
+        ui.kv("Unlock", ctx.device.unlock)
+        if ctx.option.risk:
+            ui.blank()
+            ui.warning(ctx.option.risk)
+        if ctx.dry_run:
+            ui.blank()
+            ui.warning("DRY RUN - commands are printed, nothing is executed.")
+
+        pending = [step for step in self.steps if not (step.optional and self._done(step))]
+        total = len(pending)
+        index = 0
+
+        for step in self.steps:
+            if step.optional and self._done(step):
+                continue
+            index += 1
+            if self._done(step):
+                ui.blank()
+                ui.info("Skipping step %d: %s (already completed; --restart to redo)" % (index, step.title))
+                continue
+            self._run_step(step, index, total)
+
+        ui.blank()
+        ui.rule("=")
+        if ctx.dry_run:
+            ui.title("Dry run complete - %d steps shown, nothing was changed." % total)
+        else:
+            ui.ok("Target reached: %s" % ctx.option.name)
+            ui.para("Log: %s" % os.path.join(ctx.assets, "logs", ctx.device.codename + ".log"))
+        ui.rule("=")
+
+    def _run_step(self, step: Step, index: int, total: int) -> None:
+        ctx = self.ctx
+        note = already_done(ctx, step)
+        if note:
+            ui.blank()
+            ui.ok("Skipping step %d: %s (already done: %s)" % (index, step.title, note))
+            self._mark(step)
+            return
+        ui.step_header(index, total, step.title)
+        ui.field("What", step.what)
+        ui.field("Why", step.why)
+        ui.field("Do", step.do)
+        if step.diagram:
+            ui.blank()
+            ui.preformatted(step.diagram, indent=4)
+        ui.field("Expect", step.expect, tone="expect")
+        ui.field("Risk", step.risk, tone="risk")
+        if step.note:
+            ui.field("Note", step.note)
+        ui.field("Src", step.source)
+
+        if ctx.dry_run:
+            try:
+                command = step.render_command(ctx) if step.command else None
+            except Stop as error:
+                ui.blank()
+                ui.info("(command is resolved at run time: %s)" % error.message)
+                return
+            if command:
+                ui.blank()
+                ui.info("$ " + pretty_command(command))
+            return
+
+        command = prepare_step(ctx, step)
+        if command is None:
+            ctx.hold("when this is done" if step.do else "when you have read this")
+            self._mark(step)
+            return
+
+        ui.blank()
+        if ctx.assume_yes:
+            ui.info("Running unattended: " + pretty_command(command))
+        code = _execute(command, cwd=ctx.workdir, keep_awake=step.needs_keep_awake)
+        warning = command_failure(step, code)
+        if warning:
+            ui.warning(warning)
+        self._mark(step)
+        if not ctx.assume_yes:
+            ui.blank()
+            ui.pause("Press Enter when you have read the result")
+
+
+def run_steps(ctx: Context, steps: List[Step]) -> None:
+    Runner(ctx, steps).run()

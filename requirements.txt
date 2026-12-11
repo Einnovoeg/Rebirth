@@ -1,0 +1,21 @@
+# Rebirth has no third-party Python runtime dependencies.
+#
+# The whole application, including the Tkinter desktop wizard, runs on the
+# Python 3.8+ standard library. `pip install -e .` therefore installs Rebirth
+# and nothing else. Keeping this file explicit means `pip install -r
+# requirements.txt` is also a valid no-op install on a fresh machine.
+#
+# ---------------------------------------------------------------------------
+# Build-only tools. build-exe.cmd installs these into .venv before it runs
+# PyInstaller; they are not needed to run Rebirth from source.
+# ---------------------------------------------------------------------------
+# pyinstaller==6.22.3
+# pyinstaller-hooks-contrib==2026.10
+#
+# ---------------------------------------------------------------------------
+# External programs Rebirth drives. They are not Python packages, so pip
+# cannot install them. `rebirth doctor` reports which ones are missing and
+# can install the Windows ones for you.
+# ---------------------------------------------------------------------------
+# adb, fastboot   Android platform-tools (device communication, all paths)
+# uv              only for the Echo Dot (2nd gen) path, which runs firebreak

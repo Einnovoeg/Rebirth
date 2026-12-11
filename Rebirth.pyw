@@ -1,0 +1,45 @@
+"""Double-click entry point for the Rebirth desktop app.
+
+pythonw.exe has no console, so a crash before the window opens would be silent.
+Write it to %LOCALAPPDATA%\\Rebirth\\gui-crash.log and say so in a message box.
+"""
+
+import os
+import traceback
+
+
+def _fallback(error_text: str) -> None:
+    try:
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        directory = os.path.join(base, "Rebirth")
+        os.makedirs(directory, exist_ok=True)
+        path = os.path.join(directory, "gui-crash.log")
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(error_text.rstrip() + "\n\n")
+    except OSError:
+        path = "(could not write the crash log)"
+    try:
+        import tkinter.messagebox as messagebox
+
+        messagebox.showerror(
+            "Rebirth could not start",
+            "The desktop app stopped before it opened.\n\nDetails: %s\n\n%s"
+            % (path, error_text.strip().splitlines()[-1]),
+        )
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    try:
+        from rebirth.gui import main
+    except Exception:
+        _fallback(traceback.format_exc())
+        raise SystemExit(1)
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception:
+        _fallback(traceback.format_exc())
+        raise SystemExit(1)
