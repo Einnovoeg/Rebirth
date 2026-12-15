@@ -167,7 +167,7 @@ install the package, that is fine too: `py -3 -m rebirth` runs from the
 checkout with no install step, because there are no third-party runtime
 dependencies.
 
-**Packaged.** `Rebirth.exe` and `Rebirth CLI.exe` are attached to the Releases
+**Packaged.** `Rebirth.exe` and `RebirthCLI.exe` are attached to the Releases
 page, or run `build-exe.cmd` to produce them in `dist\`. They need no Python.
 adb, fastboot and the USB driver are still separate; `rebirth doctor` names
 what is missing.
@@ -203,7 +203,7 @@ The release folder contains two self-contained executables:
 | File | What it is |
 |---|---|
 | `Rebirth.exe` | The desktop wizard. Double-click it; no console window, no Python install. |
-| `Rebirth CLI.exe` | The terminal version, with the same commands as `py -3 -m rebirth`. |
+| `RebirthCLI.exe` | The terminal version, with the same commands as `py -3 -m rebirth`. |
 
 `adb`, `fastboot` and the Echo's USB driver are still separate tools. The ready
 check detects them and installs what is missing (`rebirth doctor drivers
@@ -281,7 +281,7 @@ wizard is four screens:
    a long step is still working. `fastbrick` and `firebreak` open their own
    console when they need an answer, and completed steps are remembered.
 
-The same thing in a terminal is `Rebirth CLI.cmd` or `py -3 -m rebirth`.
+The same thing in a terminal is `RebirthCLI.cmd` or `py -3 -m rebirth`.
 
 Useful single commands:
 

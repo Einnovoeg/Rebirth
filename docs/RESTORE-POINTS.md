@@ -94,8 +94,8 @@ the folder to another disk, or before a restore you care about.
 The packaged build uses the same arguments:
 
 ```bat
-"Rebirth CLI.exe" restore-point
-"Rebirth CLI.exe" restore-point --restore
+"RebirthCLI.exe" restore-point
+"RebirthCLI.exe" restore-point --restore
 ```
 
 ## The restore plan

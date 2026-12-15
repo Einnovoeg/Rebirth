@@ -33,16 +33,16 @@ echo Building dist\Rebirth.exe...
 if errorlevel 1 goto :fail
 
 echo.
-echo Building dist\Rebirth CLI.exe...
+echo Building dist\RebirthCLI.exe...
 ".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --console --noupx ^
     --icon "%~dp0rebirth\assets\icon.ico" ^
-    --name "Rebirth CLI" --distpath dist --specpath build\spec --paths . RebirthCLI.py
+    --name RebirthCLI --distpath dist --specpath build\spec --paths . RebirthCLI.py
 if errorlevel 1 goto :fail
 
 echo.
 echo Built:
 echo   dist\Rebirth.exe
-echo   dist\Rebirth CLI.exe
+echo   dist\RebirthCLI.exe
 exit /b 0
 
 :fail

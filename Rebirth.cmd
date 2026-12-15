@@ -11,7 +11,7 @@ if errorlevel 1 (
         echo   Install it from https://www.python.org/downloads/windows/
         echo   and tick "Add python.exe to PATH".
         echo.
-        echo   The terminal version is still here: "Rebirth CLI.cmd"
+        echo   The terminal version is still here: "RebirthCLI.cmd"
         echo.
         pause
         exit /b 1

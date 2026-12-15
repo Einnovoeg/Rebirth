@@ -342,7 +342,7 @@ and hashed. `manifest.json` records the size and SHA-256 of every image.
    rebirth restore-point --restore {name}
    ```
 
-   In the packaged build use `"Rebirth CLI.exe" restore-point --restore {name}`.
+   In the packaged build use `"RebirthCLI.exe" restore-point --restore {name}`.
 
 Rebirth re-checks every hash, pushes each image to `/sdcard/rebirth-restore/`,
 checks it on the Stick, writes it with `dd` and reboots. It refuses a point

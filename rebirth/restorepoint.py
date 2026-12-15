@@ -533,7 +533,7 @@ the point.
    rebirth restore-point --restore {name}
    ```
 
-   In the packaged build use `"Rebirth CLI.exe" restore-point --restore {name}`.
+   In the packaged build use `"RebirthCLI.exe" restore-point --restore {name}`.
 3. Rebirth re-checks every hash, pushes this folder back, compares the sizes on
    the Show, runs `twrp restore {name} SB`, and reboots.
 
