@@ -65,6 +65,57 @@ GAPPS_PATTERN = "MindTheGapps-17.0.0-arm64-*.zip"
 
 FASTBOOT_WAIT_SECONDS = 20
 
+# Both GHOSTLOCK_ASSET and AMONET_ASSET are XDA attachments. XDA puts a
+# JavaScript challenge (BunnyCDN, 403) in front of attachments for scripts, so
+# the Internet Archive copy of the same attachment is the source that works.
+# The SHA-256 values were computed from the archived ZIPs and each ZIP was
+# opened to confirm it holds root.bat / unlock.bat. Pinning the archive copy
+# makes a substituted or truncated download fail instead of flashing the wrong
+# package. Keep the direct XDA link first: if XDA ever allows scripts, that is
+# the freshest copy.
+AMONET_SHA256 = "078910347f4163b92b3694391fb0ec5a3ab5eef8887b7b9e57ee17657b7441a7"
+GHOSTLOCK_SHA256 = "96ca7071e288be7bce4e007e5d3aa0e3e83b48891862ab9ac179f89ea58fe7fb"
+
+AMONET_ASSET = downloads.Asset(
+    filename="amonet-trona-v1.2.0.zip",
+    label="amonet-trona v1.2.0",
+    page=UNLOCK_PAGE,
+    sources=[
+        downloads.Source(
+            "https://xdaforums.com/attachments/amonet-trona-v1-2-0-zip.6408899/"
+            "?hash=46ada4813082611eef296c7f864c8816",
+            "XDA (current release)",
+        ),
+        downloads.Source(
+            "https://web.archive.org/web/20261202001249id_/"
+            "https://xdaforums.com/attachments/amonet-trona-v1-2-0-zip.6408899/"
+            "?hash=46ada4813082611eef296c7f864c8816",
+            "Internet Archive (v1.2.0)",
+            AMONET_SHA256,
+        ),
+    ],
+)
+
+GHOSTLOCK_ASSET = downloads.Asset(
+    filename="ghostlock-trona-v1.0.1.zip",
+    label="ghostlock-trona v1.0.1",
+    page=TEMP_ROOT_PAGE,
+    sources=[
+        downloads.Source(
+            "https://xdaforums.com/attachments/ghostlock-trona-v1-0-1-zip.6404099/"
+            "?hash=9d07c3dba6fe9f67c4ed1cb5f2e1b790",
+            "XDA (current release)",
+        ),
+        downloads.Source(
+            "https://web.archive.org/web/20261107125805id_/"
+            "https://xdaforums.com/attachments/ghostlock-trona-v1-0-1-zip.6404099/"
+            "?hash=9d07c3dba6fe9f67c4ed1cb5f2e1b790",
+            "Internet Archive (v1.0.1)",
+            GHOSTLOCK_SHA256,
+        ),
+    ],
+)
+
 # Fire OS reports this board's build as PS7331.4463N, and the property that
 # holds it is not the same one the Echoes use. The last 3-5 digits are the
 # number the threads quote.
@@ -120,9 +171,21 @@ def _local_archive(
     hyphens instead of dots, a number after a final dot, no .zip suffix. Every
     candidate must contain the needles and start with a ZIP header.
     """
-    candidates = []
+    def usable(path: str) -> bool:
+        name = os.path.basename(path).lower()
+        return (
+            all(needle in name for needle in needles)
+            and os.path.isfile(path)
+            and _is_zip(path)
+        )
+
+    # A path the user passed explicitly always wins, even when it keeps the
+    # browser's XDA attachment name and a .zip copy also sits in Downloads.
     if explicit:
-        candidates.append(os.path.abspath(os.path.expanduser(explicit)))
+        chosen = os.path.abspath(os.path.expanduser(explicit))
+        if usable(chosen):
+            return chosen
+    candidates = []
     for root in (ctx.workdir, os.path.join(os.path.expanduser("~"), "Downloads")):
         try:
             names = os.listdir(root)
@@ -131,11 +194,9 @@ def _local_archive(
         candidates.extend(os.path.join(root, name) for name in names)
     found = []
     for path in candidates:
+        if not usable(path):
+            continue
         name = os.path.basename(path).lower()
-        if not all(needle in name for needle in needles):
-            continue
-        if not os.path.isfile(path) or not _is_zip(path):
-            continue
         found.append((0 if name.endswith(".zip") else 1, path))
     if not found:
         return None
@@ -157,16 +218,8 @@ def ensure_amonet(ctx: Context) -> None:
 
     archive_path = _existing_archive(ctx)
     if not archive_path:
-        raise Stop(
-            "The amonet-trona package is not on this PC.",
-            "Download amonet-trona-v1.2.0.zip from\n  %s\n"
-            "and save it in:\n  %s\n"
-            "or in your Downloads folder, then run this step again.\n\n"
-            "A browser download may keep the XDA name "
-            "(amonet-trona-v1-2-0-zip.<number>); Rebirth accepts that too.\n\n"
-            "Rebirth does not fetch this one for you: it is published only as a "
-            "forum attachment, with no published SHA-256 to pin it to."
-            % (UNLOCK_PAGE, ctx.workdir),
+        archive_path = downloads.download(
+            AMONET_ASSET, ctx.path(AMONET_ASSET.filename), cancel=ctx.cancel
         )
     ui.info("Using %s" % os.path.basename(archive_path))
 
@@ -186,14 +239,15 @@ def ensure_amonet(ctx: Context) -> None:
     except (zipfile.BadZipFile, OSError) as error:
         raise Stop(
             "Could not extract the amonet ZIP: %s" % error,
-            "Delete %s and download it again from %s." % (archive_path, UNLOCK_PAGE),
+            "Delete %s and run this step again: Rebirth downloads it for you."
+            % archive_path,
         )
     found = _find(destination, UNLOCK_SCRIPTS)
     if not found:
         raise Stop(
             "The ZIP does not contain unlock.bat or unlock.sh.",
-            "That is not the amonet-trona package. Download it from %s and save "
-            "it in:\n  %s" % (UNLOCK_PAGE, ctx.workdir),
+            "That is not the amonet-trona package. Delete %s and run this step "
+            "again so the checked copy is fetched." % archive_path,
         )
     ctx.extra["amonet_root"] = os.path.dirname(found)
     ui.ok("Extracted to %s" % ctx.extra["amonet_root"])
@@ -204,7 +258,7 @@ def _existing_ghostlock(ctx: Context) -> Optional[str]:
 
 
 def ensure_ghostlock(ctx: Context) -> None:
-    """Unpack the GhostLock ZIP the user saved from the XDA thread."""
+    """Download (or reuse) and unpack the GhostLock ZIP for trona."""
     destination = ctx.path("ghostlock")
     found = _find(destination, GHOSTLOCK_SCRIPTS)
     if found:
@@ -214,16 +268,8 @@ def ensure_ghostlock(ctx: Context) -> None:
 
     archive_path = _existing_ghostlock(ctx)
     if not archive_path:
-        raise Stop(
-            "The GhostLock ZIP is not on this PC.",
-            "Download ghostlock-trona-v1.0.1.zip from\n  %s\n"
-            "and save it in:\n  %s\n"
-            "or in your Downloads folder, then run this step again.\n\n"
-            "A browser download may keep the XDA name "
-            "(ghostlock-trona-v1-0-1-zip.<number>); Rebirth accepts that too.\n\n"
-            "Rebirth does not fetch it for you: it is an XDA attachment with no "
-            "published SHA-256 to pin it to."
-            % (TEMP_ROOT_PAGE, ctx.workdir),
+        archive_path = downloads.download(
+            GHOSTLOCK_ASSET, ctx.path(GHOSTLOCK_ASSET.filename), cancel=ctx.cancel
         )
     ui.info("Using %s" % os.path.basename(archive_path))
     if os.path.isdir(destination):
@@ -235,15 +281,15 @@ def ensure_ghostlock(ctx: Context) -> None:
     except (zipfile.BadZipFile, OSError) as error:
         raise Stop(
             "Could not extract the GhostLock ZIP: %s" % error,
-            "Delete %s and download it again from %s."
-            % (archive_path, TEMP_ROOT_PAGE),
+            "Delete %s and run this step again: Rebirth downloads it for you."
+            % archive_path,
         )
     found = _find(destination, GHOSTLOCK_SCRIPTS)
     if not found:
         raise Stop(
             "The ZIP does not contain root.bat or root.sh.",
-            "That is not the GhostLock trona package. Download it from %s and "
-            "save it in:\n  %s" % (TEMP_ROOT_PAGE, ctx.workdir),
+            "That is not the GhostLock trona package. Delete %s and run this "
+            "step again so the checked copy is fetched." % archive_path,
         )
     ctx.extra["ghostlock_root"] = os.path.dirname(found)
     ui.ok("Extracted to %s" % ctx.extra["ghostlock_root"])
@@ -875,22 +921,23 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
         Step(
             id="ghostlock",
             title="Run GhostLock for the temporary root shell",
-            what="Unpack the GhostLock ZIP and run its root.bat against the tablet.",
+            what="Download and unpack the GhostLock ZIP, then run its root.bat against the tablet.",
             why=(
                 "GhostLock is the kernel exploit that gives a root shell over adb. "
                 "unlock.bat needs that shell. The root lasts only until the tablet "
                 "reboots or the screen is unlocked."
             ),
             do=(
-                "Save ghostlock-trona-v1.0.1.zip from the temporary-root thread in "
-                "the workspace or Downloads (the hint button picks it too). Press "
-                "Run step: a separate console window opens and runs root.bat. The "
-                "tablet reboots by itself, the script prints its log, and it stops "
-                "at the root prompt `trona:/ #`. Rebirth does not wait for that "
-                "window to close: go straight to 'Confirm the temporary root "
-                "shell' after you see the prompt. Do not unplug the cable and do "
-                "not touch the tablet while the script runs. If Windows Defender "
-                "flags the ZIP, allow it: the exploit is unsigned."
+                "Press Run step. Rebirth downloads ghostlock-trona-v1.0.1.zip "
+                "from the XDA attachment or its Internet Archive copy (SHA-256 "
+                "pinned), unpacks it, and opens a separate console window that "
+                "runs root.bat. The tablet reboots by itself, the script prints "
+                "its log, and it stops at the root prompt `trona:/ #`. Rebirth "
+                "does not wait for that window to close: go straight to 'Confirm "
+                "the temporary root shell' after you see the prompt. Do not "
+                "unplug the cable and do not touch the tablet while the script "
+                "runs. If Windows Defender flags the ZIP, allow it: the exploit "
+                "is unsigned."
             ),
             expect=(
                 "The GhostLock console shows `trona:/ #` (or `[ROOT] uid=0`), and "
@@ -938,17 +985,17 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
         Step(
             id="amonet",
             title="Get and extract the amonet-trona package",
-            what="Unpack amonet-trona next to the other assets.",
+            what="Download and unpack amonet-trona next to the other assets.",
             why=(
                 "The package contains unlock.bat, the bootrom and preloader "
                 "payloads, the patched LK, TWRP and unbrick-step.bat. Rebirth "
                 "runs the vendor's script unchanged."
             ),
             do=(
-                "Download amonet-trona-v1.2.0.zip from the unlock thread and save "
-                "it in:\n  %s\nor in Downloads (the hint button picks it too). "
-                "Rebirth checks the name and that unlock.bat is inside, then "
-                "extracts it." % ctx.workdir
+                "Nothing. Rebirth downloads amonet-trona-v1.2.0.zip from the XDA "
+                "attachment or its Internet Archive copy (SHA-256 pinned), "
+                "checks that unlock.bat is inside, and extracts it. An existing "
+                "copy in the workspace or Downloads is used first."
             ),
             expect="unlock.bat (or unlock.sh) exists in the extracted folder.",
             risk="None on the PC. Make sure it is the trona package, not another Fire or Echo one.",

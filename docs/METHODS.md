@@ -200,9 +200,11 @@ The route, as the `postmarketos` target implements it:
 0. The Dot must be unlocked with **amonet v2** and running **Fire OS 6**, because
    the install runs from TWRP. A locked Dot has no TWRP and no adb. The first
    step runs firebreak's default `unlock` (amonet v2.0.1, its TWRP, and Fire OS
-   6 with root adb) unless the Dot already answers TWRP or root adb on Fire OS
-   6. Then TWRP is reached with **VOLUME UP** while plugging in (MUTE only on
-   amonet v1, which the port does not support).
+   6 with root adb) unless the Dot already answers root adb on Fire OS 6. A Dot
+   with no Fire OS setup (`device_provisioned=0`) has nothing to copy for Fire
+   OS 6, so the step runs `unlock fireos6 --factory-reset` instead: Fire OS 6
+   8888 with TWRP 3.7.0, erased. Then TWRP is reached with **VOLUME UP** while
+   plugging in (MUTE only on amonet v1, which the port does not support).
 1. Fire OS 6 must be on **both slots**. The installer reads the firmware it keeps
    for a restore from there.
 2. The release's `amazon-biscuit-backup.zip` is unpacked to the computer, then the
@@ -283,7 +285,9 @@ bootrom handshake like the Echoes:
    part is persistent.
 
 The split matters: the root shell has to exist *and* the tablet has to stay
-untouched between the two steps. Rebirth runs both vendor scripts unchanged:
+untouched between the two steps. Rebirth downloads both ZIPs itself (the XDA
+attachment first, else the Internet Archive copy with its SHA-256 pinned) and
+runs both vendor scripts unchanged:
 `root.bat` from `ghostlock-trona-v1.0.1.zip` in its own console window, which
 stops at `trona:/ #` and stays open; Rebirth does not wait for it to close.
 It then checks the root shell

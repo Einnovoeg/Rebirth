@@ -131,6 +131,31 @@ def gate_admin(ctx: Context) -> Optional[str]:
     )
 
 
+def _dot_has_setup() -> bool:
+    """True when the Dot has a Fire OS setup that firebreak should keep.
+
+    Fire OS 5.5.5.4 copies the Dot's Wi-Fi and Alexa setup for Fire OS 6 when
+    it starts. A Dot that was never set up (device_provisioned=0 and
+    user_setup_complete=0) has nothing to copy, and firebreak's default unlock
+    stops with "that copy is missing or incomplete". --factory-reset skips
+    that copy and installs Fire OS 6 with TWRP, which postmarketOS needs
+    anyway. If adb cannot answer, True keeps the safer default and lets
+    firebreak report the real problem.
+    """
+    adb = detect.find_tool("adb")
+    if not adb:
+        return True
+    values = []
+    for key in ("device_provisioned", "user_setup_complete"):
+        code, out, _ = detect.run(
+            [adb, "shell", "settings", "get", "global", key], timeout=10
+        )
+        if code != 0:
+            return True
+        values.append((out or "").strip())
+    return "1" in values
+
+
 def run_firebreak_command(ctx: Context) -> Optional[List[str]]:
     if not _firebreak_present():
         raise Stop(
@@ -138,7 +163,12 @@ def run_firebreak_command(ctx: Context) -> Optional[List[str]]:
             "Install uv (winget install astral-sh.uv) or firebreak "
             "(py -3 -m pip install --user firebreak), then run again.",
         )
-    command = _firebreak_command(target_for(ctx.option))
+    target = target_for(ctx.option)
+    if ctx.option.id == "postmarketos" and not _dot_has_setup():
+        # No setup to migrate: the default unlock would stop at the Fire OS 5
+        # migration copy. Erase the empty Dot and install Fire OS 6 + TWRP.
+        target = "unlock fireos6 --factory-reset"
+    command = _firebreak_command(target)
     if command is None:
         raise Stop(
             "Could not build the firebreak command.",
@@ -828,16 +858,20 @@ def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
             title="Unlock the Dot: amonet v2, TWRP and Fire OS 6",
             what=(
                 "postmarketOS installs from TWRP, and a locked Dot has no TWRP. "
-                "Unlock it first with firebreak's default target, which installs "
-                "amonet v2, its TWRP and root adb on Fire OS 6."
+                "Unlock it first with firebreak, which installs amonet v2, its "
+                "TWRP and Fire OS 6. A Dot with no setup is erased instead of "
+                "keeping a setup it does not have."
             ),
             why=(
                 "Upstream requires an Echo unlocked with amonet-biscuit v2 and "
                 "running Fire OS 6. On a stock Dot there is no adb and no TWRP, "
                 "so holding VOLUME UP does nothing. firebreak's default `unlock` "
                 "writes amonet v2.0.1 with its TWRP to recovery, then Fire OS 6 "
-                "with root adb; that is the base postmarketOS needs. Do not use "
-                "the Fire OS 5 target for this: it installs amonet v1.1.0, a "
+                "with root adb; that is the base postmarketOS needs. A Dot that "
+                "was never set up has no Fire OS 5 setup to copy, so Rebirth "
+                "uses `unlock fireos6 --factory-reset` instead: it erases the "
+                "empty Dot and installs Fire OS 6 8888 with TWRP 3.7.0. Do not "
+                "use the Fire OS 5 target for this: it installs amonet v1.1.0, a "
                 "different chain that postmarketOS does not support."
             ),
             do=(
@@ -848,11 +882,15 @@ def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
                 "do it until it says to let go."
             ),
             diagram=guides.DOT2_RINGS,
-            expect="The run ends with root adb (uid 0) and TWRP installed in recovery.",
+            expect=(
+                "The run ends with TWRP installed in recovery (and root adb on "
+                "Fire OS 6 when the Dot's setup was kept)."
+            ),
             risk=(
                 "Medium. firebreak writes the boot chain and amonet replaces the "
-                "stock bootloader. Keep the power connected; a stopped run can "
-                "resume, and the backup later in this plan is the way back."
+                "stock bootloader. A Dot with no setup is erased. Keep the power "
+                "connected; a stopped run can resume, and the backup later in "
+                "this plan is the way back."
             ),
             source=FIREBREAK,
             already=_probe_pmos_base,

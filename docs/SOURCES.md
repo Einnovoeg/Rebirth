@@ -142,7 +142,8 @@ them:
 |---|---|---|
 | amonet-checkers | XDA attachment; Internet Archive snapshot of the same attachment | SHA-256 pinned in `rebirth/methods/checkers.py` |
 | amonet-crown, amonet-cronos | Not fetched: XDA attachments with no published hash | file name must name the board, and `fastbrick` must be inside |
-| amonet-trona | Not fetched: XDA attachment with no published hash | file name must say trona, and `unlock.bat` must be inside |
+| amonet-trona | XDA attachment; Internet Archive snapshot of the same attachment | SHA-256 pinned in `rebirth/methods/amonet_trona.py`, and `unlock.bat` must be inside |
+| GhostLock trona | XDA attachment; Internet Archive snapshot of the same attachment | SHA-256 pinned in `rebirth/methods/amonet_trona.py`, and `root.bat`/`root.sh` must be inside |
 | LineageOS 24.0 for trona + `recovery.img` | `amazon-oss/releases`, tag `lineage-24-trona-*` | GitHub release assets (the image is not ZIP-checked) |
 | MindTheGapps 17 arm64 | `MindTheGapps/17.0.0-arm64` releases | GitHub release asset |
 | boot-root.zip | XDA attachment; Internet Archive snapshot | SHA-256 pinned |

@@ -449,9 +449,13 @@ On Windows, install the Kindle Fire driver if the tablet still does not appear
 (`rebirth doctor drivers --install`, or Amazon's guide
 <https://developer.amazon.com/docs/fire-tablets/connecting-adb-to-device.html>).
 
-### The GhostLock step fails or asks for the ZIP
+### The GhostLock step cannot download the ZIP
 
-Save `ghostlock-trona-v1.0.1.zip` from the temporary-root thread in the
+Rebirth downloads `ghostlock-trona-v1.0.1.zip` itself: it tries the XDA
+attachment first, then the Internet Archive copy of that attachment with its
+SHA-256 pinned. XDA blocks scripts with a browser challenge, so the archive
+copy is the one that normally works. If both fail (no network, or the archive
+is down), download the ZIP from the temporary-root thread and save it in the
 workspace or Downloads. A browser-kept XDA name such as
 `ghostlock-trona-v1-0-1-zip.6404099` is accepted. Windows Defender may flag the
 ZIP: allow that file only, then run the step again.
@@ -480,11 +484,14 @@ missing, the exploit also leaves a root bind shell, `adb shell -t "nc 127.0.0.1
 the tablet locked on the lock screen until `unlock.bat` finishes. If the script
 prints `profile rejected`, that build is not in GhostLock's table yet.
 
-### The amonet step asks for the ZIP
+### The amonet step cannot download the ZIP
 
-Save `amonet-trona-v1.2.0.zip` from the unlock thread in the workspace or
-Downloads. A browser-kept name such as `amonet-trona-v1-2-0-zip.6408899` is
-accepted. Rebirth checks that `unlock.bat` is inside before it runs anything.
+Rebirth downloads `amonet-trona-v1.2.0.zip` itself: it tries the XDA attachment
+first, then the Internet Archive copy of that attachment with its SHA-256
+pinned. If both fail (no network, or the archive is down), download the ZIP
+from the unlock thread and save it in the workspace or Downloads. A
+browser-kept name such as `amonet-trona-v1-2-0-zip.6408899` is accepted.
+Rebirth checks that `unlock.bat` is inside before it runs anything.
 
 ### `fastboot devices` lists nothing
 
@@ -566,6 +573,16 @@ run the default unlock to move to amonet v2.
 The unlock step skips itself when the Dot boots Fire OS 6 with root adb. If
 the Dot is in TWRP, reboot it to Fire OS before running that step: TWRP alone
 cannot show whether the chain is amonet v2 or the unsupported v1.
+
+### The firebreak window closes right after `yes`
+
+Firebreak's default `unlock` keeps the Dot's Fire OS setup by copying it for
+Fire OS 6 on Fire OS 5.5.5.4. A Dot that was never set up has nothing to copy,
+so firebreak stops with "that copy is missing or incomplete" and writes
+nothing. Rebirth detects this (`device_provisioned=0`) and runs
+`unlock fireos6 --factory-reset` instead, which erases the empty Dot and
+installs Fire OS 6 8888 with TWRP 3.7.0. If you run firebreak by hand, add
+`--factory-reset` for such a Dot.
 
 ### postmarketOS install refused
 

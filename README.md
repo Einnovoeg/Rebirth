@@ -224,7 +224,8 @@ save and checks its name and layout instead.
 |---|---|---|
 | `amonet-checkers` ZIP | XDA attachment, else the Internet Archive copy | SHA-256 pinned to the published value |
 | `amonet-crown`, `amonet-cronos` ZIP | Not downloaded: save the XDA attachment yourself | file name must name the board, and fastbrick must be inside |
-| `amonet-trona` ZIP | Not downloaded: save the XDA attachment yourself | file name must say trona, and `unlock.bat` must be inside |
+| `amonet-trona` ZIP | XDA attachment, else the Internet Archive copy | SHA-256 pinned to the archived attachment; `unlock.bat` must be inside |
+| GhostLock `ghostlock-trona` ZIP | XDA attachment, else the Internet Archive copy | SHA-256 pinned to the archived attachment; `root.bat`/`root.sh` must be inside |
 | `boot-root.zip` | same | SHA-256 pinned |
 | LineageOS 18.1 for checkers | `amazon-oss/releases`, newest `checkers` build | GitHub release asset |
 | MindTheGapps 11 ARM | `MindTheGapps/11.0.0-arm` releases | GitHub release asset |
@@ -387,8 +388,10 @@ browser.
 3. `py -3 -m rebirth unlock trona`. Add `--option lineageos` for the optional
    LineageOS 24.0 target, or `--option unlock` for TWRP only. The plan checks
    USB debugging and the Fire OS build first.
-4. Save `ghostlock-trona-v1.0.1.zip` and `amonet-trona-v1.2.0.zip` from the two
-   XDA threads in the workspace or Downloads. Browser-kept XDA names
+4. Rebirth downloads `ghostlock-trona-v1.0.1.zip` and `amonet-trona-v1.2.0.zip`
+   itself: the XDA attachment first, then the Internet Archive copy of that
+   attachment with its SHA-256 pinned. A copy already in the workspace or
+   Downloads is used first, and browser-kept XDA names
    (`ghostlock-trona-v1-0-1-zip.<number>`) are accepted too.
 5. The plan extracts GhostLock and runs `root.bat` for the temporary root
    shell in its own console window. `root.bat` stops at the root prompt
@@ -485,7 +488,10 @@ build:
   buttons, with a settings page at `http://<name>.local:8080`. It needs an Echo
   unlocked with **amonet v2** and running Fire OS 6; the plan's first step runs
   firebreak's default `unlock` (amonet v2, TWRP, root adb) when the Dot is not
-  unlocked yet, then shows how to enter TWRP: unplug, hold **VOLUME UP**, plug
+  unlocked yet. A Dot with no Fire OS setup (never provisioned) has nothing to
+  copy for Fire OS 6, so Rebirth runs `unlock fireos6 --factory-reset` instead:
+  it erases the empty Dot and installs Fire OS 6 8888 with TWRP 3.7.0. Then
+  the plan shows how to enter TWRP: unplug, hold **VOLUME UP**, plug
   the micro-USB cable back in. Rebirth downloads
   the backup and install zips from the port's release, checks them against its
   `SHA256SUMS`, makes the backup, marks it copied, installs and verifies the

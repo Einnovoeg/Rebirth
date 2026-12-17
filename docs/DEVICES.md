@@ -311,7 +311,10 @@ is in right now.
 A community port (`liamtw22/pmaports-biscuit`) with a mainline-based 7.0-rc6
 kernel. It needs **amonet v2** (firebreak's default `unlock`), TWRP, **Fire OS 6
 on both slots**, and the backup zip from the same release. A locked Dot has no
-TWRP and no adb; the postmarketOS plan starts by unlocking it. After that,
+TWRP and no adb; the postmarketOS plan starts by unlocking it. A Dot with no
+Fire OS setup (never provisioned) has nothing to copy for Fire OS 6, so the
+plan runs `unlock fireos6 --factory-reset` for it: Fire OS 6 8888 with TWRP
+3.7.0, erased. After that,
 unplug the Dot, hold **VOLUME UP** and plug the micro-USB cable back in: the ring
 turns white and `adb devices` shows `recovery`. The install merges the Fire OS system, cache and
 userdata partitions, writes the system, and stores this Dot's own firmware,
@@ -395,10 +398,11 @@ the interactive `trona:/ #` prompt and then a `pause`), then checks the
 temporary root shell (`adb shell su -c id` must print uid=0;
 `adb shell id -u` and the port 9999 bind shell are also checked) before it runs
 `unlock.bat`. After GhostLock, the tablet must stay locked on the lock screen;
-unlocking it or rebooting drops the shell. Neither ZIP is downloaded for you:
-both are XDA attachments with no published hash, so save them in the workspace
-or Downloads. Browser-kept names like `ghostlock-trona-v1-0-1-zip.6404099` are
-accepted.
+unlocking it or rebooting drops the shell. Rebirth downloads both ZIPs itself:
+the XDA attachment first, then the Internet Archive copy of the same
+attachment with its SHA-256 pinned. A copy already in the workspace or
+Downloads is used first, and browser-kept names like
+`ghostlock-trona-v1-0-1-zip.6404099` are accepted.
 
 ### Firmware
 
