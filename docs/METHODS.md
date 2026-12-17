@@ -197,6 +197,12 @@ settings page on port 8080.
 
 The route, as the `postmarketos` target implements it:
 
+0. The Dot must be unlocked with **amonet v2** and running **Fire OS 6**, because
+   the install runs from TWRP. A locked Dot has no TWRP and no adb. The first
+   step runs firebreak's default `unlock` (amonet v2.0.1, its TWRP, and Fire OS
+   6 with root adb) unless the Dot already answers TWRP or root adb on Fire OS
+   6. Then TWRP is reached with **VOLUME UP** while plugging in (MUTE only on
+   amonet v1, which the port does not support).
 1. Fire OS 6 must be on **both slots**. The installer reads the firmware it keeps
    for a restore from there.
 2. The release's `amazon-biscuit-backup.zip` is unpacked to the computer, then the
@@ -277,9 +283,13 @@ bootrom handshake like the Echoes:
    part is persistent.
 
 The split matters: the root shell has to exist *and* the tablet has to stay
-untouched between the two steps. That is why Rebirth checks `adb shell id -u`
-and refuses to run the unlock without uid 0, and why it never runs the kernel
-exploit itself.
+untouched between the two steps. Rebirth runs both vendor scripts unchanged:
+`root.bat` from `ghostlock-trona-v1.0.1.zip`, then it checks the root shell
+(`adb shell su -c id` gives uid=0; `adb shell id -u` and the port 9999 bind
+shell are also checked) and refuses to run `unlock.bat` without root. Before
+that, the plan checks that USB debugging is on (Settings > Device Options >
+About Fire Tablet, tap Serial Number 7 times, then Developer Options) and that
+the Fire OS build is not 4494.
 
 LineageOS 24.0 replaces TWRP's job with LineageOS recovery:
 `fastboot flash recovery recovery.img`, then the ROM and GApps are `adb

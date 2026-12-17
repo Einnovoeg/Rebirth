@@ -436,18 +436,47 @@ on the PC before it wipes anything. `rebirth restore-point` lists the points,
 
 ## Fire HD 10 (11th gen, trona)
 
+### The connection step says adb cannot see the tablet
+
+1. On the tablet: **Settings > Device Options > About Fire Tablet**, tap
+   **Serial Number** seven times.
+2. Go back to **Settings > Device Options > Developer Options** and turn on
+   **Developer options** and **USB debugging**.
+3. Use a USB-A to USB-C **data** cable, then tap **Allow** on the tablet's
+   **Allow USB debugging?** prompt and tick **Always allow from this computer**.
+
+On Windows, install the Kindle Fire driver if the tablet still does not appear
+(`rebirth doctor drivers --install`, or Amazon's guide
+<https://developer.amazon.com/docs/fire-tablets/connecting-adb-to-device.html>).
+
+### The GhostLock step fails or asks for the ZIP
+
+Save `ghostlock-trona-v1.0.1.zip` from the temporary-root thread in the
+workspace or Downloads. A browser-kept XDA name such as
+`ghostlock-trona-v1-0-1-zip.6404099` is accepted. Windows Defender may flag the
+ZIP: allow that file only, then run the step again.
+
 ### The plan refuses the firmware build
 
 Build 4494 (Fire OS 7.3.3.1) patches GhostLock. There is no temporary root on
 it, so `unlock.bat` has nothing to run against. Use the debloat target to block
 updates and leave the tablet alone.
 
-### `adb shell id -u` does not print 0
+### `su -c id` or `id -u` does not print uid 0
 
 GhostLock did not take, or the screen was unlocked or the tablet rebooted after
-it did. Re-run the temporary-root thread from the start: the root shell only
-lives until the next reboot or screen unlock, and the tablet must be left locked
-on the lock screen until `unlock.bat` finishes.
+it did. Run the GhostLock step (`root.bat`) again: the exploit is unstable and
+may need a few tries. Check by hand with `adb shell su -c id`; if `su` is
+missing, the exploit also leaves a root bind shell, `adb shell -t "nc 127.0.0.1
+9999"`. The root only lives until the next reboot or screen unlock, so leave
+the tablet locked on the lock screen until `unlock.bat` finishes. If the script
+prints `profile rejected`, that build is not in GhostLock's table yet.
+
+### The amonet step asks for the ZIP
+
+Save `amonet-trona-v1.2.0.zip` from the unlock thread in the workspace or
+Downloads. A browser-kept name such as `amonet-trona-v1-2-0-zip.6408899` is
+accepted. Rebirth checks that `unlock.bat` is inside before it runs anything.
 
 ### `fastboot devices` lists nothing
 
@@ -513,7 +542,22 @@ It depends on the amonet version:
 If TWRP will not start at all, hold **MUTE** while plugging in for amonet's
 bootrom mode; `rebirth detect` shows `0e8d:0003` when it is there.
 
+A locked Dot has no TWRP and no adb, so no button reaches recovery. Unlock it
+first with the Rooted Fire OS 6 target (`rebirth unlock biscuit --option
+fireos6`), which installs amonet v2 and its TWRP.
+
+### postmarketOS says TWRP is not answering adb
+
+postmarketOS installs from TWRP and needs **amonet v2** and **Fire OS 6**.
+The postmarketOS plan starts with an unlock step for this: run it, then put
+the Dot in TWRP with **VOLUME UP** while plugging the micro-USB cable back in
+(the ring turns white). If you unlocked with `unlock fireos5` (amonet v1),
+MUTE is the TWRP button instead, but that chain is not supported by the port;
+run the default unlock to move to amonet v2.
+
 ### postmarketOS install refused
+
+Also see **postmarketOS says TWRP is not answering adb** above.
 
 * `missing firmware`: Fire OS 6 is not on the slot the backup reads. Flash Fire OS
   6 twice, once per slot, then start again.

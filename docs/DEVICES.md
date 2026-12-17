@@ -309,8 +309,11 @@ is in right now.
 #### postmarketOS
 
 A community port (`liamtw22/pmaports-biscuit`) with a mainline-based 7.0-rc6
-kernel. It needs amonet's unlock, TWRP, **Fire OS 6 on both slots**, and the
-backup zip from the same release. The install merges the Fire OS system, cache and
+kernel. It needs **amonet v2** (firebreak's default `unlock`), TWRP, **Fire OS 6
+on both slots**, and the backup zip from the same release. A locked Dot has no
+TWRP and no adb; the postmarketOS plan starts by unlocking it. After that,
+unplug the Dot, hold **VOLUME UP** and plug the micro-USB cable back in: the ring
+turns white and `adb devices` shows `recovery`. The install merges the Fire OS system, cache and
 userdata partitions, writes the system, and stores this Dot's own firmware,
 speaker curve, sounds and ring animations in a settings partition. Known issues
 are upstream's: Bluetooth audio starves 2.4 GHz Wi-Fi, the clock starts at 2010
@@ -373,7 +376,7 @@ is a good habit; it needs TWRP, so it is a post-unlock step.
 | Display | 10.1" 1920x1200 |
 | Ports | USB-C (data + power), microSD |
 | Boot chain | BROM -> preloader -> LK -> Fire OS 7 |
-| Unlock | GhostLock temporary root, then amonet-trona v1.2.0 |
+| Unlock | GhostLock temporary root (`root.bat`), then amonet-trona v1.2.0 (`unlock.bat`) |
 | Recovery | TWRP after the unlock; LineageOS recovery replaces it for 24.0 |
 | Way in | USB-C and adb, nothing opened |
 
@@ -385,10 +388,15 @@ is a good habit; it needs TWRP, so it is a post-unlock step.
    the MediaTek bootloader and writes the exploit: patched LK, unlocked
    fastboot, TWRP. The unlock is persistent.
 
-Rebirth runs `unlock.bat` unchanged. It does **not** automate GhostLock: the
-plan stops, sends you to the temporary-root thread, and refuses to run the
-unlock until `adb shell id -u` prints 0. After the root, the tablet must be left
-locked on the lock screen; unlocking it drops the shell.
+Rebirth runs both vendor scripts unchanged. The plan checks USB debugging and
+the build first, extracts `ghostlock-trona-v1.0.1.zip` and runs its `root.bat`,
+then checks the temporary root shell (`adb shell su -c id` must print uid=0;
+`adb shell id -u` and the port 9999 bind shell are also checked) before it runs
+`unlock.bat`. After GhostLock, the tablet must stay locked on the lock screen;
+unlocking it or rebooting drops the shell. Neither ZIP is downloaded for you:
+both are XDA attachments with no published hash, so save them in the workspace
+or Downloads. Browser-kept names like `ghostlock-trona-v1-0-1-zip.6404099` are
+accepted.
 
 ### Firmware
 

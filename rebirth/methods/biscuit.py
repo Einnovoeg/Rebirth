@@ -217,6 +217,16 @@ def _modes_step() -> Step:
 
 # --------------------------------------------------------------------------- modes / gates
 
+def _adb_recovery(adb: str) -> bool:
+    """True when adb lists a device in recovery (TWRP)."""
+    code, out, _ = detect.run([adb, "devices"], timeout=10)
+    for line in (out or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == "recovery":
+            return True
+    return False
+
+
 def gate_twrp(ctx: Context) -> Optional[str]:
     adb = detect.find_tool("adb")
     if not adb:
@@ -225,17 +235,17 @@ def gate_twrp(ctx: Context) -> Optional[str]:
             "Install Android platform-tools (winget install Google.PlatformTools) "
             "and run again.",
         )
-    code, out, _ = detect.run([adb, "devices"], timeout=10)
-    for line in (out or "").splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and parts[1] == "recovery":
-            ui.ok("TWRP is answering adb.")
-            return None
+    if _adb_recovery(adb):
+        ui.ok("TWRP is answering adb.")
+        return None
     raise Stop(
         "TWRP is not answering adb.",
-        "Unplug the Dot, hold VOLUME UP, plug the micro-USB cable back in and let "
-        "go when the ring changes. On a Dot unlocked with `unlock fireos5` (amonet "
-        "v1) hold MUTE instead. Then run the same command again.",
+        "A Dot that is still locked has no TWRP: run the unlock step first, or "
+        "`rebirth unlock biscuit --option fireos6`, which installs amonet v2 and "
+        "TWRP. On the amonet v2 unlock, unplug the Dot, hold VOLUME UP, plug the "
+        "micro-USB cable back in and let go when the ring turns white. On amonet "
+        "v1 (installed by `unlock fireos5`) the TWRP button is MUTE instead, but "
+        "postmarketOS needs amonet v2. Then run the same command again.",
     )
 
 
@@ -263,6 +273,38 @@ def gate_unlocked(ctx: Context) -> Optional[str]:
         "`rebirth unlock biscuit --option fireos6` first, or hold VOLUME UP while "
         "plugging the Dot in to reach TWRP.",
     )
+
+
+def _is_fireos6(name: str) -> bool:
+    """True for the Fire OS 6 version string, with or without its prefix."""
+    text = (name or "").strip()
+    if text.startswith("Fire OS"):
+        text = text[len("Fire OS"):].strip()
+    return text.startswith("6")
+
+
+def _probe_pmos_base(ctx: Context) -> Optional[str]:
+    """Read-only: is the Dot already on amonet v2 with Fire OS 6?
+
+    Upstream's prerequisite is amonet-biscuit v2, Fire OS 6 and TWRP. TWRP
+    answering adb proves the unlock is in place. Root adb on Fire OS 6 proves
+    the same, because Fire OS 6 has no root without amonet v2. Anything else
+    (a locked Dot, or amonet v1 on Fire OS 5) returns None so the unlock step
+    runs.
+    """
+    adb = detect.find_tool("adb")
+    if not adb:
+        return None
+    if _adb_recovery(adb):
+        return "TWRP is already answering adb"
+    code, out, _ = detect.run(
+        [adb, "shell", "getprop", "ro.build.version.name"], timeout=10
+    )
+    fireos = (out or "").strip()
+    code, out, _ = detect.run([adb, "shell", "id", "-u"], timeout=10)
+    if (out or "").strip() == "0" and _is_fireos6(fireos):
+        return "root adb is already answering on %s" % (fireos or "Fire OS 6")
+    return None
 
 
 # --------------------------------------------------------------------------- files
@@ -754,20 +796,63 @@ def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
         _modes_step(),
         _offline_step(),
         Step(
-            id="pmos-prereq",
-            title="TWRP has to answer adb",
-            what="postmarketOS is installed from TWRP, so the Dot must be unlocked and in recovery.",
+            id="pmos-unlock",
+            title="Unlock the Dot: amonet v2, TWRP and Fire OS 6",
+            what=(
+                "postmarketOS installs from TWRP, and a locked Dot has no TWRP. "
+                "Unlock it first with firebreak's default target, which installs "
+                "amonet v2, its TWRP and root adb on Fire OS 6."
+            ),
             why=(
-                "The port is a set of TWRP zips, not a fastboot image. If TWRP does "
-                "not answer, nothing later can run, and the usual cause is the wrong "
-                "button or the wrong amonet version."
+                "Upstream requires an Echo unlocked with amonet-biscuit v2 and "
+                "running Fire OS 6. On a stock Dot there is no adb and no TWRP, "
+                "so holding VOLUME UP does nothing. firebreak's default `unlock` "
+                "writes amonet v2.0.1 with its TWRP to recovery, then Fire OS 6 "
+                "with root adb; that is the base postmarketOS needs. Do not use "
+                "the Fire OS 5 target for this: it installs amonet v1.1.0, a "
+                "different chain that postmarketOS does not support."
             ),
             do=(
-                "Unplug the Dot, hold VOLUME UP, plug the micro-USB cable back in and "
-                "let go when the ring changes. On a Dot unlocked with `unlock "
-                "fireos5` hold MUTE instead."
+                "Plug the Dot's micro-USB into the PC and its power adapter into "
+                "the mains. Follow the ring: solid blue means it is waiting on "
+                "you, green is fastboot, a rotating rainbow is amonet's fastboot, "
+                "white is TWRP. If firebreak asks you to hold the action button, "
+                "do it until it says to let go."
             ),
-            expect="`adb devices` lists the Dot as `recovery`.",
+            diagram=guides.DOT2_RINGS,
+            expect="The run ends with root adb (uid 0) and TWRP installed in recovery.",
+            risk=(
+                "Medium. firebreak writes the boot chain and amonet replaces the "
+                "stock bootloader. Keep the power connected; a stopped run can "
+                "resume, and the backup later in this plan is the way back."
+            ),
+            source=FIREBREAK,
+            already=_probe_pmos_base,
+            confirm="Start firebreak unlock now? Keep the Dot's power connected.",
+            command=run_firebreak_command,
+            console=True,
+        ),
+        Step(
+            id="pmos-prereq",
+            title="Put the unlocked Dot in TWRP",
+            what=(
+                "postmarketOS is installed from TWRP, so the Dot must be in "
+                "recovery before anything is pushed."
+            ),
+            why=(
+                "The port is a set of TWRP zips, not a fastboot image. On the "
+                "amonet v2 unlock from the step before, TWRP is reached by "
+                "holding VOLUME UP while the micro-USB cable goes back in. A "
+                "locked Dot cannot reach TWRP at all, and a Dot on amonet v1 "
+                "(`unlock fireos5`) uses MUTE instead and is not the base "
+                "postmarketOS needs."
+            ),
+            do=(
+                "Unplug the Dot, hold VOLUME UP, plug the micro-USB cable back "
+                "in and let go when the ring turns white. Wait a few seconds, "
+                "then check that `adb devices` lists the Dot as `recovery`."
+            ),
+            expect="`adb devices` lists the Dot as `recovery` and the ring is white.",
             risk="None.",
             source=PMOS_GUIDE,
             gate=gate_twrp,

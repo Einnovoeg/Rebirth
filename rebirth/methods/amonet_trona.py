@@ -49,6 +49,13 @@ WINDOWS_FASTBOOT = (
 
 AMONET_PATTERN = "amonet-trona-v*.zip"
 UNLOCK_SCRIPTS = ("unlock.bat", "unlock.sh")
+GHOSTLOCK_PATTERN = "ghostlock-trona-*.zip"
+GHOSTLOCK_SCRIPTS = ("root.bat", "root.sh", "mac.sh")
+AMONET_NEEDLES = ("amonet", "trona")
+GHOSTLOCK_NEEDLES = ("ghostlock", "trona")
+AMAZON_ADB_GUIDE = (
+    "https://developer.amazon.com/docs/fire-tablets/connecting-adb-to-device.html"
+)
 ROM_PATTERN = "lineage-24.0-*-trona.zip"
 ROM_ASSET = "lineage-*-trona.zip"
 ROM_TAG = "lineage-24-trona-"
@@ -90,12 +97,49 @@ def _find(root: str, names) -> Optional[str]:
     return None
 
 
-def _existing_archive(ctx: Context) -> Optional[str]:
+def _is_zip(path: str) -> bool:
+    """True when the file starts with a ZIP header, whatever its name."""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(4) == b"PK\x03\x04"
+    except OSError:
+        return False
+
+
+def _local_archive(
+    ctx: Context, needles, explicit: Optional[str] = None
+) -> Optional[str]:
+    """Find the user's ZIP by name, with or without a .zip suffix.
+
+    A browser saves an XDA attachment as ``amonet-trona-v1-2-0-zip.6408899``:
+    hyphens instead of dots, a number after a final dot, no .zip suffix. Every
+    candidate must contain the needles and start with a ZIP header.
+    """
+    candidates = []
+    if explicit:
+        candidates.append(os.path.abspath(os.path.expanduser(explicit)))
     for root in (ctx.workdir, os.path.join(os.path.expanduser("~"), "Downloads")):
-        matches = sorted(glob.glob(os.path.join(root, AMONET_PATTERN)), reverse=True)
-        if matches:
-            return matches[0]
-    return None
+        try:
+            names = os.listdir(root)
+        except OSError:
+            continue
+        candidates.extend(os.path.join(root, name) for name in names)
+    found = []
+    for path in candidates:
+        name = os.path.basename(path).lower()
+        if not all(needle in name for needle in needles):
+            continue
+        if not os.path.isfile(path) or not _is_zip(path):
+            continue
+        found.append((0 if name.endswith(".zip") else 1, path))
+    if not found:
+        return None
+    found.sort()
+    return found[0][1]
+
+
+def _existing_archive(ctx: Context) -> Optional[str]:
+    return _local_archive(ctx, AMONET_NEEDLES, ctx.extra.get("amonet"))
 
 
 def ensure_amonet(ctx: Context) -> None:
@@ -113,6 +157,8 @@ def ensure_amonet(ctx: Context) -> None:
             "Download amonet-trona-v1.2.0.zip from\n  %s\n"
             "and save it in:\n  %s\n"
             "or in your Downloads folder, then run this step again.\n\n"
+            "A browser download may keep the XDA name "
+            "(amonet-trona-v1-2-0-zip.<number>); Rebirth accepts that too.\n\n"
             "Rebirth does not fetch this one for you: it is published only as a "
             "forum attachment, with no published SHA-256 to pin it to."
             % (UNLOCK_PAGE, ctx.workdir),
@@ -148,6 +194,89 @@ def ensure_amonet(ctx: Context) -> None:
     ui.ok("Extracted to %s" % ctx.extra["amonet_root"])
 
 
+def _existing_ghostlock(ctx: Context) -> Optional[str]:
+    return _local_archive(ctx, GHOSTLOCK_NEEDLES, ctx.extra.get("ghostlock"))
+
+
+def ensure_ghostlock(ctx: Context) -> None:
+    """Unpack the GhostLock ZIP the user saved from the XDA thread."""
+    destination = ctx.path("ghostlock")
+    found = _find(destination, GHOSTLOCK_SCRIPTS)
+    if found:
+        ctx.extra["ghostlock_root"] = os.path.dirname(found)
+        ui.ok("GhostLock is ready: %s" % ctx.extra["ghostlock_root"])
+        return
+
+    archive_path = _existing_ghostlock(ctx)
+    if not archive_path:
+        raise Stop(
+            "The GhostLock ZIP is not on this PC.",
+            "Download ghostlock-trona-v1.0.1.zip from\n  %s\n"
+            "and save it in:\n  %s\n"
+            "or in your Downloads folder, then run this step again.\n\n"
+            "A browser download may keep the XDA name "
+            "(ghostlock-trona-v1-0-1-zip.<number>); Rebirth accepts that too.\n\n"
+            "Rebirth does not fetch it for you: it is an XDA attachment with no "
+            "published SHA-256 to pin it to."
+            % (TEMP_ROOT_PAGE, ctx.workdir),
+        )
+    ui.info("Using %s" % os.path.basename(archive_path))
+    if os.path.isdir(destination):
+        shutil.rmtree(destination, ignore_errors=True)
+    os.makedirs(destination, exist_ok=True)
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            _safe_extract(archive, destination)
+    except (zipfile.BadZipFile, OSError) as error:
+        raise Stop(
+            "Could not extract the GhostLock ZIP: %s" % error,
+            "Delete %s and download it again from %s."
+            % (archive_path, TEMP_ROOT_PAGE),
+        )
+    found = _find(destination, GHOSTLOCK_SCRIPTS)
+    if not found:
+        raise Stop(
+            "The ZIP does not contain root.bat or root.sh.",
+            "That is not the GhostLock trona package. Download it from %s and "
+            "save it in:\n  %s" % (TEMP_ROOT_PAGE, ctx.workdir),
+        )
+    ctx.extra["ghostlock_root"] = os.path.dirname(found)
+    ui.ok("Extracted to %s" % ctx.extra["ghostlock_root"])
+
+
+def _ghostlock_root(ctx: Context) -> str:
+    cached = ctx.extra.get("ghostlock_root")
+    if cached and os.path.isdir(cached):
+        return cached
+    found = _find(ctx.path("ghostlock"), GHOSTLOCK_SCRIPTS)
+    if found:
+        ctx.extra["ghostlock_root"] = os.path.dirname(found)
+        return ctx.extra["ghostlock_root"]
+    raise Stop(
+        "The GhostLock package is not extracted.",
+        "Run the GhostLock step again so its ZIP is checked and extracted.",
+    )
+
+
+def _ghostlock_command(ctx: Context) -> str:
+    root = _ghostlock_root(ctx)
+    names = ("root.bat",) if os.name == "nt" else ("root.sh", "mac.sh")
+    for name in names:
+        script = os.path.join(root, name)
+        if os.path.isfile(script):
+            if os.name == "nt":
+                return 'cd /d "%s" && %s' % (root, name)
+            try:
+                os.chmod(script, 0o755)
+            except OSError:
+                pass
+            return 'cd "%s" && ./%s' % (root, name)
+    raise Stop(
+        "The GhostLock package does not contain %s." % " or ".join(names),
+        "Delete the extracted folder and run the GhostLock step again.",
+    )
+
+
 def _amonet_root(ctx: Context) -> str:
     cached = ctx.extra.get("amonet_root")
     if cached and os.path.isdir(cached):
@@ -158,8 +287,9 @@ def _amonet_root(ctx: Context) -> str:
         return ctx.extra["amonet_root"]
     raise Stop(
         "The amonet package is not extracted.",
-        "Re-run the 'Get the amonet package' step (remove the step from the "
-        "journal with --restart, or delete %s)." % ctx.path("amonet"),
+        "Run the 'Get and extract the amonet-trona package' step again (or "
+        "press Start over in the app), and make sure %s holds unlock.bat."
+        % ctx.path("amonet"),
     )
 
 
@@ -281,7 +411,8 @@ def read_build() -> Optional[int]:
     return None
 
 
-def _adb_states() -> List[List[str]]:
+def _adb_entries() -> List[List[str]]:
+    """Every adb entry with its state, including unauthorized and offline."""
     adb = detect.find_tool("adb")
     if not adb:
         return []
@@ -289,9 +420,18 @@ def _adb_states() -> List[List[str]]:
     rows = []
     for line in (out or "").splitlines():
         parts = line.split()
-        if len(parts) >= 2 and parts[1] in ("device", "recovery", "sideload"):
+        if (
+            len(parts) >= 2
+            and parts[1] in ("device", "recovery", "sideload", "unauthorized", "offline")
+        ):
             rows.append(parts[:2])
     return rows
+
+
+def _adb_states() -> List[List[str]]:
+    return [
+        row for row in _adb_entries() if row[1] in ("device", "recovery", "sideload")
+    ]
 
 
 def _twrp_version() -> Optional[str]:
@@ -339,6 +479,36 @@ def _unlock_done(ctx: Context) -> Optional[str]:
     return _booted_unlocked()
 
 
+def _root_probe(note_only: bool = False) -> Optional[str]:
+    """Return a note when a temporary root shell answers, else None.
+
+    GhostLock leaves three doors: a plain root shell on some runs, `su` on the
+    device (the usual one), and a root bind shell on port 9999. Try all three
+    before saying the root is gone.
+    """
+    adb = detect.find_tool("adb")
+    if not adb:
+        return None
+    serial = ""
+    for row in _adb_states():
+        if row[1] == "device":
+            serial = row[0]
+            break
+    base = [adb] + (["-s", serial] if serial else []) + ["shell"]
+    code, out, _err = detect.run(base + ["su", "-c", "id"], timeout=15)
+    if code == 0 and "uid=0" in (out or ""):
+        return "`su -c id` answered uid=0"
+    code, out, _err = detect.run(base + ["id", "-u"], timeout=10)
+    if code == 0 and (out or "").strip() == "0":
+        return "`adb shell id -u` answered 0"
+    code, out, _err = detect.run(
+        base + ["echo id | nc 127.0.0.1 9999"], timeout=10
+    )
+    if code == 0 and "uid=0" in (out or ""):
+        return "the bind shell on port 9999 answered uid=0"
+    return None
+
+
 def _temp_root_ready(ctx: Context) -> Optional[str]:
     if ctx.dry_run:
         return None
@@ -348,21 +518,75 @@ def _temp_root_ready(ctx: Context) -> Optional[str]:
     if not _adb_states():
         return (
             "adb cannot see the tablet.\n"
-            "Use a data cable, unlock the screen once to accept the RSA prompt, "
-            "and turn USB debugging on in Developer Options. Then run the "
-            "GhostLock steps again."
+            "Use a USB-C data cable, unlock the screen once to accept the RSA "
+            "prompt, and turn USB debugging on in Developer Options. Then run "
+            "this step again."
         )
-    code, out, _err = detect.run(_adb_command(ctx, "shell", "id", "-u"), timeout=10)
-    if code == 0 and (out or "").strip() == "0":
-        ui.ok("The tablet is answering as uid 0.")
+    note = _root_probe()
+    if note:
+        ui.ok("The tablet is answering as root (%s)." % note)
         return None
     return (
         "The tablet does not have a temporary root shell yet.\n"
-        "Follow the GhostLock temporary-root thread:\n  %s\n"
-        "When `adb shell id -u` prints 0, leave the tablet locked on the lock "
-        "screen and come straight back to this step. Do not reboot it."
-        % TEMP_ROOT_PAGE
+        "Run the GhostLock step again (root.bat). It reboots the tablet, may "
+        "need a few tries, and ends with `trona:/ #`. Check by hand: "
+        "`adb shell su -c id` must print uid=0; `adb shell id -u` prints 0 only "
+        "on some runs, and the bind shell is `adb shell -t \"nc 127.0.0.1 9999\"`. "
+        "Leave the tablet locked on the lock screen and do not reboot it.\n"
+        "Thread: %s" % TEMP_ROOT_PAGE
     )
+
+
+def gate_connect(ctx: Context) -> Optional[str]:
+    """Check adb sees the tablet as trona, with USB debugging accepted."""
+    if ctx.dry_run:
+        return None
+    adb = detect.find_tool("adb")
+    if not adb:
+        return (
+            "adb is not installed.\n"
+            "Install Android platform-tools (winget install Google.PlatformTools) "
+            "or run `rebirth doctor drivers --install`, then run this step again."
+        )
+    entries = _adb_entries()
+    if not entries:
+        return (
+            "adb cannot see the tablet.\n"
+            "1. On the tablet: Settings > Device Options > About Fire Tablet, "
+            "then tap Serial Number 7 times.\n"
+            "2. Go back to Settings > Device Options > Developer Options, then "
+            "turn on Developer options and USB debugging.\n"
+            "3. Connect a USB-A to USB-C data cable to the PC.\n"
+            "4. On the tablet tap Allow (or OK) on 'Allow USB debugging?' and tick "
+            "'Always allow from this computer'.\n"
+            "Then run this step again. Amazon's guide: %s" % AMAZON_ADB_GUIDE
+        )
+    states = {state for _serial, state in entries}
+    if "device" not in states:
+        if "unauthorized" in states:
+            return (
+                "The tablet sees the PC, but the USB debugging prompt is not "
+                "accepted.\nUnlock the tablet, tap Allow (or OK) on 'Allow USB "
+                "debugging?' and tick 'Always allow from this computer', then run "
+                "this step again."
+            )
+        return (
+            "adb lists the tablet as %s, not as a ready device.\n"
+            "Unplug and reconnect the USB cable, accept the USB debugging prompt, "
+            "then run this step again." % ", ".join(sorted(states))
+        )
+    serial = next(item for item, state in entries if state == "device")
+    product = _adb_getprop(adb, serial, "ro.product.device").lower()
+    if product and not product.startswith("trona"):
+        return (
+            "adb sees `%s`, not a Fire HD 10 / HD 10 Plus 11th gen (trona).\n"
+            "Check the USB cable is in the tablet, or pick the 11th gen entry "
+            "(KFTRWI / KFTRPWI) for this tablet." % product
+        )
+    name = _adb_getprop(adb, serial, "ro.build.version.name")
+    number = _adb_getprop(adb, serial, "ro.build.version.number")
+    ui.ok("adb sees the tablet: %s %s (serial %s)." % (name, number, serial))
+    return None
 
 
 def _adb_ready(ctx: Context) -> Optional[str]:
@@ -521,21 +745,42 @@ def _flash_recovery_command(ctx: Context):
 def _unlock_steps(device, ctx: Context) -> List[Step]:
     return [
         Step(
-            id="offline",
-            title="Keep the tablet off Wi-Fi until it is unlocked",
-            what="Block Amazon's updates before anything else.",
+            id="connect",
+            title="Turn on USB debugging and connect the tablet",
+            what="Make adb see the Fire HD 10 over USB before anything else runs.",
             why=(
-                device.firmware_note
-                + " OTA updates arrive silently, and an update cannot be undone "
-                "on a locked tablet."
+                "Every step talks to the tablet over adb: the build check, GhostLock "
+                "and unlock.bat. Without USB debugging on and the prompt accepted, "
+                "adb sees nothing."
             ),
             do=(
-                "Read the build first: Settings > Device Options > About > Fire OS "
-                "version. Then take the tablet off Wi-Fi (forget the network, or "
-                "block it at the router) until the unlock is finished."
+                "On the tablet: Settings > Device Options > About Fire Tablet, tap "
+                "Serial Number 7 times. Go back to Settings > Device Options > "
+                "Developer Options, turn Developer options ON, then turn USB "
+                "debugging ON. Connect a USB-A to USB-C data cable to the PC. On the "
+                "tablet tap Allow (or OK) on 'Allow USB debugging?' and tick "
+                "'Always allow from this computer'. Then press Run step."
             ),
-            expect="The tablet is not reachable on your network and shows no pending update.",
-            risk="An OTA arriving now can remove the unlock for good.",
+            expect="`adb devices` lists the tablet as `device`, and its product is `trona`.",
+            risk="None. This step only reads.",
+            source=AMAZON_ADB_GUIDE,
+            gate=gate_connect,
+        ),
+        Step(
+            id="offline",
+            title="Turn Wi-Fi off and keep the battery above 50%",
+            what="Keep the tablet off Wi-Fi and charged before the unlock starts.",
+            why=(
+                device.firmware_note
+                + " The tablet also does not charge in recovery or fastboot."
+            ),
+            do=(
+                "Take the tablet off Wi-Fi (forget the network) and charge it above "
+                "50%. Check Settings > Device Options > About Fire Tablet for the "
+                "Fire OS version: 7.3.3.1 (build 4494) is patched."
+            ),
+            expect="Wi-Fi is off and the battery is above 50%.",
+            risk="An OTA can patch GhostLock for good. A low battery can stop a flash.",
             source=UNLOCK_PAGE,
             manual=True,
         ),
@@ -544,13 +789,10 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
             title="The modes this tablet uses",
             what="Learn the buttons before anything restarts.",
             why=(
-                "The unlock runs from Android with a temporary root shell, so there "
-                "is no key gesture to start it. Afterwards amonet remaps the volume "
-                "keys: VOLUME UP is TWRP and VOLUME DOWN is hacked fastboot. Those "
-                "two are the only ways back into recovery, and recovery is where "
-                "every later flash happens."
+                "The unlock starts from Android, so no button starts it. After the "
+                "unlock, VOLUME UP is TWRP and VOLUME DOWN is hacked fastboot."
             ),
-            do="Read the table. Nothing to press yet.",
+            do="Read the card. Nothing to press yet.",
             diagram=guides.TRONA_CARD,
             expect="You know which key reaches TWRP and which reaches fastboot.",
             risk="None.",
@@ -562,9 +804,8 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
             title="Check the Fire OS build first",
             what="Read the build and decide whether GhostLock still works.",
             why=(
-                "GhostLock is the temporary root the unlock depends on. Build 4494 "
-                "(Fire OS 7.3.3.1, PS7331/4494) patches it, so unlock.bat has no root "
-                "shell to work with. This check is read-only."
+                "Build 4494 (Fire OS 7.3.3.1, PS7331/4494) patches GhostLock, the "
+                "temporary root the unlock needs."
             ),
             do="Nothing. Rebirth reads the build over adb.",
             expect="A build number and a green light, or a clear refusal.",
@@ -577,14 +818,13 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
             title="Windows USB drivers",
             what="Install Android platform-tools and the Kindle Fire USB driver.",
             why=(
-                "The unlock talks to the tablet over adb and then to the bootloader "
-                "over USB. Windows needs the Kindle Fire driver for the first part, "
-                "and a fastboot-capable driver for the second."
+                "Windows needs the Kindle Fire driver for adb and a fastboot-capable "
+                "driver for the bootloader."
             ),
             do=(
                 "Nothing on Windows: Rebirth checks the driver store and offers to "
-                "install what is missing. Open a new terminal afterwards so PATH is "
-                "fresh. On Linux or macOS there is nothing to install."
+                "install what is missing. Open a new terminal afterwards. On Linux "
+                "or macOS there is nothing to install."
             ),
             expect="The step reports every driver piece present.",
             risk="None for the tablet. Driver installation changes this PC.",
@@ -594,29 +834,52 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
             console=True,
         ),
         Step(
-            id="temp-root",
-            title="Get the temporary root shell (GhostLock)",
-            what="Run the GhostLock exploit so adb has uid 0, then leave the tablet alone.",
+            id="ghostlock",
+            title="Run GhostLock for the temporary root shell",
+            what="Unpack the GhostLock ZIP and run its root.bat against the tablet.",
             why=(
-                "unlock.bat talks to the bootloader through a root shell. GhostLock "
-                "is a kernel bug that gives root only until the tablet reboots or "
-                "the screen is unlocked: enough for the unlock, and it installs "
-                "nothing that survives. This is the one step Rebirth does not run "
-                "for you, because the exploit belongs to its author and needs to be "
-                "followed from the thread."
+                "GhostLock is the kernel exploit that gives a root shell over adb. "
+                "unlock.bat needs that shell. The root lasts only until the tablet "
+                "reboots or the screen is unlocked."
             ),
             do=(
-                "Open the GhostLock thread:\n  %s\n"
-                "Follow its steps on the tablet. When `adb shell id -u` prints 0, "
-                "do NOT touch the tablet - leave it locked on the lock screen - and "
-                "run this step to have Rebirth check the shell."
-                % TEMP_ROOT_PAGE
+                "Save ghostlock-trona-v1.0.1.zip from the temporary-root thread in "
+                "the workspace or Downloads (the hint button picks it too). Press "
+                "Run step: the console runs root.bat, the tablet reboots by itself "
+                "and the script stops at `trona:/ #`. Do not unplug the cable and "
+                "do not touch the tablet while it runs. If Windows Defender flags "
+                "the ZIP, allow it: the exploit is unsigned."
             ),
-            expect="`adb shell id -u` prints 0 and the tablet is still on the lock screen.",
+            expect="The console shows `trona:/ #` or `[ROOT] uid=0`, and the tablet stays on the lock screen.",
             risk=(
-                "Temporary root is still root while it lasts. Do not unlock the "
-                "screen or reboot, or it is gone and you start again."
+                "Medium. The exploit is unstable and may need a few tries. It "
+                "writes nothing persistent; a failed run boots Fire OS normally."
             ),
+            source=TEMP_ROOT_PAGE,
+            confirm="Run GhostLock root.bat now? Keep the cable connected.",
+            prepare=ensure_ghostlock,
+            command=_ghostlock_command,
+            console=True,
+            note=(
+                "Keep this window open while the next steps run if it still shows "
+                "the root prompt. Do not unlock the screen or reboot the tablet."
+            ),
+        ),
+        Step(
+            id="temp-root",
+            title="Confirm the temporary root shell",
+            what="Check that the root shell answers before unlock.bat is allowed.",
+            why=(
+                "unlock.bat cannot start without root. A reboot, an unlocked screen "
+                "or a failed exploit leaves the tablet without it."
+            ),
+            do=(
+                "If the check fails, run the GhostLock step again. By hand: "
+                "`adb shell su -c id` must print uid=0; the fallback bind shell is "
+                "`adb shell -t \"nc 127.0.0.1 9999\"`. Leave the tablet locked."
+            ),
+            expect="`adb shell su -c id` or `adb shell id -u` prints uid=0, with no reboot since GhostLock.",
+            risk="None. This step only reads.",
             source=TEMP_ROOT_PAGE,
             manual=True,
             gate=_temp_root_ready,
@@ -629,12 +892,13 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
             why=(
                 "The package contains unlock.bat, the bootrom and preloader "
                 "payloads, the patched LK, TWRP and unbrick-step.bat. Rebirth "
-                "does not modify it; it runs the vendor's script."
+                "runs the vendor's script unchanged."
             ),
             do=(
-                "Download amonet-trona-v1.2.0.zip from the thread and save it in:\n"
-                "  %s\nor in Downloads. Rebirth checks the name, checks that "
-                "unlock.bat is inside, and extracts it." % ctx.workdir
+                "Download amonet-trona-v1.2.0.zip from the unlock thread and save "
+                "it in:\n  %s\nor in Downloads (the hint button picks it too). "
+                "Rebirth checks the name and that unlock.bat is inside, then "
+                "extracts it." % ctx.workdir
             ),
             expect="unlock.bat (or unlock.sh) exists in the extracted folder.",
             risk="None on the PC. Make sure it is the trona package, not another Fire or Echo one.",
@@ -646,14 +910,14 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
             title="Run unlock.bat (the unlock)",
             what="Write the patched LK, unlock fastboot and install TWRP.",
             why=(
-                "unlock.bat takes the root shell, talks to the MediaTek bootloader "
-                "and writes the exploit. It is persistent: TWRP and the unlocked "
-                "fastboot stay until a stock update or a manual relock."
+                "unlock.bat uses the root shell to write the exploit: patched LK, "
+                "unlocked fastboot and TWRP. This part is persistent."
             ),
             do=(
-                "Click Run step. Accept the script's disclaimer in the console, "
-                "leave the tablet alone, and wait for 'Unlock OK' and 'Rebooting to "
-                "TWRP'. Do not unplug the cable or let the PC sleep."
+                "Do not unlock the screen or reboot the tablet since GhostLock. "
+                "Click Run step, accept the script's disclaimer in the console, "
+                "leave the tablet alone, and wait for 'Unlock OK' and 'Rebooting "
+                "to TWRP'. Do not unplug the cable or let the PC sleep."
             ),
             expect="The console ends with 'Done, device should reboot to TWRP', and the tablet shows TWRP.",
             risk=(
@@ -663,13 +927,14 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
             ),
             source=UNLOCK_PAGE,
             confirm="Run unlock.bat now? Do not interrupt it once it starts.",
+            gate=_temp_root_ready,
             already=_unlock_done,
             command=lambda ctx: _unlock_command(ctx),
             console=True,
             note=(
                 "If it stops before 'Unlock OK', nothing has been written yet: "
                 "reconnect and try again. If a later flash fails and the tablet "
-                "will not boot, connect micro-USB first and then power, and run "
+                "will not boot, connect USB first and then power, and run "
                 "unbrick-step.bat."
             ),
         ),
@@ -681,7 +946,11 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
                 "TWRP is where the amonet update, stock firmware and Magisk go. If "
                 "the tablet booted Fire OS instead, the unlock did not take."
             ),
-            do="Nothing. Rebirth asks the tablet.",
+            do=(
+                "Nothing. If it failed, power the tablet off and hold VOLUME UP "
+                "while connecting the power cable, or run `adb reboot recovery` "
+                "from rooted Fire OS."
+            ),
             expect="ro.twrp.version returns a version.",
             risk="None.",
             source=UNLOCK_PAGE,

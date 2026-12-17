@@ -411,9 +411,14 @@ def card(device: Device) -> str:
     return r"""
    Echo Dot 2 - there is no screen, so the ring is the display
 
+     BEFORE THE UNLOCK
+     a locked Dot has no TWRP, no root adb and no USB adb interface
+     unlock it with firebreak `unlock` (amonet v2 + TWRP, Fire OS 6)
+
+     AFTER THE UNLOCK
      normal boot     nothing, just power
-     TWRP            unplug, hold VOLUME UP, plug the cable back in
-     bootrom         unplug, hold MUTE, plug the cable back in
+     TWRP            unplug, hold VOLUME UP, plug the cable back in (white ring)
+     bootrom         unplug, hold MUTE, plug the cable back in (ring off)
      fastboot        green ring = stock, rainbow = amonet's hacked one
 
    amonet v2 (firebreak `unlock`)         -> VOLUME UP reaches TWRP

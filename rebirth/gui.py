@@ -2627,13 +2627,27 @@ class RebirthApp:
     def _reset_target(self) -> None:
         if self.device is None or self.option is None:
             return
+        if self.busy:
+            messagebox.showinfo(
+                "Rebirth",
+                "A step is running. Wait for it to finish, then press Start over again.",
+                parent=self.root,
+            )
+            return
         if not messagebox.askyesno(
             "Start over",
             "Forget every completed step for:\n\n%s\n\nA later run begins at step 1. "
             "Nothing on the Echo is changed." % self.option.name,
+            parent=self.root,
             default="no",
         ):
             return
+        self._pause_auto("")
+        self._cancel_job("_advance_job")
+        try:
+            ui.close_log()
+        except Exception:
+            pass
         try:
             self._journal().clear(self.option.id)
         except JournalError as error:
@@ -3024,6 +3038,17 @@ class RebirthApp:
             tip="Read every step of this target in one window.",
         )
         self.plan_btn.pack(side="left", padx=(8, 0))
+        self.restart_btn = self._button(
+            footer,
+            "Start over",
+            self._reset_target,
+            "ghost",
+            tip=(
+                "Stop this target, forget its completed steps and go back to the "
+                "ready check, so the run begins again at step 1."
+            ),
+        )
+        self.restart_btn.pack(side="left", padx=(8, 0))
         self.rerun_btn = self._button(
             footer,
             "Run again",

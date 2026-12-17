@@ -377,14 +377,21 @@ browser.
 
 1. **Do not update it.** Build 4494 (Fire OS 7.3.3.1) patches GhostLock, the
    temporary root the unlock needs. Rebirth refuses that build.
-2. Turn on USB debugging (Settings > Device Options > About, tap Serial Number
-   seven times), accept the RSA prompt, and take the tablet off Wi-Fi.
+2. On the tablet: Settings > Device Options > About Fire Tablet, tap Serial
+   Number 7 times. Then Settings > Device Options > Developer Options: turn on
+   Developer options and USB debugging. Connect a USB-A to USB-C data cable,
+   accept 'Allow USB debugging?' (tick Always allow), then take the tablet off
+   Wi-Fi and charge it above 50%.
 3. `py -3 -m rebirth unlock trona`. Add `--option lineageos` for the optional
-   LineageOS 24.0 target, or `--option unlock` for TWRP only.
-4. The plan stops at the GhostLock step: follow the thread it links, get
-   `adb shell id -u` to print 0, then leave the tablet locked on the lock screen
-   and continue. Rebirth checks the shell before it runs anything.
-5. Save `amonet-trona-v1.2.0.zip` from the unlock thread where Rebirth asks.
+   LineageOS 24.0 target, or `--option unlock` for TWRP only. The plan checks
+   USB debugging and the Fire OS build first.
+4. Save `ghostlock-trona-v1.0.1.zip` and `amonet-trona-v1.2.0.zip` from the two
+   XDA threads in the workspace or Downloads. Browser-kept XDA names
+   (`ghostlock-trona-v1-0-1-zip.<number>`) are accepted too.
+5. The plan extracts GhostLock and runs `root.bat` for the temporary root
+   shell, checks that root answers (`su -c id` or the port 9999 bind shell),
+   then runs `unlock.bat`. Leave the tablet locked on the lock screen between
+   the two; unlocking it or rebooting drops the root shell.
 6. `unlock.bat` writes TWRP and the unlocked fastboot. Afterwards **VOLUME UP**
    is TWRP and **VOLUME DOWN** is hacked fastboot.
 7. **LineageOS 24.0** (`--option lineageos`) flashes `recovery.img` from the same
@@ -468,7 +475,11 @@ build:
 
 * **postmarketOS** (`--option postmarketos`) - Linux on the Dot: a voice
   satellite, a Music Assistant speaker, a Bluetooth speaker, the ring and the
-  buttons, with a settings page at `http://<name>.local:8080`. Rebirth downloads
+  buttons, with a settings page at `http://<name>.local:8080`. It needs an Echo
+  unlocked with **amonet v2** and running Fire OS 6; the plan's first step runs
+  firebreak's default `unlock` (amonet v2, TWRP, root adb) when the Dot is not
+  unlocked yet, then shows how to enter TWRP: unplug, hold **VOLUME UP**, plug
+  the micro-USB cable back in. Rebirth downloads
   the backup and install zips from the port's release, checks them against its
   `SHA256SUMS`, makes the backup, marks it copied, installs and verifies the
   installer's own report.
@@ -478,10 +489,11 @@ build:
   Dot into TWRP, checks the unlock first, and tells you which button gets you back
   in.
 
-Both require amonet's unlock and TWRP, so run `rebirth unlock biscuit` first if
-you have not. `--option postmarketos-stock` puts the stock layout back, then Fire
-OS 6 on both slots; it needs the `biscuit-backup` folder from the original
-install, so keep that folder.
+Both require amonet v2's unlock and TWRP. The postmarketOS plan unlocks the Dot
+for you if it is still locked; EchoMuse expects an unlocked Dot, so run `rebirth
+unlock biscuit` first if you have not. `--option postmarketos-stock` puts the
+stock layout back, then Fire OS 6 on both slots; it needs the `biscuit-backup`
+folder from the original install, so keep that folder.
 
 LINUX options are marked `[Linux]` in the target picker. Fire OS targets keep
 their `[Fire OS]` label.

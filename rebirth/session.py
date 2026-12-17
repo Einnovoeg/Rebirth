@@ -337,15 +337,25 @@ def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
 
     slots = [
         FileSlot(
+            key="ghostlock",
+            label="GhostLock trona ZIP",
+            hint=(
+                "ghostlock-trona-v1.0.1.zip from the temporary-root thread. Save "
+                "it here or in Downloads; Rebirth checks and extracts it."
+            ),
+            pattern=trona_method.GHOSTLOCK_PATTERN,
+            page=trona_method.TEMP_ROOT_PAGE,
+        ),
+        FileSlot(
             key="amonet",
             label="amonet-trona ZIP",
             hint=(
-                "The unlock package, from the XDA thread. Save the ZIP here or in "
+                "amonet-trona-v1.2.0.zip from the unlock thread. Save it here or in "
                 "Downloads; Rebirth checks and extracts it."
             ),
             pattern=trona_method.AMONET_PATTERN,
             page=trona_method.UNLOCK_PAGE,
-        )
+        ),
     ]
     if option.id != "lineageos":
         return slots

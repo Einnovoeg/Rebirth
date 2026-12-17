@@ -481,10 +481,13 @@ BISCUIT = Device(
                 "Linux kernel, a voice assistant with an on-device wake word, a "
                 "Music Assistant speaker, a Bluetooth speaker, the light ring, the "
                 "buttons and a settings page at http://<name>.local:8080. No "
-                "Amazon account and no Android userspace. The install takes the "
-                "Wi-Fi, Bluetooth and microphone firmware, the speaker correction "
-                "curve, the sounds and the ring animations from your own Dot "
-                "during the backup step, so none of it is redistributed."
+                "Amazon account and no Android userspace. The plan starts by "
+                "unlocking the Dot with firebreak's default target (amonet v2, "
+                "TWRP and Fire OS 6), which upstream requires; then put it in "
+                "TWRP with VOLUME UP. The install takes the Wi-Fi, Bluetooth and "
+                "microphone firmware, the speaker correction curve, the sounds "
+                "and the ring animations from your own Dot during the backup "
+                "step, so none of it is redistributed."
             ),
             risk=(
                 "Experimental, and it repartitions the Dot. The backup made in "
@@ -493,6 +496,8 @@ BISCUIT = Device(
                 "Fire OS has not been tested end to end."
             ),
             needs=(
+                "an unlocked Dot on amonet v2 (firebreak default unlock)",
+                "TWRP reaching adb (hold VOLUME UP while plugging in)",
                 "amazon-biscuit-backup.zip",
                 "pmos-amazon-biscuit-*.zip",
                 "SHA256SUMS from the same release",
@@ -1041,11 +1046,11 @@ TRONA = Device(
         "recovery does not see a USB-C-to-USB-C cable on some setups."
     ),
     unlock=(
-        "Two stages. GhostLock gives a temporary root shell over adb, then "
-        "amonet-trona's unlock.bat writes the exploit: an unlocked bootloader, "
-        "hacked fastboot and TWRP. The unlock is persistent; the root shell is "
-        "not, and it is gone as soon as the tablet reboots or the screen is "
-        "unlocked."
+        "Two stages, both run on Windows. GhostLock's root.bat gives a temporary "
+        "root shell over adb, then amonet-trona's unlock.bat writes the exploit: "
+        "an unlocked bootloader, hacked fastboot and TWRP. The unlock is "
+        "persistent; the root shell is gone as soon as the tablet reboots or the "
+        "screen is unlocked."
     ),
     unlock_short="GhostLock + amonet-trona",
     firmware_note=(
@@ -1096,19 +1101,25 @@ TRONA = Device(
             name="Unlock + TWRP only (keep Fire OS)",
             tagline="Bootloader unlocked, TWRP installed, Fire OS and your data kept.",
             detail=(
-                "GhostLock gives the temporary root shell, then amonet-trona's "
-                "unlock.bat writes the exploit: a patched LK, an unlocked fastboot "
-                "and TWRP in the recovery partition. Fire OS stays as it is. "
-                "Afterwards VOLUME UP is TWRP, VOLUME DOWN is hacked fastboot, and "
-                "`adb reboot recovery` works from a booted system. Reflash "
-                "amonet-trona-v1.2.0.zip in TWRP to update the exploit later."
+                "The plan turns on USB debugging, checks the build, runs "
+                "GhostLock's root.bat for the temporary root shell, checks the "
+                "shell, then runs amonet-trona's unlock.bat: a patched LK, an "
+                "unlocked fastboot and TWRP in the recovery partition. Fire OS "
+                "stays as it is. Afterwards VOLUME UP is TWRP, VOLUME DOWN is "
+                "hacked fastboot, and `adb reboot recovery` works from a booted "
+                "system. Reflash amonet-trona-v1.2.0.zip in TWRP to update the "
+                "exploit later."
             ),
             risk=(
                 "The unlock writes boot-chain partitions. A wrong or interrupted "
                 "write can brick the tablet; the package's unbrick-step.bat is the "
                 "way back while the preloader is still alive."
             ),
-            needs=("amonet-trona-v1.2.0.zip", "a temporary root shell"),
+            needs=(
+                "ghostlock-trona-v1.0.1.zip",
+                "amonet-trona-v1.2.0.zip",
+                "USB debugging on and the RSA prompt accepted",
+            ),
         ),
         FirmwareOption(
             id="google-play",
