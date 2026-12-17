@@ -80,7 +80,7 @@ firebreak is BSD-2-Clause. It contains no Amazon code.
 | GhostLock temporary root | The kernel exploit that gives the root shell the unlock needs | <https://xdaforums.com/t/temp-root-fire-fire-hd-10-fire-hd-10-plus-11th-gen-trona-trona_plus.4805804/> |
 | LineageOS 24.0 thread | Install steps, known issues and the recoveries | <https://xdaforums.com/t/rom-17-unofficial-lineageos-24-0-for-amazon-fire-hd-10-hd-10-plus-11th-gen-2021-trona.4808519/> |
 | LineageOS 24.0 release | ROM ZIP, `recovery.img` and checksums, tag `lineage-24-trona-v0.1` | <https://github.com/amazon-oss/releases/releases/tag/lineage-24-trona-v0.1> |
-| MindTheGapps 17 arm64 | GApps for Android 15 on arm64 | <https://github.com/MindTheGapps/17.0.0-arm64/releases> |
+| MindTheGapps 17 arm64 | GApps for Android 17 on arm64 | <https://github.com/MindTheGapps/17.0.0-arm64/releases> |
 | TWRP device tree | Recovery source for the MT8183 Fire tablets | <https://github.com/R0rt1z2/twrp_device_amazon_mt8183-common> |
 | WinUSB fastboot build | Windows driver workaround for the hacked fastboot interface | <https://github.com/wjdob/firehd11g-unlock-public/tree/main/stage3-recovery/host/winusb-fastboot> |
 

@@ -22,6 +22,48 @@ serial numbers and your user name. The README inside the ZIP says the same.
 
 ---
 
+## Desktop app: Home and Skip step
+
+### The app says Target reached, but a step is not done
+
+When every step is marked done, the app opens on the **Target reached**
+summary. That does not lock the steps. Press **Go to steps** to return to the
+step screen. Pick the step you need in **Go to step**, then press **Run again**.
+
+**Start over** on that summary now forgets the completed steps for this target
+and returns to the ready check, so step 1 can run again. On the ready check,
+**Start over** still asks first, because it is easy to press by mistake there.
+
+### Home takes me back and I lose my place
+
+Press the **Home** button in the left sidebar to return to the first screen. It
+keeps your progress: completed steps stay in the device journal on disk, and
+queued devices stay in the queue. Start the same device and target again to
+resume where you stopped.
+
+If a step is running, Home shows a message and does nothing. Wait for the step
+to finish, then press Home again. This stops the app from closing the page and
+the device connection while a command is still using them.
+
+### Skip step changes nothing on the device
+
+**Skip step** marks the current step as done in the journal without running it.
+It does not ask for confirmation; the click itself is the decision. Nothing is
+written or sent to the device. Use it only when you know the device is already
+past that step, for example because you finished a mode change by hand.
+**Run again** does the opposite: it runs a step the journal says is complete.
+
+### Go to step: jump to any step
+
+The **Go to step** drop-down sits next to the step number. Pick a step to show
+it at once, with no pop-up. If you pick a later step, every step before it is
+marked done in the journal, as if you pressed **Skip step** on each one. The
+chosen step still waits for you to press **Run step**. Picking an earlier step
+only moves the page; it does not change the journal. The drop-down is disabled
+while a step is running.
+
+---
+
 ## A run stopped: the recovery guide
 
 Run `rebirth recover` in a terminal, or click **Recovery guide** in the desktop
@@ -436,6 +478,49 @@ on the PC before it wipes anything. `rebirth restore-point` lists the points,
 
 ## Fire HD 10 (11th gen, trona)
 
+### Fire HD 10: sideload says it cannot see the tablet in recovery
+
+On the LineageOS recovery main menu, `adb devices` lists the tablet as
+`recovery`, not `sideload`. After the ROM finishes installing, recovery returns
+to the main menu, so the GApps step sees `recovery` again.
+
+Sideload mode starts only from the tablet menu. Rebirth cannot start it with
+`adb reboot sideload` on `trona`: that command only restarts recovery into the
+main menu. Before each sideload step, choose **Apply update > Apply from ADB**
+on the tablet. When the screen says "Now send the package...", press **Run
+step** in Rebirth.
+
+**If Rebirth says the tablet is `unauthorized`:** the LineageOS 24 recovery
+image for `trona` (v0.1) has an ADB authorization bug. It sets
+`ro.adb.secure=1` and points `/adb_keys` at a product file that recovery does
+not mount. Format Data also wipes `/data/misc/adb/adb_keys`, so every PC is
+rejected, and some builds or screens do not show the **Enable ADB** menu.
+
+The **Flash LineageOS recovery and boot it** step now patches a copy of
+`recovery.img` before flashing it. It sets `ro.adb.secure=0` and
+`ro.adb.secure.recovery=0` in the ramdisk and replaces the broken `adb_keys`
+link with a file holding this PC's ADB public key. Each PC adds its own key
+when it flashes the recovery, and the project stores no PC key.
+
+If the tablet was flashed by an older Rebirth, do this once:
+
+1. Power the tablet off, hold **VOLUME DOWN**, then connect the USB cable to
+   reach hacked fastboot.
+2. In the desktop app open the step screen, pick **Flash LineageOS recovery
+   and boot it** in **Go to step**, and press **Run again**.
+3. Run the ROM and GApps sideload steps again. Recovery ADB now works without
+   **Enable ADB**.
+
+If Windows reports a USB device it cannot use, run `rebirth doctor drivers
+--install`, reconnect the cable, and run the step again.
+
+### GApps sideload stops with signature verification failed, Error 21
+
+MindTheGapps is not signed with the LineageOS key, so recovery asks:
+"Signature verification failed / Install anyway?". **No** is selected first.
+Press **Volume Down** once to select **Yes**, then press **Power**. If you press
+**Power** while **No** is selected, recovery stops with Error 21.
+
 ### The connection step says adb cannot see the tablet
 
 1. On the tablet: **Settings > Device Options > About Fire Tablet**, tap
@@ -496,9 +581,32 @@ Rebirth checks that `unlock.bat` is inside before it runs anything.
 ### `fastboot devices` lists nothing
 
 After the unlock, hold **VOLUME DOWN only** while connecting power, then plug
-USB in. On Windows the hacked fastboot interface may need the WinUSB driver
-linked in the LineageOS thread:
+USB in. On Windows the hacked fastboot interface (`1949:05e0`) needs a WinUSB
+driver with the Android interface GUID. Install the driver from this folder:
 <https://github.com/wjdob/firehd11g-unlock-public/tree/main/stage3-recovery/host/winusb-fastboot>
+
+In the step itself, Rebirth now checks the Windows PnP status of the fastboot
+interface. If Windows sees the interface but no usable driver is bound to it,
+the step returns at once with the missing-driver message and the folder above,
+instead of waiting for the full timeout. If a driver is bound but `fastboot`
+still cannot see the tablet, the message says the driver likely lacks Android's
+interface GUID. When `fastboot devices` lists the tablet, run the step again.
+
+### The app starts again while the tablet is in fastboot
+
+Start the LineageOS or unlock target in the desktop app with the tablet on the
+hacked fastboot screen. Rebirth detects it over fastboot and treats the
+adb-only steps as done: USB debugging, build check, GhostLock, temporary root,
+unlock and the file downloads. On the LineageOS target it starts at the
+**flash-recovery** step and makes that step runnable again if the journal
+already marked it done, because the tablet is clearly not in recovery now. On
+the unlock-only target it marks the unlock as done and stops at the TWRP check,
+so boot TWRP with **VOLUME UP** to finish.
+
+This jump only happens when the app can read the tablet serial, because the
+journal is keyed by serial. If the journal has no serial, use **Skip step** to
+move past the adb steps one at a time. Nothing is flashed or changed by the
+detection or the skip; they only update the journal.
 
 ### LineageOS recovery does not see the tablet
 

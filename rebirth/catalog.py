@@ -1071,13 +1071,13 @@ TRONA = Device(
     options=(
         FirmwareOption(
             id="lineageos",
-            name="LineageOS 24.0 (Android 15, beta) + MindTheGapps 17 arm64",
+            name="LineageOS 24.0 (Android 17, beta) + MindTheGapps 17 arm64",
             tagline="Replace Fire OS with LineageOS 24.0, the optional target on top of the unlock.",
             detail=(
                 "Installs bengris32's unofficial LineageOS 24.0 for trona "
                 "(tag lineage-24-trona-v0.1, published as a beta) through "
                 "LineageOS recovery: fastboot writes recovery.img, then the ROM "
-                "and MindTheGapps 17 arm64 are sideloaded. You get Android 15 "
+                "and MindTheGapps 17 arm64 are sideloaded. You get Android 17 "
                 "with a normal launcher, Play Store and the 10.1-inch 1920x1200 "
                 "panel. Upstream's known issues: touch may not work on some trona "
                 "panel revisions, the tablet does not charge in recovery, and "

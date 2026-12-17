@@ -21,9 +21,11 @@ are sideloaded.
 from __future__ import annotations
 
 import glob
+import lzma
 import os
 import re
 import shutil
+import struct
 import subprocess
 import time
 import zipfile
@@ -62,6 +64,9 @@ ROM_ASSET = "lineage-*-trona.zip"
 ROM_TAG = "lineage-24-trona-"
 RECOVERY_PATTERN = "recovery*.img"
 RECOVERY_ASSET = "recovery.img"
+# The patched copy is named so it never matches RECOVERY_PATTERN again, or a
+# later run would pick it up instead of the downloaded recovery.img.
+SIDELOAD_RECOVERY_NAME = "trona-recovery-sideload.img"
 GAPPS_PATTERN = "MindTheGapps-17.0.0-arm64-*.zip"
 
 FASTBOOT_WAIT_SECONDS = 20
@@ -128,8 +133,8 @@ def parse_build(text: str) -> Optional[int]:
     if not value:
         return None
     # ro.build.version.number on trona is a 13-digit internal number
-    # (0031575863172); its last digits are not the build number. Only short
-    # numbers like 4463 are a build number on their own.
+    # (for example 0012345678901); its last digits are not the build number.
+    # Only short numbers like 4463 are a build number on their own.
     if value.isdigit() and len(value) > 5:
         return None
     match = _BUILD_NUMBER.search(value)
@@ -437,6 +442,243 @@ def ensure_rom_files(ctx: Context) -> None:
         GAPPS_PATTERN,
         "MindTheGapps 17 (arm64)",
         GAPPS_PAGE,
+    )
+
+
+def _adb_public_key() -> bytes:
+    """Read this PC's ADB RSA public key, or return empty bytes.
+
+    Rebirth runs on many PCs, so the recovery image is patched on the PC that
+    flashes it. The public key is not secret and is never stored in the
+    project. With no key file, the auth-off properties alone still work.
+    """
+    candidates = []
+    user_home = os.environ.get("ANDROID_USER_HOME")
+    if user_home:
+        candidates.append(os.path.join(user_home, "adbkey.pub"))
+    candidates.append(os.path.join(os.path.expanduser("~"), ".android", "adbkey.pub"))
+    for path in candidates:
+        try:
+            with open(path, "rb") as handle:
+                data = handle.read().strip()
+        except OSError:
+            continue
+        if data:
+            return data + b"\n"
+    return b""
+
+
+def _patch_recovery_adb(source: str, destination: str) -> None:
+    """Write a copy of trona LineageOS recovery that accepts this PC's ADB.
+
+    The v0.1 trona recovery image sets ro.adb.secure=1 and points adb_keys at
+    /product/etc/security/adb_keys, which recovery does not mount. Format Data
+    also wipes /data/misc/adb/adb_keys, so every host is unauthorized. The
+    recovery menu has an Enable ADB action, but some builds or screens do not
+    show it, and setting it at runtime is lost when recovery restarts into
+    sideload. Patch the ramdisk itself instead: set ro.adb.secure=0 and
+    ro.adb.secure.recovery=0 in prop.default, and replace the broken adb_keys
+    symlink with a real file holding this PC's public key. Each PC adds its
+    own key at flash time, so the same Rebirth works everywhere.
+
+    The image is a standard Android boot image (version 1 or 2) whose ramdisk
+    is a newc cpio archive compressed with xz. Any other layout raises
+    ValueError so the caller can report it instead of flashing a broken image.
+    """
+    raw = open(source, "rb").read()
+    if len(raw) < 2048 or raw[:8] != b"ANDROID!":
+        raise ValueError("not an Android boot image")
+    (
+        _magic,
+        kernel_size,
+        _kernel_addr,
+        ramdisk_size,
+        _ramdisk_addr,
+        second_size,
+        _second_addr,
+        _tags_addr,
+        page_size,
+        header_version,
+        _os_version,
+    ) = struct.unpack_from("<8s10I", raw, 0)
+    if header_version not in (1, 2) or page_size == 0 or second_size != 0:
+        raise ValueError("unsupported boot image layout")
+
+    def padded(size: int) -> int:
+        return (size + page_size - 1) // page_size * page_size
+
+    kernel_offset = page_size
+    kernel = raw[kernel_offset:kernel_offset + kernel_size]
+    ramdisk_offset = kernel_offset + padded(kernel_size)
+    ramdisk_xz = raw[ramdisk_offset:ramdisk_offset + ramdisk_size]
+    if len(ramdisk_xz) != ramdisk_size:
+        raise ValueError("truncated ramdisk")
+    if not ramdisk_xz.startswith(b"\xfd7zXZ\x00"):
+        raise ValueError("ramdisk is not xz compressed")
+    ramdisk = lzma.decompress(ramdisk_xz)
+
+    entries = []
+    pos = 0
+    while True:
+        if ramdisk[pos:pos + 6] not in (b"070701", b"070702"):
+            raise ValueError("ramdisk is not a newc cpio archive")
+        header = bytes(ramdisk[pos:pos + 110])
+        fields = [int(header[6 + i * 8:14 + i * 8], 16) for i in range(13)]
+        (
+            ino,
+            mode,
+            uid,
+            gid,
+            nlink,
+            mtime,
+            size,
+            dev_major,
+            dev_minor,
+            rdev_major,
+            rdev_minor,
+            namesize,
+            check,
+        ) = fields
+        name = bytes(ramdisk[pos + 110:pos + 110 + namesize - 1])
+        data_offset = (pos + 110 + namesize + 3) & ~3
+        data = bytes(ramdisk[data_offset:data_offset + size])
+        pos = (data_offset + size + 3) & ~3
+        entries.append(
+            [
+                ino,
+                mode,
+                uid,
+                gid,
+                nlink,
+                mtime,
+                size,
+                dev_major,
+                dev_minor,
+                rdev_major,
+                rdev_minor,
+                check,
+                name,
+                data,
+            ]
+        )
+        if name == b"TRAILER!!!":
+            break
+
+    host_key = _adb_public_key()
+    found_props = False
+    found_keys = False
+    for entry in entries:
+        name = entry[12]
+        if name == b"prop.default":
+            text = entry[13]
+            text = text.replace(b"ro.adb.secure=1\n", b"ro.adb.secure=0\n")
+            if b"ro.adb.secure.recovery=" not in text:
+                if b"ro.adb.secure=0\n" in text:
+                    text = text.replace(
+                        b"ro.adb.secure=0\n",
+                        b"ro.adb.secure=0\nro.adb.secure.recovery=0\n",
+                    )
+                else:
+                    text = b"ro.adb.secure=0\nro.adb.secure.recovery=0\n" + text
+            entry[6] = len(text)
+            entry[13] = text
+            found_props = True
+        elif name == b"adb_keys":
+            # Regular file (mode 0100644), not a dangling symlink. It holds
+            # this PC's public key when one exists; otherwise it stays empty
+            # and the auth-off properties above grant access.
+            entry[1] = 0o100644
+            entry[4] = 1
+            entry[6] = len(host_key)
+            entry[13] = host_key
+            found_keys = True
+    if not found_props:
+        raise ValueError("prop.default is missing from the ramdisk")
+
+    archive = bytearray()
+    for entry in entries:
+        (
+            ino,
+            mode,
+            uid,
+            gid,
+            nlink,
+            mtime,
+            size,
+            dev_major,
+            dev_minor,
+            rdev_major,
+            rdev_minor,
+            check,
+            name,
+            data,
+        ) = entry
+        fields = [
+            ino,
+            mode,
+            uid,
+            gid,
+            nlink,
+            mtime,
+            size,
+            dev_major,
+            dev_minor,
+            rdev_major,
+            rdev_minor,
+            len(name) + 1,
+            check,
+        ]
+        archive += b"070701" + b"".join(b"%08x" % value for value in fields)
+        archive += name + b"\x00"
+        archive += b"\x00" * ((4 - len(archive) % 4) % 4)
+        archive += data
+        archive += b"\x00" * ((4 - len(archive) % 4) % 4)
+
+    # Preset 9 matches the compression ratio of the released ramdisk, so the
+    # patched image stays about the same size as the original.
+    new_xz = lzma.compress(
+        bytes(archive),
+        format=lzma.FORMAT_XZ,
+        check=lzma.CHECK_CRC32,
+        preset=9,
+    )
+    boot_header = bytearray(raw[:page_size])
+    struct.pack_into("<I", boot_header, 16, len(new_xz))
+    image = (
+        bytes(boot_header)
+        + kernel
+        + b"\x00" * (padded(len(kernel)) - len(kernel))
+        + new_xz
+        + b"\x00" * (padded(len(new_xz)) - len(new_xz))
+    )
+    temporary = destination + ".part"
+    with open(temporary, "wb") as handle:
+        handle.write(image)
+    os.replace(temporary, destination)
+    if not found_keys:
+        ui.warning("recovery.img has no adb_keys entry; ADB auth is still off.")
+
+
+def prepare_recovery_image(ctx: Context) -> None:
+    """Patch recovery.img with working recovery ADB before fastboot writes it."""
+    source = _find_rom(
+        ctx, "recovery", RECOVERY_PATTERN, "recovery.img", LINEAGE_THREAD
+    )
+    destination = ctx.path(SIDELOAD_RECOVERY_NAME)
+    try:
+        _patch_recovery_adb(source, destination)
+    except (OSError, ValueError, lzma.LZMAError) as error:
+        raise Stop(
+            "Could not prepare recovery.img for ADB sideload: %s" % error,
+            "The recovery image format is not the expected LineageOS 24 boot "
+            "image. Flash recovery.img by hand and use Advanced > Enable ADB "
+            "on the tablet if that menu exists, then run the sideload steps "
+            "again.",
+        )
+    ctx.extra["recovery_flash"] = destination
+    ui.ok(
+        "Prepared recovery for this PC's ADB: %s"
+        % os.path.basename(destination)
     )
 
 
@@ -821,15 +1063,86 @@ def _twrp_present(ctx: Context) -> Optional[str]:
 
 
 def _sideload_ready(ctx: Context) -> Optional[str]:
+    """Check that recovery waits for a sideload.
+
+    `adb devices` lists LineageOS recovery as `recovery` on its main menu and
+    as `sideload` only after the user chooses Apply update > Apply from ADB on
+    the tablet. When the first package finishes, recovery returns to the menu,
+    so the next sideload step sees `recovery` again. Do not call
+    `adb reboot sideload` here: on trona that command only restarts recovery
+    into the main menu and never starts minadbd, so it looks like the step
+    "just restarts the tablet". Instead explain the exact menu path and let the
+    user run the step again once the sideload screen is open.
+    """
     if ctx.dry_run:
         return None
-    for _serial, state in _adb_states():
-        if state == "sideload":
-            return None
+    adb = detect.find_tool("adb")
+    if not adb:
+        return (
+            "adb is not installed.\n"
+            "Install Android platform-tools (`winget install Google.PlatformTools`) "
+            "or run `rebirth doctor drivers --install`, then run this step again."
+        )
+    entries = _adb_entries()
+    states = {state for _serial, state in entries}
+    if "sideload" in states:
+        return None
+    if "recovery" in states:
+        return (
+            "The tablet is on the LineageOS recovery main menu, not in sideload "
+            "mode yet.\n"
+            "On the tablet press Volume Down to highlight 'Apply update', press "
+            "Power to open it, highlight 'Apply from ADB' and press Power. When "
+            "the screen says 'Now send the package...', press Run again here. "
+            "Keep the USB cable connected."
+        )
+    if "unauthorized" in states:
+        # The unpatched LineageOS 24 recovery image ships ro.adb.secure=1
+        # with a broken /adb_keys link, so every PC is unauthorized. Rebirth
+        # now patches that recovery image before flashing it, so this message
+        # means the tablet still runs an older unpatched recovery.
+        return (
+            "adb sees the tablet as unauthorized. The trona LineageOS 24 "
+            "recovery image rejects ADB unless it was flashed by this version "
+            "of Rebirth.\n"
+            "Power the tablet off, hold VOLUME DOWN while connecting the USB "
+            "cable to reach hacked fastboot, then open the step screen, pick "
+            "'Flash LineageOS recovery and boot it' in Go to step, press Run "
+            "again, and continue to this step.\n"
+            "If the tablet is booted into Android instead, turn on Developer "
+            "options > USB debugging and tap Allow on the tablet."
+        )
+    if "offline" in states:
+        return (
+            "adb sees the tablet as offline.\n"
+            "Unplug and reconnect the USB cable, then run this step again."
+        )
+    if not entries:
+        # No adb device at all. A USB interface Windows cannot start is a driver
+        # problem; saying that is more useful than asking about the menu again.
+        try:
+            usb = detect.usb_devices()
+        except Exception:  # noqa: BLE001 - a USB probe must not hide the message
+            usb = []
+        broken = [item for item in usb if item.kind == "driver-error"]
+        if broken:
+            item = broken[0]
+            return (
+                "The tablet is connected, but Windows cannot use its USB device "
+                "(%s: %s).\n"
+                "Install or update the Android USB driver (`rebirth doctor drivers "
+                "--install`), unplug and reconnect the cable, then run this step "
+                "again."
+                % (
+                    item.vid_pid or "unknown ID",
+                    item.name or "driver error",
+                )
+            )
     return (
         "adb cannot see the tablet in sideload mode.\n"
-        "In LineageOS recovery choose Apply update > Apply from ADB, connect the "
-        "USB cable, then run this step again."
+        "In LineageOS recovery choose Apply update > Apply from ADB, keep the "
+        "USB cable connected, then run this step again. If that menu is already "
+        "open, unplug and reconnect the USB cable."
     )
 
 
@@ -891,14 +1204,21 @@ def _sideload_command(ctx: Context, key: str):
         path = _find_rom(
             ctx, "gapps", GAPPS_PATTERN, "MindTheGapps 17 arm64", LINEAGE_THREAD
         )
-    return '"%s" sideload "%s"' % (adb, path)
+    # Pin the tablet serial when the journal knows it, so a second adb device
+    # (an Echo, say) can never receive the package instead.
+    prefix = '"%s"' % adb
+    if ctx.serial:
+        prefix += " -s %s" % ctx.serial
+    return '%s sideload "%s"' % (prefix, path)
 
 
 def _flash_recovery_command(ctx: Context):
     tool = _fastboot_tool()
-    recovery = _find_rom(
-        ctx, "recovery", RECOVERY_PATTERN, "recovery.img", LINEAGE_THREAD
-    )
+    recovery = ctx.extra.get("recovery_flash")
+    if not recovery or not os.path.isfile(recovery):
+        recovery = _find_rom(
+            ctx, "recovery", RECOVERY_PATTERN, "recovery.img", LINEAGE_THREAD
+        )
     return '"%s" flash recovery "%s" && "%s" reboot recovery' % (
         tool,
         recovery,
@@ -1166,7 +1486,7 @@ def _lineage_steps(device, ctx: Context) -> List[Step]:
                 "LineageOS 24.0 for trona is a beta published in "
                 "amazon-oss/releases as lineage-24-trona-v0.1. It installs through "
                 "LineageOS recovery, not TWRP, so recovery.img is needed as well as "
-                "the ROM. MindTheGapps 17 is the arm64 package for Android 15."
+                "the ROM. MindTheGapps 17 is the arm64 package for Android 17."
             ),
             do=(
                 "Nothing. Rebirth picks the newest lineage-24-trona build and "
@@ -1203,9 +1523,10 @@ def _lineage_steps(device, ctx: Context) -> List[Step]:
                 "then sideloaded from the PC."
             ),
             do=(
-                "Nothing. Rebirth flashes recovery.img and reboots into it. If the "
-                "release lists more images, the thread says to flash those first "
-                "with `fastboot flash <partition> <file>`."
+                "Nothing. Rebirth patches a copy of recovery.img so recovery ADB "
+                "works on this PC, then flashes that copy and reboots into it. If "
+                "the release lists more images, the thread says to flash those "
+                "first with `fastboot flash <partition> <file>`."
             ),
             expect="fastboot reports OKAY, then the LineageOS recovery menu appears.",
             risk=(
@@ -1220,13 +1541,14 @@ def _lineage_steps(device, ctx: Context) -> List[Step]:
                 "driver linked from the ROM thread:\n  %s" % WINDOWS_FASTBOOT
             ),
             gate=_fastboot_present,
+            prepare=prepare_recovery_image,
             command=lambda ctx: _flash_recovery_command(ctx),
             destructive=True,
         ),
         Step(
             id="format-data",
             title="Format data in LineageOS recovery",
-            what="Erase Fire OS's user data so Android 15 can start clean.",
+            what="Erase Fire OS's user data so Android 17 can start clean.",
             why=(
                 "LineageOS 24.0 forces encryption, so it cannot inherit Amazon's "
                 "encrypted /data. This also removes the old Amazon account and is "
@@ -1247,12 +1569,13 @@ def _lineage_steps(device, ctx: Context) -> List[Step]:
             what="Send the ROM ZIP to recovery over adb.",
             why=(
                 "LineageOS recovery has no file browser; it installs from a "
-                "sideload. This replaces the system partition with Android 15."
+                "sideload. This replaces the system partition with Android 17."
             ),
             do=(
-                "On the tablet choose Apply update > Apply from ADB. Then run this "
-                "step: Rebirth sends the ZIP and prints the percentage. Do not "
-                "unplug the cable."
+                "On the tablet choose Apply update > Apply from ADB. The screen "
+                "will say 'Now send the package...'. Then press Run step here. "
+                "Rebirth sends the ZIP and prints the percentage. Do not unplug "
+                "the cable."
             ),
             expect="Recovery reports the install finished and returns to the menu.",
             risk="Medium. Interrupting the sideload leaves the tablet needing recovery again, which is still installed.",
@@ -1270,14 +1593,19 @@ def _lineage_steps(device, ctx: Context) -> List[Step]:
                 "Flash it before the first boot, in the same recovery session."
             ),
             do=(
-                "Choose Apply update > Apply from ADB again and run this step. "
-                "Recovery will say the signature verification failed: press Yes on "
-                "the tablet. That is expected for GApps and is not an error."
+                "After the ROM finishes, recovery returns to its main menu. On the "
+                "tablet choose Apply update > Apply from ADB again. When the "
+                "screen says 'Now send the package...', press Run step here. "
+                "When the tablet shows 'Signature verification failed / Install "
+                "anyway?', No is highlighted by default. Press Volume Down once "
+                "to highlight Yes, then press Power. Pressing Power while No is "
+                "highlighted gives Error 21. The signature warning is expected for "
+                "GApps and is not an error."
             ),
             expect="Recovery reports the GApps install finished.",
             risk="Low. If it fails or you answer No, the ROM still boots without Google apps; sideload them again later.",
             source=LINEAGE_THREAD,
-            note="The APK set is arm64 for Android 15 (MindTheGapps 17). The ARM/ARM64 mix-up that breaks the Echo Show does not apply here.",
+            note="The APK set is arm64 for Android 17 (MindTheGapps 17). The ARM/ARM64 mix-up that breaks the Echo Show does not apply here.",
             manual=True,
             allow_fail=True,
             gate=_sideload_ready,
@@ -1286,7 +1614,7 @@ def _lineage_steps(device, ctx: Context) -> List[Step]:
         Step(
             id="rom-reboot",
             title="Reboot into LineageOS",
-            what="Start Android 15 for the first time.",
+            what="Start Android 17 for the first time.",
             why="First boot takes several minutes: it is building the runtime and encrypting data, not stuck.",
             do="Nothing. If adb has already dropped, choose Reboot system now in recovery.",
             expect="The LineageOS boot animation, then the Android setup screen.",

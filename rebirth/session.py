@@ -407,7 +407,7 @@ def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
         FileSlot(
             key="gapps",
             label="MindTheGapps 17 (arm64)",
-            hint="MindTheGapps-17.0.0-arm64-*.zip, the arm64 package for Android 15.",
+            hint="MindTheGapps-17.0.0-arm64-*.zip, the arm64 package for Android 17.",
             pattern=trona_method.GAPPS_PATTERN,
             page=trona_method.GAPPS_PAGE,
             auto=True,

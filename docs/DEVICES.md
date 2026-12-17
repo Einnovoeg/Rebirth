@@ -423,7 +423,7 @@ the build as `PS7331.4463N`, so Rebirth parses the trailing number.
 
 | id | Result | Erases? |
 |---|---|---|
-| `lineageos` | LineageOS 24.0 (Android 15, beta) + MindTheGapps 17 arm64 | yes |
+| `lineageos` | LineageOS 24.0 (Android 17, beta) + MindTheGapps 17 arm64 | yes |
 | `unlock` | Unlock + TWRP, Fire OS and data kept | no |
 | `google-play` | Google Play + certification + debloat | no |
 | `debloat` | Debloat + OTA blocking | no |
@@ -436,12 +436,19 @@ LineageOS 24.0 for trona installs through **LineageOS recovery**, not TWRP:
 1. Confirm amonet is v1.2.0 or newer (it fixes TWRP being replaced by the stock
    recovery). Update it by flashing the ZIP in TWRP.
 2. `fastboot flash recovery recovery.img`, then `fastboot reboot recovery`.
+   Rebirth patches a copy of `recovery.img` first so recovery ADB accepts the
+   PC for sideload (the v0.1 image sets `ro.adb.secure=1` with a broken
+   `/adb_keys` link).
 3. In recovery: Factory reset > Format data / factory reset. 24.0 forces
    encryption, so data cannot be inherited; coming from 18.1 needs the wipe too.
 4. Apply update > Apply from ADB, then `adb sideload lineage-24.0-*-trona.zip`.
-5. Sideload MindTheGapps 17 **arm64**. Recovery reports a signature failure:
-   press **Yes**, that is expected.
+5. Sideload MindTheGapps 17 **arm64**. Recovery reports a signature failure.
+   Press **Volume Down** once to select **Yes**, then press **Power**. That is
+   expected.
 6. Reboot and wait. First boot is slow.
+
+This full path has been run on a real Fire HD 10 (11th gen) and Windows PC:
+unlock, patched recovery, ROM and MindTheGapps sideload, and first boot.
 
 Known issues from the thread: many trona panel revisions exist, so touch may not
 work on some units; **the tablet does not charge in recovery or fastboot**; and

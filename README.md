@@ -57,7 +57,7 @@ any damage that this app, or the tools it runs, may cause.**
 | Echo Dot (3rd Generation), 2018 | `donut` | D9N29T | micro-USB, back port | kamakiri-donut via `firebreak` | Supported |
 | Kindle e-readers | `kindle` | many | USB drive | One of eight software jailbreaks, routed by firmware | Supported, 5.6.1.1 to 5.20.3 with per-method gaps |
 | Fire tablets, Fire OS 6/7/8 | `firetablet` | Fire 7 / HD 8 / HD 10 | USB adb | Google Play + certification + debloat, no root | Supported, reversible; Fire OS 6 is a legacy Play path |
-| Fire HD 10 / HD 10 Plus (11th gen), 2021 | `trona` | KFTRWI / KFTRPWI | USB-C, adb | GhostLock + amonet-trona `unlock.bat`; LineageOS 24.0 optional | Supported; Windows unlock; needs a temporary root first |
+| Fire HD 10 / HD 10 Plus (11th gen), 2021 | `trona` | KFTRWI / KFTRPWI | USB-C, adb | GhostLock + amonet-trona `unlock.bat`; LineageOS 24.0 optional | Supported; Windows unlock and LineageOS 24.0 + MindTheGapps verified on hardware |
 | Fire TV Stick 4K / 4K Max / 4K Plus (2nd gen), 2023 | `karat` | AFTKRT / AFTKM / AFTMA08C15 | USB, adb | GhostLock + amonet-karat `unlock.bat`; TWRP; Magisk root | Supported; Windows; 8.1.8.6 and newer are patched |
 | Fire TV Stick / Fire TV | `firetv` | many | adb over Wi-Fi | Debloat + OTA blocking, no root | Supported, reversible |
 
@@ -282,6 +282,25 @@ wizard is four screens:
    a long step is still working. `fastbrick` and `firebreak` open their own
    console when they need an answer, and completed steps are remembered.
 
+Every screen has a **Home** button in the left sidebar. It goes back to the
+first screen and keeps your completed steps and any queued devices. It does
+nothing while a step is running; wait for the step to finish, then press it.
+
+The step screen also has a **Skip step** button. It marks the current step as
+done without running it, with no confirmation pop-up. It changes nothing on
+the device, so use it only when the device is already past that step. Next to
+the step number is a **Go to step** drop-down: pick any step to jump to it.
+Jumping forward marks the steps in between as done without asking; jumping
+back only moves the page and keeps the journal unchanged. If every step is
+already marked done, the summary screen's **Go to steps** button reopens the
+step screen, and **Start over** clears this target's progress and returns to
+the ready check.
+
+The desktop app also detects a Fire HD 10 (11th gen) that is already in
+fastboot when you start the LineageOS or unlock target again. It marks the
+adb-only steps as complete and starts at the next fastboot step, so you do not
+repeat the unlock. See the Fire HD 10 section below.
+
 The same thing in a terminal is `RebirthCLI.cmd` or `py -3 -m rebirth`.
 
 Useful single commands:
@@ -402,10 +421,25 @@ browser.
    root shell.
 6. `unlock.bat` writes TWRP and the unlocked fastboot. Afterwards **VOLUME UP**
    is TWRP and **VOLUME DOWN** is hacked fastboot.
-7. **LineageOS 24.0** (`--option lineageos`) flashes `recovery.img` from the same
-   release, then sideloads the ROM and MindTheGapps 17 arm64. It is a beta:
-   touch may not work on some panel revisions, and the tablet does not charge in
-   recovery, so start above 50%.
+7. **LineageOS 24.0** (`--option lineageos`) flashes a patched copy of
+   `recovery.img` from the same release, then sideloads the ROM and MindTheGapps
+   17 arm64. The patch turns off recovery's broken ADB authorization and adds
+   the ADB public key of the PC that flashes it. Each PC patches its own copy,
+   so sideload works on any PC. On the tablet, choose **Apply update > Apply from
+   ADB** before each sideload step; on trona, `adb reboot sideload` only restarts
+   the main menu. At the MindTheGapps signature warning, press **Volume Down**
+   once to select **Yes**, then press **Power** (Error 21 means **No** was
+   selected). It is a beta: touch may not work on some panel revisions, and the
+   tablet does not charge in recovery, so start above 50%.
+8. **Restarting in fastboot:** if you start the desktop app again while the
+   tablet shows the hacked fastboot screen, Rebirth sees it over fastboot and
+   skips the adb steps that are already done. On the LineageOS target it starts
+   at **flash-recovery**; on the unlock-only target it marks the unlock as done
+   and stops at the TWRP check. If you need to move past a different step, use
+   **Skip step** button or the **Go to step** drop-down in the desktop app (see
+   [Quick start](#quick-start-windows-from-source)). A missing Windows driver
+   for the hacked fastboot interface (`1949:05e0`) is reported with the WinUSB
+   fix, not left as a timeout.
 
 The no-root targets (`google-play`, `debloat`, `restore`) are still there and
 work before or after the unlock.
@@ -661,7 +695,10 @@ a plan with a device you care about.
 
 * **No hardware in the test suite.** The automated tests use a fake adb and
   synthetic ZIPs. They check the plan, the gates and the parsers. They cannot
-  prove that a given device and firmware accept the writes.
+  prove that a given device and firmware accept the writes. The trona
+  LineageOS 24.0 path has been run on a real Fire HD 10 (11th gen) and Windows
+  PC: unlock, patched recovery, ROM and MindTheGapps sideload, and first boot.
+  Other device plans still need hardware tests.
 * **The Fire TV Stick 4K restore point is new and untested on a Stick.** The
   `karat-backup` step pulls `boot`, `system` and `vendor` and writes them back
   with `dd`. The boot image route comes from the post-unlock thread, which
@@ -672,10 +709,10 @@ a plan with a device you care about.
   same bytes from `/sdcard/Download` worked. Rebirth still flashes from `/tmp`.
   If that step fails, push the APK to `/sdcard/Download` by hand and install it
   from there.
-* **Some files cannot be fetched automatically.** The crown, cronos, trona and
-  karat amonet ZIPs and GhostLock exist only as XDA attachments with no
-  published hash. Rebirth checks their names and contents, and you must save
-  the ZIP yourself.
+* **XDA attachments can block automatic downloads.** The crown, cronos, trona
+  and karat amonet ZIPs and GhostLock are XDA attachments. Rebirth tries XDA,
+  then a pinned Internet Archive copy, and checks the contents. If both sources
+  fail, save the ZIP yourself in the workspace or Downloads folder.
 * **The desktop app is checked on Windows only.** Fonts, sizing and high-DPI
   screens on macOS and Linux desktops are untested.
 * **No code signing.** The executables are unsigned, so Windows SmartScreen and

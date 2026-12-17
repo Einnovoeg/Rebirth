@@ -502,6 +502,9 @@ class RebirthApp:
         self.log_empty = True
         self.primary: Optional[tk.Button] = None
         self.back_btn: Optional[tk.Button] = None
+        self.skip_btn: Optional[tk.Button] = None
+        self.jump_box = None
+        self.jump_var = None
         self.status_label: Optional[tk.Label] = None
         self.fetch_label: Optional[tk.Label] = None
         self.fetching = False
@@ -633,6 +636,36 @@ class RebirthApp:
             "Vertical.TScrollbar",
             background=[("active", BORDER), ("!active", PANEL_2)],
         )
+        # Dark drop-down used by the step picker. The option database colours
+        # the popup list too; ttk's clam theme otherwise draws a white list.
+        style.configure(
+            "Rebirth.TCombobox",
+            fieldbackground=PANEL_2,
+            background=PANEL_2,
+            foreground=TEXT,
+            arrowcolor=MUTED,
+            bordercolor=BORDER,
+            lightcolor=PANEL_2,
+            darkcolor=PANEL_2,
+            selectbackground=PANEL_2,
+            selectforeground=TEXT,
+            padding=4,
+            font=self.f_small,
+        )
+        style.map(
+            "Rebirth.TCombobox",
+            fieldbackground=[("readonly", PANEL_2), ("disabled", PANEL)],
+            foreground=[("readonly", TEXT), ("disabled", MUTED)],
+            selectbackground=[("readonly", PANEL_2)],
+            selectforeground=[("readonly", TEXT)],
+            arrowcolor=[("disabled", "#5f6878"), ("!disabled", MUTED)],
+            bordercolor=[("focus", ACCENT), ("!focus", BORDER)],
+        )
+        self.root.option_add("*TCombobox*Listbox.background", PANEL_2)
+        self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", ACCENT_INK)
+        self.root.option_add("*TCombobox*Listbox.font", self.f_small)
 
     def _build_shell(self) -> None:
         self.root.grid_rowconfigure(0, weight=1)
@@ -837,6 +870,8 @@ class RebirthApp:
         self.primary = None
         self.back_btn = None
         self.skip_btn = None
+        self.jump_box = None
+        self.jump_var = None
         self.status_label = None
         self.fetch_label = None
         self.scan_label = None
@@ -2637,7 +2672,13 @@ class RebirthApp:
         self._scan()
         self.show_ready()
 
-    def _reset_target(self) -> None:
+    def _reset_target(self, confirm: bool = True) -> None:
+        """Forget this target's completed steps and return to the ready check.
+
+        The ready screen asks first because Start over there can be pressed by
+        mistake. The done screen's Start over passes confirm=False: the person
+        already pressed a button that says Start over and expects it to work.
+        """
         if self.device is None or self.option is None:
             return
         if self.busy:
@@ -2647,7 +2688,7 @@ class RebirthApp:
                 parent=self.root,
             )
             return
-        if not messagebox.askyesno(
+        if confirm and not messagebox.askyesno(
             "Start over",
             "Forget every completed step for:\n\n%s\n\nA later run begins at step 1. "
             "Nothing on the Echo is changed." % self.option.name,
@@ -2666,6 +2707,28 @@ class RebirthApp:
             return
         self.session = None
         self.show_ready()
+
+    def _open_steps_from_done(self) -> None:
+        """Reopen the step screen after the done screen, keeping the journal.
+
+        Every step may be marked done, which is why the app went straight to
+        "Target reached". The person can still need to rerun one step (GApps,
+        for example). Show the first pending step if there is one, otherwise
+        the last step, and let the Go to step drop-down choose any other. The
+        chosen step is already done, so its Run again button starts it.
+        """
+        if self.busy or self.session is None:
+            return
+        if not self.session.steps:
+            return
+        self._pause_auto("")
+        pending = self.session.first_pending()
+        if pending >= len(self.session.steps):
+            self.index = len(self.session.steps) - 1
+        else:
+            self.index = pending
+        self.finished_recorded = False
+        self.show_steps()
 
     def _begin(self) -> None:
         if self.device is None or self.option is None:
@@ -2855,8 +2918,36 @@ class RebirthApp:
             head, style="Rebirth.Horizontal.TProgressbar", maximum=1.0
         )
         self.progress.pack(fill="x", pady=(14, 4))
-        self.step_meta = tk.Label(head, text="", bg=BG, fg=MUTED, font=self.f_small)
-        self.step_meta.pack(anchor="w")
+        meta_row = tk.Frame(head, bg=BG)
+        meta_row.pack(fill="x")
+        self.step_meta = tk.Label(meta_row, text="", bg=BG, fg=MUTED, font=self.f_small)
+        self.step_meta.pack(side="left")
+        # Drop-down that jumps to any step. It sits under the title so the
+        # footer stays uncluttered. Choosing a later step silently marks the
+        # steps before it done, the same as pressing Skip step on each one.
+        jump_wrap = tk.Frame(meta_row, bg=BG)
+        jump_wrap.pack(side="right")
+        tk.Label(
+            jump_wrap,
+            text="Go to step",
+            bg=BG,
+            fg=MUTED,
+            font=self.f_small,
+        ).pack(side="left", padx=(0, 6))
+        self.jump_var = tk.StringVar(master=self.root, value="")
+        self.jump_box = ttk.Combobox(
+            jump_wrap,
+            textvariable=self.jump_var,
+            state="readonly",
+            width=42,
+            style="Rebirth.TCombobox",
+        )
+        self.jump_box.pack(side="left")
+        self.jump_box.bind("<<ComboboxSelected>>", self._jump_to_step)
+        Tooltip(
+            self.jump_box,
+            "Jump to any step. Steps before it are marked done without asking.",
+        )
 
         body_wrap = tk.Frame(
             outer, bg=PANEL, highlightthickness=1, highlightbackground=BORDER
@@ -3191,6 +3282,9 @@ class RebirthApp:
         self.rerun_btn.pack_forget()
         if self.skip_btn is not None:
             self.skip_btn.configure(state="disabled" if done else "normal")
+        self._sync_jump_box()
+        if self.jump_box is not None:
+            self.jump_box.configure(state="readonly")
         self.status_label.configure(text="", fg=MUTED, font=self.f_body)
         if done:
             self.rerun_btn.pack(
@@ -3264,15 +3358,73 @@ class RebirthApp:
             return
         self._start_step(step)
 
+    def _sync_jump_box(self) -> None:
+        """Fill the step picker and show the current step in it."""
+        if self.jump_box is None or self.jump_var is None or self.session is None:
+            return
+        try:
+            values = [
+                "%d. %s" % (number, step.title)
+                for number, step in enumerate(self.session.steps, 1)
+            ]
+            self.jump_box.configure(values=values)
+            if 0 <= self.index < len(values):
+                self.jump_var.set(values[self.index])
+        except tk.TclError:
+            pass
+
+    def _jump_to_step(self, _event=None) -> None:
+        """Go to the step chosen in the drop-down, without any pop-up.
+
+        Jumping forward records every step in between as done in the journal,
+        because the person is telling the app to skip them. Jumping backward
+        only moves the page and keeps the journal unchanged. The chosen step
+        itself stays runnable, or already done if the journal says so. Nothing
+        is sent to the device.
+        """
+        if self.jump_box is None or self.session is None:
+            return
+        target = self.jump_box.current()
+        if target < 0 or target >= len(self.session.steps):
+            self._sync_jump_box()
+            return
+        if self.busy:
+            self._sync_jump_box()
+            return
+        if target == self.index:
+            return
+        self._hide_error()
+        self._hide_attention()
+        self._cancel_job("_advance_job")
+        self.probe_token += 1
+        if self.auto_run:
+            self._pause_auto("Paused. Jumped to step %d." % (target + 1))
+        if target > self.index:
+            try:
+                for step in self.session.steps[self.index:target]:
+                    if not self.session.is_done(step):
+                        self.session.mark_done(step)
+            except Stop as error:
+                self._show_error(error.message, error.hint)
+                return
+        self.index = target
+        self._render_step()
+        if self.status_label is not None:
+            self.status_label.configure(
+                text="Jumped to step %d. Earlier steps are marked done."
+                % (target + 1),
+                fg=MUTED,
+            )
+
     def _skip_step(self) -> None:
-        """Mark the current step done without running it.
+        """Mark the current step done at once, without running it or asking.
 
         Some steps only exist to move the tablet into a later mode. When the
         app is started again while the tablet is already in that mode (in
         fastboot after the unlock, say), the old gate cannot pass and there is
         no other way past it. Skipping changes nothing on the device; it only
-        records the step as done in this device's journal after the person
-        confirms it.
+        records the step as done in this device's journal and moves on. There
+        is no confirmation dialog: the button itself is the decision.
         """
         if self.busy or self.session is None or self.index >= len(self.session.steps):
             return
@@ -3282,15 +3434,6 @@ class RebirthApp:
             return
         if self.auto_run:
             self._pause_auto("Paused for the skipped step.")
-        if not messagebox.askyesno(
-            "Skip this step",
-            "Mark this step as done without running it?\n\n%s\n\n"
-            "Nothing on the tablet changes. Only skip a step when you know "
-            "the tablet is already past it." % step.title,
-            parent=self.root,
-            default="no",
-        ):
-            return
         try:
             self.session.mark_done(step)
         except Stop as error:
@@ -3425,6 +3568,8 @@ class RebirthApp:
             self.back_btn.configure(state="disabled")
         if self.skip_btn is not None:
             self.skip_btn.configure(state="disabled")
+        if self.jump_box is not None:
+            self.jump_box.configure(state="disabled")
         if self.step_chip is not None:
             self.step_chip.configure(text="  RUNNING  ", bg="#332a20", fg=WARN)
         self._set_primary("Working...", None, False)
@@ -3725,6 +3870,12 @@ class RebirthApp:
         self.busy = False
         if self.skip_btn is not None:
             self.skip_btn.configure(state="disabled")
+        # The back button was disabled when the step started. A finished step
+        # with auto-advance off (or a rerun of an old step) must give it back.
+        if self.back_btn is not None:
+            self.back_btn.configure(state="normal" if self.index > 0 else "disabled")
+        if self.jump_box is not None:
+            self.jump_box.configure(state="readonly")
         if self.complete_box is not None:
             self.complete_title.configure(text=title)
             self.complete_note.configure(text=note)
@@ -3749,6 +3900,12 @@ class RebirthApp:
             self._queue_mark_failed(message)
         if self.skip_btn is not None:
             self.skip_btn.configure(state="normal")
+        # A failed step must not leave Back greyed out: the person needs it to
+        # return to the previous step and fix the cause.
+        if self.back_btn is not None:
+            self.back_btn.configure(state="normal" if self.index > 0 else "disabled")
+        if self.jump_box is not None:
+            self.jump_box.configure(state="readonly")
         self.error_title.configure(text=message)
         self.error_hint.configure(text=hint or "")
         for child in self.error_actions.winfo_children():
@@ -3979,14 +4136,28 @@ class RebirthApp:
             tip="Zip the logs and the device journal for a bug report.",
         )
         diagnostics_button.pack(side="left", padx=(8, 0))
+        steps_again = self._button(
+            right,
+            "Go to steps",
+            self._open_steps_from_done,
+            "primary",
+            tip=(
+                "Open the step screen again. Use Go to step to pick any step, "
+                "then Run again to repeat it."
+            ),
+        )
+        steps_again.pack(side="right")
         again = self._button(
             right,
             "Start over",
-            self._start_over,
-            "primary",
-            tip="Go back to the device picker and keep the logs.",
+            lambda: self._reset_target(False),
+            "ghost",
+            tip=(
+                "Forget completed steps for this target and go back to the "
+                "ready check, so step 1 can run again."
+            ),
         )
-        again.pack(side="right")
+        again.pack(side="right", padx=(0, 8))
         self._update_rail()
         try:
             ui.close_log()
@@ -4387,8 +4558,6 @@ class RebirthApp:
                 add_link(label, url)
         text.insert("end", "Support Rebirth\n", ("head",))
         add_link("Buy Me a Coffee", "https://buymeacoffee.com/einnovoeg")
-        text.insert("end", "Project\n", ("head",))
-        add_link("GitHub profile", "https://github.com/einnovoeg")
         text.insert(
             "end",
             "\nRebirth is not affiliated with or endorsed by Amazon. Amazon, Echo, Echo "

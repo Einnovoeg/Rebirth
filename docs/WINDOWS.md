@@ -47,6 +47,7 @@ The manual block is in section 3, for anyone who prefers it.
 |---|---|---|---|
 | adb / TWRP | `1949:*`, `18d1:*` | Amazon Kindle Fire driver, or Google USB driver | reading firmware, TWRP |
 | fastboot | `0bb4:0c01` | Android Bootloader Interface (Google USB driver r8, signed in the Microsoft Update Catalog) | fastbrick, firebreak |
+| hacked fastboot | `1949:05e0` | WinUSB driver with the Android interface GUID (Windows build and install script linked in [docs/TROUBLESHOOTING.md](TROUBLESHOOTING.md#fastboot-devices-lists-nothing)) | trona, after the unlock |
 | MediaTek BROM | `0e8d:0003` | MediaTek VCOM (`cdc-acm.inf`, "MediaTek USB Port") | firebreak's bootrom step |
 | MediaTek preloader | `0e8d:2000`, `0e8d:201c` | same VCOM driver | amonet's second stage |
 | Amazon serial | `1949:2007` | same VCOM/serial stack | rare diagnostic modes |
