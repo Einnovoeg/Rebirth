@@ -758,7 +758,7 @@ def cmd_unlock(args) -> int:
             if device.codename == "trona":
                 from .methods import amonet_trona
 
-                build = amonet_trona.read_build()
+                build = amonet_trona.read_build(serial)
             else:
                 from .methods import checkers as checkers_method
 

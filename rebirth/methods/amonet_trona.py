@@ -75,6 +75,11 @@ def parse_build(text: str) -> Optional[int]:
     value = (text or "").strip()
     if not value:
         return None
+    # ro.build.version.number on trona is a 13-digit internal number
+    # (0031575863172); its last digits are not the build number. Only short
+    # numbers like 4463 are a build number on their own.
+    if value.isdigit() and len(value) > 5:
+        return None
     match = _BUILD_NUMBER.search(value)
     return int(match.group(1)) if match else None
 
@@ -398,12 +403,40 @@ def _adb_command(ctx: Context, *args: str) -> List[str]:
     return command
 
 
-def read_build() -> Optional[int]:
+def _trona_serial(adb: str) -> str:
+    """Return the serial of the connected trona tablet, or "".
+
+    A second adb device (an Echo Dot on the same hub, say) makes plain
+    `adb shell` fail with "more than one device", so find the trona entry
+    first. Never fall back to another product: its build is not this tablet's.
+    """
+    for serial, _state in _adb_states():
+        product = _adb_getprop(adb, serial, "ro.product.device").lower()
+        if product.startswith("trona"):
+            return serial
+    return ""
+
+
+def read_build(serial: str = "") -> Optional[int]:
+    """Read the build number over adb for this tablet.
+
+    ro.build.id (PS7331.4463N) is the value Fire OS calls the Build number;
+    ro.build.version.name (Fire OS 7.3.3.1 (PS7331/4463)) is the fallback.
+    ro.build.version.number is skipped: on trona it is a long internal number
+    whose last digits are not the build number. With no serial, the connected
+    trona device is picked by product; no trona device means no build.
+    """
     adb = detect.find_tool("adb")
     if not adb:
         return None
-    for prop in ("ro.build.version.number", "ro.build.id"):
-        code, out, _err = detect.run([adb, "shell", "getprop", prop], timeout=10)
+    if not serial:
+        serial = _trona_serial(adb)
+        if not serial:
+            return None
+    for prop in ("ro.build.id", "ro.build.version.name"):
+        code, out, _err = detect.run(
+            [adb, "-s", serial, "shell", "getprop", prop], timeout=10
+        )
         if code == 0:
             build = parse_build(out)
             if build is not None:
@@ -676,7 +709,7 @@ def _sideload_ready(ctx: Context) -> Optional[str]:
 
 # --------------------------------------------------------------------------- gates
 def gate_firmware(ctx: Context) -> Optional[str]:
-    build = read_build()
+    build = read_build(ctx.serial)
     if build is None:
         supplied = ctx.extra.get("build")
         if supplied:
@@ -693,15 +726,16 @@ def gate_firmware(ctx: Context) -> Optional[str]:
             )
         ui.warning("Could not read the build over adb.")
         answer = ui.ask(
-            "Fire OS build (Settings > Device Options > About > Fire OS version, "
-            "for example PS7331.4463N), blank if unsure"
+            "Fire HD 10 build number (Settings > Device Options > About Fire "
+            "Tablet > Build number, for example PS7331.4463N), blank if unsure"
         )
         build = parse_build(answer)
         if build is None:
             return (
-                "No build was given, so Rebirth cannot tell whether the tablet is "
-                "on the patched release.\nRead it in Settings > Device Options > "
-                "About and run this step again."
+                "No build number was given, so Rebirth cannot tell whether the "
+                "tablet is on the patched release.\nRead it in Settings > Device "
+                "Options > About Fire Tablet > Build number (for example "
+                "PS7331.4463N) and run this step again."
             )
     level, message = firmware_verdict(ctx.device, build)
     if level == "blocked":
@@ -781,8 +815,8 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
             ),
             do=(
                 "Take the tablet off Wi-Fi (forget the network) and charge it above "
-                "50%. Check Settings > Device Options > About Fire Tablet for the "
-                "Fire OS version: 7.3.3.1 (build 4494) is patched."
+                "50%. Open Settings > Device Options > About Fire Tablet and check "
+                "the Build number: 4494 (shown as PS7331.4494N) is patched."
             ),
             expect="Wi-Fi is off and the battery is above 50%.",
             risk="An OTA can patch GhostLock for good. A low battery can stop a flash.",

@@ -376,7 +376,9 @@ browser.
 ### Fire HD 10 / HD 10 Plus (11th gen, 2021)
 
 1. **Do not update it.** Build 4494 (Fire OS 7.3.3.1) patches GhostLock, the
-   temporary root the unlock needs. Rebirth refuses that build.
+   temporary root the unlock needs. Rebirth refuses that build. Read it as the
+   Build number in Settings > Device Options > About Fire Tablet (for example
+   PS7331.4463N); Rebirth also reads it over adb.
 2. On the tablet: Settings > Device Options > About Fire Tablet, tap Serial
    Number 7 times. Then Settings > Device Options > Developer Options: turn on
    Developer options and USB debugging. Connect a USB-A to USB-C data cable,
