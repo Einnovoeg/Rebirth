@@ -462,6 +462,14 @@ Build 4494 (Fire OS 7.3.3.1) patches GhostLock. There is no temporary root on
 it, so `unlock.bat` has nothing to run against. Use the debloat target to block
 updates and leave the tablet alone.
 
+### The GhostLock console stays at the root prompt
+
+That is expected, on trona (`trona:/ #`) and on karat (`root@karat:/ #`).
+GhostLock's `root.bat` ends in an interactive root shell and then waits at
+`pause`, so Rebirth opens it in its own console window and does not wait for it
+to close. Leave that window open at the prompt; do not type `exit` there. Go
+back to Rebirth and run 'Confirm the temporary root shell'.
+
 ### `su -c id` or `id -u` does not print uid 0
 
 GhostLock did not take, or the screen was unlocked or the tablet rebooted after
@@ -554,6 +562,10 @@ the Dot in TWRP with **VOLUME UP** while plugging the micro-USB cable back in
 (the ring turns white). If you unlocked with `unlock fireos5` (amonet v1),
 MUTE is the TWRP button instead, but that chain is not supported by the port;
 run the default unlock to move to amonet v2.
+
+The unlock step skips itself when the Dot boots Fire OS 6 with root adb. If
+the Dot is in TWRP, reboot it to Fire OS before running that step: TWRP alone
+cannot show whether the chain is amonet v2 or the unsupported v1.
 
 ### postmarketOS install refused
 

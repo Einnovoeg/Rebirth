@@ -479,21 +479,26 @@ def _unlock_done(ctx: Context) -> Optional[str]:
     return _booted_unlocked()
 
 
-def _root_probe(note_only: bool = False) -> Optional[str]:
+def _root_probe(serial: str = "") -> Optional[str]:
     """Return a note when a temporary root shell answers, else None.
 
     GhostLock leaves three doors: a plain root shell on some runs, `su` on the
     device (the usual one), and a root bind shell on port 9999. Try all three
     before saying the root is gone.
+
+    `serial` is the tablet this run belongs to. When it is empty (a run with no
+    saved serial), the first ready adb device is used, as before. When it is
+    set, only that tablet is asked, so another connected device (an Echo, say)
+    can never answer for it.
     """
     adb = detect.find_tool("adb")
     if not adb:
         return None
-    serial = ""
-    for row in _adb_states():
-        if row[1] == "device":
-            serial = row[0]
-            break
+    if not serial:
+        for row in _adb_states():
+            if row[1] == "device":
+                serial = row[0]
+                break
     base = [adb] + (["-s", serial] if serial else []) + ["shell"]
     code, out, _err = detect.run(base + ["su", "-c", "id"], timeout=15)
     if code == 0 and "uid=0" in (out or ""):
@@ -522,7 +527,7 @@ def _temp_root_ready(ctx: Context) -> Optional[str]:
             "prompt, and turn USB debugging on in Developer Options. Then run "
             "this step again."
         )
-    note = _root_probe()
+    note = _root_probe(ctx.serial)
     if note:
         ui.ok("The tablet is answering as root (%s)." % note)
         return None
@@ -845,12 +850,19 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
             do=(
                 "Save ghostlock-trona-v1.0.1.zip from the temporary-root thread in "
                 "the workspace or Downloads (the hint button picks it too). Press "
-                "Run step: the console runs root.bat, the tablet reboots by itself "
-                "and the script stops at `trona:/ #`. Do not unplug the cable and "
-                "do not touch the tablet while it runs. If Windows Defender flags "
-                "the ZIP, allow it: the exploit is unsigned."
+                "Run step: a separate console window opens and runs root.bat. The "
+                "tablet reboots by itself, the script prints its log, and it stops "
+                "at the root prompt `trona:/ #`. Rebirth does not wait for that "
+                "window to close: go straight to 'Confirm the temporary root "
+                "shell' after you see the prompt. Do not unplug the cable and do "
+                "not touch the tablet while the script runs. If Windows Defender "
+                "flags the ZIP, allow it: the exploit is unsigned."
             ),
-            expect="The console shows `trona:/ #` or `[ROOT] uid=0`, and the tablet stays on the lock screen.",
+            expect=(
+                "The GhostLock console shows `trona:/ #` (or `[ROOT] uid=0`), and "
+                "the tablet stays on the lock screen. Then the temp-root step "
+                "prints uid=0."
+            ),
             risk=(
                 "Medium. The exploit is unstable and may need a few tries. It "
                 "writes nothing persistent; a failed run boots Fire OS normally."
@@ -860,9 +872,13 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
             prepare=ensure_ghostlock,
             command=_ghostlock_command,
             console=True,
+            # root.bat ends in an interactive root shell (trona:/ #) and then a
+            # `pause`: waiting for it would hold the app on this step forever.
+            detached=True,
             note=(
-                "Keep this window open while the next steps run if it still shows "
-                "the root prompt. Do not unlock the screen or reboot the tablet."
+                "Leave the GhostLock window open at `trona:/ #` while the next "
+                "steps run. Do not type `exit` there, do not unlock the screen "
+                "and do not reboot the tablet."
             ),
         ),
         Step(

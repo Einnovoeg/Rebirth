@@ -389,8 +389,10 @@ is a good habit; it needs TWRP, so it is a post-unlock step.
    fastboot, TWRP. The unlock is persistent.
 
 Rebirth runs both vendor scripts unchanged. The plan checks USB debugging and
-the build first, extracts `ghostlock-trona-v1.0.1.zip` and runs its `root.bat`,
-then checks the temporary root shell (`adb shell su -c id` must print uid=0;
+the build first, extracts `ghostlock-trona-v1.0.1.zip` and runs its `root.bat`
+in its own console window without waiting for it to close (`root.bat` stops at
+the interactive `trona:/ #` prompt and then a `pause`), then checks the
+temporary root shell (`adb shell su -c id` must print uid=0;
 `adb shell id -u` and the port 9999 bind shell are also checked) before it runs
 `unlock.bat`. After GhostLock, the tablet must stay locked on the lock screen;
 unlocking it or rebooting drops the shell. Neither ZIP is downloaded for you:
@@ -565,7 +567,9 @@ current update is the patched build.
 
 1. `karat-connect` checks product/model over adb.
 2. `karat-firmware` refuses 8.1.8.6+ and anything below 8.1.6.9.
-3. `karat-ghostlock` runs `root.bat` from the GhostLock ZIP.
+3. `karat-ghostlock` runs `root.bat` from the GhostLock ZIP in its own console
+   window and does not wait for it to close; the window stops at
+   `root@karat:/ #`.
 4. `karat-temp-root` requires `su -c id` to print uid=0.
 5. `karat-package` extracts `amonet-karat-v1.4.0.zip` and checks `unlock.bat`.
 6. `karat-unlock` runs `unlock.bat`, which ends in `Unlock OK` and reboots to

@@ -94,6 +94,12 @@ class Step:
     # past an action nobody performed.
     manual: bool = False
     console: bool = False          # needs a real console window (interactive child)
+    # Console step whose script ends in an interactive shell and waits there
+    # (GhostLock's root.bat stops at `trona:/ #` and then at `pause`). The
+    # window opens and stays open for the person; the app returns at once
+    # instead of waiting for the window to close. The step after it checks the
+    # result over adb.
+    detached: bool = False
     destructive: bool = False      # writes flash/partitions; keep the PC awake
     gate: Optional[Callable[[Context], Optional[str]]] = None
     prepare: Optional[Callable[[Context], None]] = None
@@ -120,8 +126,43 @@ def pretty_command(command) -> str:
     return subprocess.list2cmdline([str(part) for part in command])
 
 
-def _execute(command, cwd: Optional[str] = None, keep_awake: bool = False) -> int:
+def _spawn_detached(command, cwd: Optional[str] = None) -> int:
+    """Start a console child in its own window and return without waiting.
+
+    A detached step (GhostLock on trona) opens a console the person works in:
+    its script drops into an interactive root shell and ends with `pause`.
+    Waiting for that window would freeze the app until the shell is left and a
+    key is pressed, so the window runs on its own and the next step checks the
+    result over adb.
+    """
+    flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+    kwargs = {"creationflags": flags} if flags else {"start_new_session": True}
+    try:
+        if isinstance(command, str):
+            subprocess.Popen(command, cwd=cwd, shell=True, **kwargs)
+        else:
+            subprocess.Popen(command, cwd=cwd, **kwargs)
+    except OSError as error:
+        raise Stop(
+            "Could not start the step: %s" % error,
+            "Install the tool it needs, then try this step again.",
+        )
+    ui.ok(
+        "A console window opened for this step and keeps running on its own. "
+        "Follow it there; the app does not wait for it to close."
+    )
+    return 0
+
+
+def _execute(
+    command,
+    cwd: Optional[str] = None,
+    keep_awake: bool = False,
+    detached: bool = False,
+) -> int:
     ui.info("$ " + pretty_command(command))
+    if detached:
+        return _spawn_detached(command, cwd)
     with keep_awake_guard(keep_awake, ui.warning):
         try:
             if isinstance(command, str):
@@ -301,7 +342,12 @@ class Runner:
         ui.blank()
         if ctx.assume_yes:
             ui.info("Running unattended: " + pretty_command(command))
-        code = _execute(command, cwd=ctx.workdir, keep_awake=step.needs_keep_awake)
+        code = _execute(
+            command,
+            cwd=ctx.workdir,
+            keep_awake=step.needs_keep_awake,
+            detached=step.detached,
+        )
         warning = command_failure(step, code)
         if warning:
             ui.warning(warning)

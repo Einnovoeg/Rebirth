@@ -217,13 +217,18 @@ def _modes_step() -> Step:
 
 # --------------------------------------------------------------------------- modes / gates
 
-def _adb_recovery(adb: str) -> bool:
-    """True when adb lists a device in recovery (TWRP)."""
-    code, out, _ = detect.run([adb, "devices"], timeout=10)
+def _adb_recovery(adb: str, serial: str = "") -> bool:
+    """True when adb lists a device in recovery (TWRP).
+
+    When `serial` is set, only that device counts, so a Dot in TWRP cannot
+    answer for a different device on the same hub.
+    """
+    _code, out, _ = detect.run([adb, "devices"], timeout=10)
     for line in (out or "").splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[1] == "recovery":
-            return True
+            if not serial or parts[0] == serial:
+                return True
     return False
 
 
@@ -235,7 +240,7 @@ def gate_twrp(ctx: Context) -> Optional[str]:
             "Install Android platform-tools (winget install Google.PlatformTools) "
             "and run again.",
         )
-    if _adb_recovery(adb):
+    if _adb_recovery(adb, ctx.serial):
         ui.ok("TWRP is answering adb.")
         return None
     raise Stop(
@@ -286,24 +291,47 @@ def _is_fireos6(name: str) -> bool:
 def _probe_pmos_base(ctx: Context) -> Optional[str]:
     """Read-only: is the Dot already on amonet v2 with Fire OS 6?
 
-    Upstream's prerequisite is amonet-biscuit v2, Fire OS 6 and TWRP. TWRP
-    answering adb proves the unlock is in place. Root adb on Fire OS 6 proves
-    the same, because Fire OS 6 has no root without amonet v2. Anything else
-    (a locked Dot, or amonet v1 on Fire OS 5) returns None so the unlock step
-    runs.
+    Upstream's prerequisite is amonet-biscuit v2, Fire OS 6 and TWRP. Root adb
+    on Fire OS 6 proves it, because Fire OS 6 has no root without amonet v2.
+    TWRP answering adb is not proof: amonet v1 (`unlock fireos5`) has TWRP as
+    well, reached with MUTE, and postmarketOS does not support it. So a Dot in
+    recovery, a locked Dot on Fire OS 5, or anything else returns None and the
+    unlock step runs (or its gate asks for Fire OS first).
     """
     adb = detect.find_tool("adb")
     if not adb:
         return None
-    if _adb_recovery(adb):
-        return "TWRP is already answering adb"
-    code, out, _ = detect.run(
-        [adb, "shell", "getprop", "ro.build.version.name"], timeout=10
+    select = ["-s", ctx.serial] if ctx.serial else []
+    _code, out, _ = detect.run(
+        [adb] + select + ["shell", "getprop", "ro.build.version.name"], timeout=10
     )
     fireos = (out or "").strip()
-    code, out, _ = detect.run([adb, "shell", "id", "-u"], timeout=10)
+    if not fireos:
+        return None
+    _code, out, _ = detect.run([adb] + select + ["shell", "id", "-u"], timeout=10)
     if (out or "").strip() == "0" and _is_fireos6(fireos):
-        return "root adb is already answering on %s" % (fireos or "Fire OS 6")
+        return "root adb is already answering on %s" % fireos
+    return None
+
+
+def gate_pmos_unlock(ctx: Context) -> Optional[str]:
+    """Refuse to start firebreak while the Dot sits in TWRP.
+
+    firebreak's unlock starts from Fire OS. A Dot in TWRP is either already on
+    amonet v2 or on the unsupported amonet v1, and adb cannot tell which from
+    recovery alone. Boot Fire OS first; then `_probe_pmos_base` sees root adb
+    on Fire OS 6 and skips the unlock when it is already in place.
+    """
+    if ctx.dry_run:
+        return None
+    adb = detect.find_tool("adb")
+    if adb and _adb_recovery(adb, ctx.serial):
+        return (
+            "The Dot is in TWRP now. The unlock starts from Fire OS, so reboot "
+            "it (TWRP: Reboot > System, or `adb reboot`) and run this step again.\n"
+            "If it is already unlocked on amonet v2 with Fire OS 6, this step "
+            "skips itself once Fire OS is booted."
+        )
     return None
 
 
@@ -828,6 +856,7 @@ def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
             ),
             source=FIREBREAK,
             already=_probe_pmos_base,
+            gate=gate_pmos_unlock,
             confirm="Start firebreak unlock now? Keep the Dot's power connected.",
             command=run_firebreak_command,
             console=True,

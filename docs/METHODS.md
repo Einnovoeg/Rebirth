@@ -284,7 +284,9 @@ bootrom handshake like the Echoes:
 
 The split matters: the root shell has to exist *and* the tablet has to stay
 untouched between the two steps. Rebirth runs both vendor scripts unchanged:
-`root.bat` from `ghostlock-trona-v1.0.1.zip`, then it checks the root shell
+`root.bat` from `ghostlock-trona-v1.0.1.zip` in its own console window, which
+stops at `trona:/ #` and stays open; Rebirth does not wait for it to close.
+It then checks the root shell
 (`adb shell su -c id` gives uid=0; `adb shell id -u` and the port 9999 bind
 shell are also checked) and refuses to run `unlock.bat` without root. Before
 that, the plan checks that USB debugging is on (Settings > Device Options >
@@ -350,6 +352,10 @@ route, and it is built the same way as trona:
 Magisk, flashed from TWRP, is a third step in the plan: the unlock alone gives
 an unlocked boot chain and a recovery, not root in Fire OS. The plan verifies
 both halves, `su -c id` before the unlock and after the reboot.
+
+Rebirth runs `root.bat` in its own console window and does not wait for it to
+close: the script ends in the interactive `root@karat:/ #` prompt and then a
+`pause`. The temp-root step checks the shell over adb instead.
 
 Before Magisk, `karat-backup` pulls `boot`, `system` and `vendor` to the PC as
 raw images and records a SHA-256 for each. Magisk patches the boot image, and a

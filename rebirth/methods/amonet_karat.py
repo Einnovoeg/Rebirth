@@ -703,12 +703,17 @@ def _ghostlock_step() -> Step:
             "it runs. It does not survive a reboot."
         ),
         do=(
-            "Nothing beyond keeping the cable connected. The script reboots the "
-            "stick, makes up to eight attempts, and finishes with "
-            "`root@karat:/ #`. On a KASLR build it can take a few minutes or a "
-            "few tries."
+            "Keep the cable connected. Press Run step: a separate console window "
+            "opens and runs root.bat. The script reboots the stick, makes up to "
+            "eight attempts, and stops at the root prompt `root@karat:/ #`. "
+            "Rebirth does not wait for that window to close: go straight to "
+            "'Confirm the temporary root shell' after you see the prompt. On a "
+            "KASLR build it can take a few minutes or a few tries."
         ),
-        expect="The console ends with a root shell, or `Su daemon ready`.",
+        expect=(
+            "The GhostLock console shows `root@karat:/ #` (or `Su daemon ready`), "
+            "then the temp-root step prints uid=0."
+        ),
         risk=(
             "Do not unplug the cable while the script runs. If it fails, the "
             "stick boots normally; nothing is written to the flash."
@@ -717,7 +722,14 @@ def _ghostlock_step() -> Step:
         prepare=_prepare_ghostlock,
         command=_ghostlock_command,
         console=True,
-        note="Rebooting after this loses the shell; go straight to the unlock.",
+        # root.bat ends in an interactive root shell (root@karat:/ #) and then a
+        # `pause`: waiting for it would hold the app on this step forever.
+        detached=True,
+        note=(
+            "Leave the GhostLock console open at `root@karat:/ #`; do not type "
+            "`exit` there. Rebooting after this loses the shell; go straight to "
+            "the unlock."
+        ),
     )
 
 

@@ -389,9 +389,12 @@ browser.
    XDA threads in the workspace or Downloads. Browser-kept XDA names
    (`ghostlock-trona-v1-0-1-zip.<number>`) are accepted too.
 5. The plan extracts GhostLock and runs `root.bat` for the temporary root
-   shell, checks that root answers (`su -c id` or the port 9999 bind shell),
-   then runs `unlock.bat`. Leave the tablet locked on the lock screen between
-   the two; unlocking it or rebooting drops the root shell.
+   shell in its own console window. `root.bat` stops at the root prompt
+   `trona:/ #`; Rebirth does not wait for that window to close, so leave it
+   open at the prompt. The next step checks that root answers (`su -c id` or
+   the port 9999 bind shell), then runs `unlock.bat`. Leave the tablet locked
+   on the lock screen between the two; unlocking it or rebooting drops the
+   root shell.
 6. `unlock.bat` writes TWRP and the unlocked fastboot. Afterwards **VOLUME UP**
    is TWRP and **VOLUME DOWN** is hacked fastboot.
 7. **LineageOS 24.0** (`--option lineageos`) flashes `recovery.img` from the same
@@ -417,8 +420,10 @@ do not.
 4. Save `ghostlock-karat-v1.0.4.zip` and `amonet-karat-v1.4.0.zip` from the XDA
    threads where Rebirth asks. Both are attachments with no published hash, so
    Rebirth checks their names and contents instead.
-5. The plan runs GhostLock (temporary root), verifies `su -c id`, runs
-   `unlock.bat` (which reboots into TWRP), pulls `boot`, `system` and `vendor`
+5. The plan runs GhostLock (temporary root) in its own console window. It
+   stops at the root prompt `root@karat:/ #`; Rebirth does not wait for that
+   window to close, so leave it open there. The next step verifies `su -c id`,
+   then runs `unlock.bat` (which reboots into TWRP), pulls `boot`, `system` and `vendor`
    to the PC as a restore point, flashes Magisk from TWRP, reboots, and
    verifies the persistent root.
 6. If Magisk leaves the Stick in a boot loop, boot TWRP and run

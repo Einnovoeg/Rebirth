@@ -56,6 +56,7 @@ def run_command(
     emit: Callable[[str], None],
     title: str = "Step",
     keep_awake: bool = False,
+    detached: bool = False,
 ) -> int:
     """Run a step command, streaming its output, and return the exit code.
 
@@ -65,13 +66,19 @@ def run_command(
     brought forward, because CREATE_NEW_CONSOLE alone can open it behind the
     wizard and make a waiting run look frozen.
 
+    detached=True (GhostLock on trona) opens that window but does not wait for
+    it. Its script ends in an interactive root shell (`trona:/ #`) and then a
+    `pause`, so waiting would leave the app stuck until the person exits the
+    shell and presses a key. The window stays open for the person to use, and
+    the next step checks the root over adb.
+
     keep_awake holds Windows' sleep block for the life of the child. It is on
     for console steps and destructive flashes; the guard releases it in finally,
     so a failed or cancelled step cannot leave the request stuck.
     """
     emit("$ " + pretty_command(command))
     with keep_awake_guard(keep_awake, emit):
-        return _run_command(command, cwd, console, emit, title)
+        return _run_command(command, cwd, console, emit, title, detached)
 
 
 def _run_command(
@@ -80,6 +87,7 @@ def _run_command(
     console: bool,
     emit: Callable[[str], None],
     title: str,
+    detached: bool = False,
 ) -> int:
     if console:
         try:
@@ -95,17 +103,25 @@ def _run_command(
                 "Install the tool it needs, then try this step again.",
             )
         if focus_console(child.pid, title):
-            emit(
-                "A console window named \"%s\" has opened. "
-                "Follow it there; this window carries on as soon as that one "
-                "closes." % console_title(title)
-            )
+            opened = 'A console window named "%s" has opened' % console_title(title)
+            where = "Follow it there"
         else:
+            opened = "A console window has opened for this step"
+            where = "If it is behind this window, check the taskbar, then follow it"
+        if detached:
+            # The child keeps its own console and stays open for the person.
+            # Do not wait: GhostLock stops at the interactive `trona:/ #`
+            # prompt and then at `pause`; the next step (temp-root) checks adb
+            # for uid 0 instead.
             emit(
-                "A console window has opened for this step. If it is behind "
-                "this window, check the taskbar; this window carries on as "
-                "soon as that one closes."
+                "%s and stays open for you. %s; this window does not wait "
+                "for it to close." % (opened, where)
             )
+            return 0
+        emit(
+            "%s. %s; this window carries on as soon as that one closes."
+            % (opened, where)
+        )
         return child.wait()
 
     try:
@@ -240,6 +256,7 @@ class Session:
             emit,
             title=step.title,
             keep_awake=step.needs_keep_awake,
+            detached=step.detached,
         )
         warning = command_failure(step, code)
         if warning:

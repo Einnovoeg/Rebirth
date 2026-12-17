@@ -2644,10 +2644,8 @@ class RebirthApp:
             return
         self._pause_auto("")
         self._cancel_job("_advance_job")
-        try:
-            ui.close_log()
-        except Exception:
-            pass
+        # close_log() handles its own OSError; the next Begin opens the log again.
+        ui.close_log()
         try:
             self._journal().clear(self.option.id)
         except JournalError as error:
