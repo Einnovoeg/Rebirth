@@ -34,7 +34,7 @@ def build_steps(device: Device, option: FirmwareOption, ctx: Context) -> List[St
 
         return amonet_karat.steps(device, option, ctx)
     if device.codename == "trona":
-        if option.id in ("lineageos", "unlock"):
+        if option.id in ("lineageos", "unlock", "root"):
             from . import amonet_trona
 
             return amonet_trona.steps(device, option, ctx)

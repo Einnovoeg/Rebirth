@@ -496,6 +496,25 @@ def ensure_rom_files(ctx: Context) -> None:
     _find_magisk(ctx)
 
 
+def ensure_root_files(ctx: Context) -> None:
+    """Fetch only the files the root-only target needs.
+
+    The ROM ZIP supplies the stock boot.img that matches the installed build;
+    Magisk v31.1 patches it. Recovery and GApps are not needed.
+    """
+    _fetch_github(
+        ctx,
+        "rom",
+        "amazon-oss/releases",
+        ROM_ASSET,
+        ROM_TAG,
+        ROM_PATTERN,
+        "LineageOS 24.0 for trona",
+        LINEAGE_PAGE,
+    )
+    _find_magisk(ctx)
+
+
 def _adb_public_key() -> bytes:
     """Read this PC's ADB RSA public key, or return empty bytes.
 
@@ -1778,6 +1797,12 @@ def _lineage_steps(device, ctx: Context) -> List[Step]:
             allow_fail=True,
             command=lambda ctx: _adb_command(ctx, "reboot"),
         ),
+    ] + _root_steps()
+
+
+def _root_steps() -> List[Step]:
+    """The two root steps shared by the LineageOS and root-only targets."""
+    return [
         Step(
             id="root-magisk",
             title="Root LineageOS 24.0 with Magisk 31.1",
@@ -1837,8 +1862,43 @@ def _lineage_steps(device, ctx: Context) -> List[Step]:
     ]
 
 
+def _root_only_steps() -> List[Step]:
+    """Root an unlocked trona that already runs LineageOS 24.0.
+
+    This plan skips unlock, recovery, data format and ROM/GApps sideload. It
+    only fetches boot.img's source ZIP and Magisk, then reuses the same root
+    flash and app install steps as the full LineageOS target.
+    """
+    return [
+        Step(
+            id="root-files",
+            title="Get the LineageOS ZIP and Magisk 31.1",
+            what="Fetch the stock boot.img source and the Magisk v31.1 APK.",
+            why=(
+                "Root changes only the boot partition. Rebirth takes boot.img "
+                "from the LineageOS ZIP, so it needs the same "
+                "lineage-24.0-*-trona.zip build that is installed, plus Magisk "
+                "v31.1. Recovery, GApps and your data are not touched."
+            ),
+            do=(
+                "Nothing. Rebirth uses the LineageOS ZIP in the workspace or "
+                "Downloads, or downloads the newest one, then gets "
+                "Magisk-v31.1.apk. If your installed LineageOS build is older "
+                "than the newest release, save that build's ZIP in the workspace "
+                "first."
+            ),
+            expect="The LineageOS ZIP and Magisk-v31.1.apk are in the workspace.",
+            risk="None. Nothing is flashed yet.",
+            source=LINEAGE_PAGE,
+            prepare=ensure_root_files,
+        ),
+    ] + _root_steps()
+
+
 def steps(device, option: FirmwareOption, ctx: Context) -> List[Step]:
     common = _unlock_steps(device, ctx)
+    if option.id == "root":
+        return _root_only_steps()
     if option.id == "lineageos":
         return common + _lineage_steps(device, ctx)
     return common

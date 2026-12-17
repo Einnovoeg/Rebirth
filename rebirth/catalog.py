@@ -1102,6 +1102,32 @@ TRONA = Device(
             family="Android",
         ),
         FirmwareOption(
+            id="root",
+            name="Root LineageOS 24.0 only (Magisk 31.1)",
+            tagline="Already on LineageOS 24.0? Patch boot.img with Magisk 31.1 and keep your data.",
+            detail=(
+                "For an unlocked trona that already runs LineageOS 24.0. Rebirth "
+                "takes the stock boot.img from the LineageOS ZIP, patches it with "
+                "Magisk v31.1 and the trona skip_initramfs fix, flashes it in "
+                "fastboot, and installs the Magisk app over adb. It does not flash "
+                "recovery, erase data, or sideload the ROM or GApps. Use the same "
+                "lineage-24.0-*-trona.zip build that is installed so boot.img "
+                "matches your LineageOS build."
+            ),
+            risk=(
+                "Medium. Only the boot partition is written, but a mismatched "
+                "boot.img or an interrupted flash can stop LineageOS from starting. "
+                "Reflash the original boot.img from the LineageOS ZIP in fastboot "
+                "to undo root. The tablet must already be unlocked."
+            ),
+            needs=(
+                "lineage-24.0-*-trona.zip (same build as installed LineageOS)",
+                "Magisk-v31.1.apk",
+                "hacked fastboot (power off, hold VOLUME DOWN, connect USB)",
+            ),
+            family="Android",
+        ),
+        FirmwareOption(
             id="unlock",
             name="Unlock + TWRP only (keep Fire OS)",
             tagline="Bootloader unlocked, TWRP installed, Fire OS and your data kept.",

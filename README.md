@@ -78,6 +78,8 @@ unlock with LineageOS 24.0 on top.
 * **Not a Fire tablet or Fire TV bootloader unlock, with two exceptions.** The
   2021 Fire HD 10 / HD 10 Plus (11th gen, `trona`) can be unlocked on Windows
   with GhostLock and amonet-trona's `unlock.bat`, and can run LineageOS 24.0.
+  If it already runs LineageOS 24.0, the `root` target adds Magisk root only,
+  without repeating the unlock or ROM install.
   The 2023 Fire TV Stick 4K family (`karat`, `mantra`, `mantra_plus`) can be
   unlocked on Windows with GhostLock and amonet-karat's `unlock.bat`, then
   rooted with Magisk. Every other Fire tablet and Fire TV gets the no-root
@@ -405,8 +407,9 @@ browser.
    accept 'Allow USB debugging?' (tick Always allow), then take the tablet off
    Wi-Fi and charge it above 50%.
 3. `py -3 -m rebirth unlock trona`. Add `--option lineageos` for the optional
-   LineageOS 24.0 target, or `--option unlock` for TWRP only. The plan checks
-   USB debugging and the Fire OS build first.
+   LineageOS 24.0 target, `--option root` to root an already installed
+   LineageOS 24.0, or `--option unlock` for TWRP only. The plan checks USB
+   debugging and the Fire OS build first.
 4. Rebirth downloads `ghostlock-trona-v1.0.1.zip` and `amonet-trona-v1.2.0.zip`
    itself: the XDA attachment first, then the Internet Archive copy of that
    attachment with its SHA-256 pinned. A copy already in the workspace or
@@ -438,6 +441,11 @@ browser.
    **Developer options > USB debugging** in LineageOS and run the **Install the
    Magisk app** step. If LineageOS does not start after rooting, enter fastboot
    again and flash the stock `boot.img` from the LineageOS ZIP to undo root.
+   **Already on LineageOS 24.0?** Pick **Root LineageOS 24.0 only (Magisk
+   31.1)**. That target has only three steps: get the LineageOS ZIP (for
+   `boot.img`) and Magisk, enter hacked fastboot, then run the root flash and
+   install the Magisk app. It does not flash recovery, wipe data, or reinstall
+   the ROM and GApps. Use the same LineageOS ZIP build that is installed.
 9. **Restarting in fastboot:** if you start the desktop app again while the
    tablet shows the hacked fastboot screen, Rebirth sees it over fastboot and
    skips the adb steps that are already done. On the LineageOS target it starts
@@ -594,7 +602,7 @@ Flags:
 
 Firmware option ids: `rooted-stock`, `lineageos`, `twrp-only`, `restore-stock`
 (checkers); `lineageos`, `twrp-only`, `restore-stock` (crown and cronos);
-`lineageos`, `unlock`, `google-play`, `debloat`, `restore` (trona); `unlock`
+`lineageos`, `root`, `unlock`, `google-play`, `debloat`, `restore` (trona); `unlock`
 (karat);
 `auto`, `spidercat`, `vera`, `winterbreak2`, `nosebleed`, `sanctuary`,
 `winterbreak`, `springbreak`, `adbreak` (kindle);

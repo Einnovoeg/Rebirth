@@ -145,6 +145,16 @@ NEXT_STEPS = {
         "Set the Show up like any Android 11 tablet. Play Store is there through MindTheGapps.",
         "The verified pre-flash restore point is in the workspace: `rebirth restore-point --restore` brings Fire OS back.",
     ],
+    ("trona", "lineageos"): [
+        "First boot takes several minutes; that is Android building its runtime, not a hang.",
+        "Root is part of the step list: power off, hold VOLUME DOWN, connect USB for hacked fastboot, then run the Magisk root step.",
+        "If LineageOS does not start after root, flash the original boot.img from the LineageOS ZIP in fastboot to undo root.",
+    ],
+    ("trona", "root"): [
+        "The tablet keeps its current LineageOS data. Only the boot partition was changed.",
+        "If Magisk is installed but adb shell su is denied, open Magisk > Settings > Superuser and turn on Show system apps.",
+        "If LineageOS does not start, enter hacked fastboot and flash the original boot.img from the LineageOS ZIP to undo root.",
+    ],
     ("checkers", "twrp-only"): [
         "Fire OS is untouched. Hold Volume Up while applying power to boot TWRP.",
         "Hold Volume Down while applying power for fastboot; MUTE + Volume Down + power gives the insecure preloader.",
@@ -3483,6 +3493,19 @@ class RebirthApp:
                 "Tablet is in fastboot. Steps that need adb (unlock and files) "
                 "were already done, so Rebirth marked them complete and "
                 "starts at step %d: %s." % (target + 1, target_step.title)
+            )
+        if option_id == "root" and "root-magisk" in ids:
+            target = ids.index("root-magisk")
+            for step in session.steps[:target]:
+                if not session.is_done(step):
+                    session.mark_done(step)
+            target_step = session.steps[target]
+            if session.is_done(target_step):
+                session.mark_pending(target_step)
+            session.ctx.extra["fastboot"] = detect.find_tool("fastboot") or "fastboot"
+            return (
+                "Tablet is in fastboot. Rebirth marked the file step complete "
+                "and starts at step %d: %s." % (target + 1, target_step.title)
             )
         if option_id == "unlock" and "unlock" in ids:
             target = ids.index("unlock")

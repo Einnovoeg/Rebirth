@@ -357,9 +357,33 @@ def file_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
 
 def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
     """The 11th gen HD 10: the amonet ZIP is local, the rest is fetched."""
-    if option.id not in ("unlock", "lineageos"):
+    if option.id not in ("unlock", "lineageos", "root"):
         return []
     from .methods import amonet_trona as trona_method
+
+    rom_slot = FileSlot(
+        key="rom",
+        label="LineageOS 24.0 for trona",
+        hint=(
+            "Use the same lineage-24-trona build that is installed. Fetched "
+            "from amazon-oss/releases when missing."
+        ),
+        pattern=trona_method.ROM_PATTERN,
+        page=trona_method.LINEAGE_PAGE,
+        auto=True,
+    )
+    magisk_slot = FileSlot(
+        key="magisk",
+        label="Magisk v31.1 APK",
+        hint="Magisk-v31.1.apk from the official GitHub release; it roots LineageOS 24.0.",
+        pattern=trona_method.MAGISK_PATTERN,
+        filter_name="Android package",
+        filter_pattern="*.apk",
+        page=trona_method.MAGISK_PAGE,
+        auto=True,
+    )
+    if option.id == "root":
+        return [rom_slot, magisk_slot]
 
     slots = [
         FileSlot(
@@ -386,14 +410,7 @@ def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
     if option.id != "lineageos":
         return slots
     slots.extend([
-        FileSlot(
-            key="rom",
-            label="LineageOS 24.0 for trona",
-            hint="Newest lineage-24-trona build, fetched from amazon-oss/releases.",
-            pattern=trona_method.ROM_PATTERN,
-            page=trona_method.LINEAGE_PAGE,
-            auto=True,
-        ),
+        rom_slot,
         FileSlot(
             key="recovery",
             label="recovery.img",
@@ -412,16 +429,7 @@ def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
             page=trona_method.GAPPS_PAGE,
             auto=True,
         ),
-        FileSlot(
-            key="magisk",
-            label="Magisk v31.1 APK",
-            hint="Magisk-v31.1.apk from the official GitHub release; it roots LineageOS 24.0.",
-            pattern=trona_method.MAGISK_PATTERN,
-            filter_name="Android package",
-            filter_pattern="*.apk",
-            page=trona_method.MAGISK_PAGE,
-            auto=True,
-        ),
+        magisk_slot,
     ])
     return slots
 
