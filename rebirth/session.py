@@ -34,6 +34,7 @@ from .runner import (
     Stop,
     already_done,
     command_failure,
+    console_command_line,
     prepare_step,
     pretty_command,
 )
@@ -91,12 +92,20 @@ def _run_command(
 ) -> int:
     if console:
         try:
-            child = subprocess.Popen(
-                command,
-                cwd=cwd,
-                shell=isinstance(command, str),
-                creationflags=CREATE_NEW_CONSOLE,
-            )
+            if os.name == "nt":
+                # Never shell=True here: it sets SW_HIDE and the new console
+                # window opens invisible while unlock.bat waits at its prompt.
+                child = subprocess.Popen(
+                    console_command_line(command),
+                    cwd=cwd,
+                    creationflags=CREATE_NEW_CONSOLE,
+                )
+            else:
+                child = subprocess.Popen(
+                    command,
+                    cwd=cwd,
+                    shell=isinstance(command, str),
+                )
         except OSError as error:
             raise Stop(
                 "Could not start the step: %s" % error,

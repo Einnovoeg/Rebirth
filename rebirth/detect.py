@@ -471,6 +471,21 @@ def serials_for(codename: str, found: Optional[List[Detected]] = None) -> List[s
     return serials
 
 
+def _resolve_fastboot_products(found: List[Detected]) -> None:
+    """Fill in the codename of every fastboot device from `getvar product`.
+
+    fastboot reports only a serial in `fastboot devices`; the product string is
+    what tells a trona tablet apart from another fastboot device.
+    """
+    for item in found:
+        if item.kind == "fastboot" and item.serial and not item.device:
+            product = fastboot_product(item.serial)
+            item.product = product or item.product
+            item.device = device_for_product(product)
+            if item.device:
+                item.codename = item.device.codename
+
+
 def tool_serials(codename: str) -> List[str]:
     """A fresh serial check using only adb and fastboot.
 
@@ -479,13 +494,19 @@ def tool_serials(codename: str) -> List[str]:
     descriptor for a device serial.
     """
     found = adb_devices() + fastboot_devices()
-    for item in found:
-        if item.kind == "fastboot" and item.serial and not item.device:
-            product = fastboot_product(item.serial)
-            item.product = product or item.product
-            item.device = device_for_product(product)
-            if item.device:
-                item.codename = item.device.codename
+    _resolve_fastboot_products(found)
+    return serials_for(codename, found)
+
+
+def fastboot_serials(codename: str) -> List[str]:
+    """Serials of matching devices that are in fastboot right now.
+
+    The desktop app uses this to notice that a trona tablet is already sitting
+    in its hacked bootloader, so the adb-only unlock steps do not have to be
+    repeated after the app is started again.
+    """
+    found = fastboot_devices()
+    _resolve_fastboot_products(found)
     return serials_for(codename, found)
 
 

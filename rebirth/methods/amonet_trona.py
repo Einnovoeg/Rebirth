@@ -24,6 +24,7 @@ import glob
 import os
 import re
 import shutil
+import subprocess
 import time
 import zipfile
 from typing import List, Optional
@@ -689,6 +690,66 @@ def _fastboot_tool() -> str:
     return detect.find_tool("fastboot") or "fastboot"
 
 
+def _fastboot_interface_status() -> Optional[str]:
+    """Windows' status for the hacked fastboot interface, or None if absent.
+
+    The amonet bootloader identifies as USB 1949:05e0 (Amazon, class FF /
+    subclass 42 / protocol 03). Windows has no signed driver that matches that
+    interface, so a fresh PC shows it with Status "Error" (problem code 28)
+    and `fastboot devices` stays empty while the tablet screen correctly shows
+    the hacked fastboot. Read the status with PowerShell, because adb is gone
+    in fastboot and no other tool reports the PnP state. Only Windows has this
+    problem; elsewhere the check returns None and the normal wait applies.
+    """
+    if os.name != "nt":
+        return None
+    script = (
+        "$ErrorActionPreference='SilentlyContinue';"
+        "$d=Get-PnpDevice -PresentOnly | "
+        "Where-Object { $_.InstanceId -match 'VID_1949&PID_05E0' } | "
+        "Select-Object -First 1;"
+        "if ($d) { [string]$d.Status }"
+    )
+    try:
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.decode("utf-8", "replace").strip() or None
+
+
+def _fastboot_driver_problem(status: str) -> str:
+    """The message for a fastboot interface Windows cannot use, with the fix."""
+    if status.upper() == "OK":
+        return (
+            "fastboot cannot see the tablet, although Windows has a driver bound "
+            "to its hacked fastboot interface (USB 1949:05e0).\n"
+            "That usually means the driver does not publish Android's interface "
+            "GUID. Install the WinUSB fastboot driver from this folder:\n  %s\n"
+            "Its README explains the one-shot build-and-install.ps1 script (it needs "
+            "makecat.exe and signtool.exe from the Windows SDK). When "
+            "`fastboot devices` lists the tablet, run this step again."
+            % WINDOWS_FASTBOOT
+        )
+    return (
+        "The tablet shows the hacked fastboot screen, but Windows has no working "
+        "driver for its fastboot interface (USB 1949:05e0), so fastboot cannot see "
+        "it. This is a Windows driver problem, not a tablet problem.\n"
+        "Install the WinUSB fastboot driver for Windows from this folder:\n  %s\n"
+        "Its README explains how: build-and-install.ps1 builds, signs and installs "
+        "the driver in one run (accept the Administrator prompt; it needs makecat.exe "
+        "and signtool.exe from the Windows SDK).\n"
+        "When `fastboot devices` lists the tablet, run this step again."
+        % WINDOWS_FASTBOOT
+    )
+
+
 def _fastboot_present(ctx: Context) -> Optional[str]:
     tool = detect.find_tool("fastboot")
     if not tool:
@@ -699,12 +760,29 @@ def _fastboot_present(ctx: Context) -> Optional[str]:
         )
     deadline = time.monotonic() + FASTBOOT_WAIT_SECONDS
     announced = False
+    # Windows can see the hacked fastboot interface while no driver is bound,
+    # so the tablet looks correct on screen and fastboot still lists nothing.
+    # Remember since when the interface is visible: give Windows a few seconds
+    # to finish binding, then explain the driver problem instead of waiting out
+    # the full timeout.
+    driver_state: Optional[str] = None
+    driver_since: Optional[float] = None
     while True:
         _code, out, _err = detect.run([tool, "devices"], timeout=8)
         for line in (out or "").splitlines():
             if line.split()[-1:] == ["fastboot"]:
                 ctx.extra["fastboot"] = tool
                 return None
+        state = _fastboot_interface_status()
+        if state:
+            if driver_state is None:
+                driver_state = state
+                driver_since = time.monotonic()
+            elif driver_since is not None and time.monotonic() - driver_since >= 4:
+                return _fastboot_driver_problem(driver_state)
+        else:
+            driver_state = None
+            driver_since = None
         if time.monotonic() >= deadline:
             break
         if not announced:
@@ -714,11 +792,13 @@ def _fastboot_present(ctx: Context) -> Optional[str]:
             )
             announced = True
         time.sleep(1.5)
+    if driver_state is not None:
+        return _fastboot_driver_problem(driver_state)
     return (
         "fastboot cannot see the tablet after %d seconds.\n"
         "Power it off, then hold VOLUME DOWN only while connecting the power "
-        "cable. On Windows the hacked fastboot interface may need the WinUSB "
-        "driver from the ROM thread:\n  %s\n"
+        "cable. If the tablet screen shows the hacked fastboot, Windows may need "
+        "the WinUSB fastboot driver from the ROM thread:\n  %s\n"
         "Then run this step again." % (FASTBOOT_WAIT_SECONDS, WINDOWS_FASTBOOT)
     )
 
@@ -1134,8 +1214,10 @@ def _lineage_steps(device, ctx: Context) -> List[Step]:
             ),
             source=LINEAGE_THREAD,
             note=(
-                "If fastboot cannot see the tablet on Windows, the ROM thread links "
-                "a WinUSB fastboot build:\n  %s" % WINDOWS_FASTBOOT
+                "The hacked fastboot interface is USB 1949:05e0. Windows has no "
+                "built-in driver for it, so `fastboot devices` can stay empty while "
+                "the tablet screen shows fastboot. Install the WinUSB fastboot "
+                "driver linked from the ROM thread:\n  %s" % WINDOWS_FASTBOOT
             ),
             gate=_fastboot_present,
             command=lambda ctx: _flash_recovery_command(ctx),

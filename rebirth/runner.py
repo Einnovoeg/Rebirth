@@ -126,6 +126,23 @@ def pretty_command(command) -> str:
     return subprocess.list2cmdline([str(part) for part in command])
 
 
+def console_command_line(command):
+    """Build the arguments for a console child that must stay visible.
+
+    On Windows, ``Popen(shell=True)`` sets STARTF_USESHOWWINDOW and SW_HIDE in
+    STARTUPINFO. Together with CREATE_NEW_CONSOLE that creates the new console
+    window hidden: the step looks like it never opened, while the script waits
+    at a prompt nobody can see (unlock.bat on trona did exactly that). Running
+    cmd.exe directly without shell=True avoids the SW_HIDE flag. The command
+    line stays a string so list2cmdline does not escape the quotes cmd.exe
+    needs for paths.
+    """
+    if os.name != "nt" or not isinstance(command, str):
+        return command
+    comspec = os.environ.get("COMSPEC") or "cmd.exe"
+    return '"%s" /d /s /c "%s"' % (comspec, command)
+
+
 def _spawn_detached(command, cwd: Optional[str] = None) -> int:
     """Start a console child in its own window and return without waiting.
 
@@ -136,12 +153,17 @@ def _spawn_detached(command, cwd: Optional[str] = None) -> int:
     result over adb.
     """
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-    kwargs = {"creationflags": flags} if flags else {"start_new_session": True}
     try:
-        if isinstance(command, str):
-            subprocess.Popen(command, cwd=cwd, shell=True, **kwargs)
+        if os.name == "nt":
+            subprocess.Popen(
+                console_command_line(command), cwd=cwd, creationflags=flags
+            )
+        elif isinstance(command, str):
+            subprocess.Popen(
+                command, cwd=cwd, shell=True, start_new_session=True
+            )
         else:
-            subprocess.Popen(command, cwd=cwd, **kwargs)
+            subprocess.Popen(command, cwd=cwd, start_new_session=True)
     except OSError as error:
         raise Stop(
             "Could not start the step: %s" % error,

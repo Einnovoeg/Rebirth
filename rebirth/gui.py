@@ -653,6 +653,18 @@ class RebirthApp:
             font=self.f_small_bold,
         ).pack(anchor="w", pady=(2, 0))
 
+        # Always-visible way back to the first screen. It is in the rail (not a
+        # page footer) so it stays in the same place on every screen, including
+        # the steps screen where Back only moves one step at a time.
+        self.home_btn = self._button(
+            rail,
+            "Home",
+            self._go_home,
+            "ghost",
+            tip="Go back to the main menu. Completed steps and queued devices are kept.",
+        )
+        self.home_btn.pack(fill="x", padx=24, pady=(0, 18))
+
         stages = tk.Frame(rail, bg=RAIL)
         stages.pack(fill="x", padx=24)
         for number, name in enumerate(
@@ -824,6 +836,7 @@ class RebirthApp:
         self.log = None
         self.primary = None
         self.back_btn = None
+        self.skip_btn = None
         self.status_label = None
         self.fetch_label = None
         self.scan_label = None
@@ -2720,8 +2733,19 @@ class RebirthApp:
             ui.open_log(os.path.join(self.assets, "logs", self.device.codename + ".log"))
         except OSError:
             pass
+        try:
+            jump_note = self._fastboot_jump(self.session)
+        except Stop as error:
+            messagebox.showerror("Rebirth", error.message, parent=self.root)
+            return
         self.index = self.session.first_pending()
         self.show_steps()
+        if jump_note:
+            self._log_line(jump_note, "ok")
+            if self.status_label is not None:
+                self.status_label.configure(
+                    text="Tablet is in fastboot: earlier steps skipped.", fg=OK
+                )
 
     # ------------------------------------------------------------------ files
     def _pick_file(self, slot: FileSlot) -> None:
@@ -3054,6 +3078,17 @@ class RebirthApp:
             "ghost",
             tip="Run this step again, for example after fixing the cause.",
         )
+        self.skip_btn = self._button(
+            footer,
+            "Skip step",
+            self._skip_step,
+            "subtle",
+            tip=(
+                "Mark this step as done without running it, for when the "
+                "tablet is already past it."
+            ),
+        )
+        self.skip_btn.pack(side="left", padx=(8, 0))
         self.auto_check = tk.Checkbutton(
             footer,
             text="Auto-advance",
@@ -3154,6 +3189,8 @@ class RebirthApp:
         self.complete_box.grid_remove()
         self.back_btn.configure(state="normal" if self.index > 0 else "disabled")
         self.rerun_btn.pack_forget()
+        if self.skip_btn is not None:
+            self.skip_btn.configure(state="disabled" if done else "normal")
         self.status_label.configure(text="", fg=MUTED, font=self.f_body)
         if done:
             self.rerun_btn.pack(
@@ -3180,6 +3217,31 @@ class RebirthApp:
                 text="Stopping the transfer; the partial file is kept.", fg=WARN
             )
 
+    def _go_home(self) -> None:
+        """Return to the welcome screen, keeping all progress.
+
+        A running step owns the widgets and the device, so refuse while busy
+        instead of tearing the page down under it. The per-device journals and
+        the build queue stay on disk; only the current on-screen run is left
+        behind.
+        """
+        if self.screen == "welcome":
+            return
+        if self.busy:
+            messagebox.showinfo(
+                "Rebirth",
+                "A step is running. Wait for it to finish, then press Home again.",
+                parent=self.root,
+            )
+            return
+        self._pause_auto("")
+        self._cancel_job("_advance_job")
+        ui.close_log()
+        self.queue_mode = False
+        self.queue_transition = False
+        self.session = None
+        self.show_welcome()
+
     def _go_back(self) -> None:
         if self.busy or self.index == 0:
             return
@@ -3201,6 +3263,95 @@ class RebirthApp:
             messagebox.showerror("Rebirth", error.message, parent=self.root)
             return
         self._start_step(step)
+
+    def _skip_step(self) -> None:
+        """Mark the current step done without running it.
+
+        Some steps only exist to move the tablet into a later mode. When the
+        app is started again while the tablet is already in that mode (in
+        fastboot after the unlock, say), the old gate cannot pass and there is
+        no other way past it. Skipping changes nothing on the device; it only
+        records the step as done in this device's journal after the person
+        confirms it.
+        """
+        if self.busy or self.session is None or self.index >= len(self.session.steps):
+            return
+        step = self.session.steps[self.index]
+        if self.session.is_done(step):
+            self._advance()
+            return
+        if self.auto_run:
+            self._pause_auto("Paused for the skipped step.")
+        if not messagebox.askyesno(
+            "Skip this step",
+            "Mark this step as done without running it?\n\n%s\n\n"
+            "Nothing on the tablet changes. Only skip a step when you know "
+            "the tablet is already past it." % step.title,
+            parent=self.root,
+            default="no",
+        ):
+            return
+        try:
+            self.session.mark_done(step)
+        except Stop as error:
+            self._show_error(error.message, error.hint)
+            return
+        self._advance()
+
+    def _fastboot_jump(self, session) -> str:
+        """Jump past steps the tablet has already completed in fastboot.
+
+        A trona tablet only has a usable fastboot after amonet-trona's unlock,
+        so seeing it in fastboot means the adb-based steps (USB debugging,
+        build check, GhostLock, temporary root, unlock) and the downloads are
+        already behind it. After the app is started again those steps would
+        otherwise fail on their gates one by one. Mark them done and land on
+        the step that works in fastboot now: flashing LineageOS recovery.
+
+        For the unlock-only target, the unlock step itself is marked done and
+        the run stops at the TWRP check, which needs TWRP rather than fastboot.
+        """
+        if self.device is None or self.device.codename != "trona":
+            return ""
+        if not session.ctx.journal.identified:
+            # Without the serial there is no trusted journal to update. The
+            # Skip step button still lets the person move past a blocked step.
+            return ""
+        try:
+            in_fastboot = bool(detect.fastboot_serials("trona"))
+        except Exception:  # noqa: BLE001 - a USB probe must not stop the run
+            in_fastboot = False
+        if not in_fastboot:
+            return ""
+        option_id = session.option.id
+        ids = [step.id for step in session.steps]
+        if option_id == "lineageos" and "flash-recovery" in ids:
+            target = ids.index("flash-recovery")
+            for step in session.steps[:target]:
+                if not session.is_done(step):
+                    session.mark_done(step)
+            target_step = session.steps[target]
+            if session.is_done(target_step):
+                # The tablet is in fastboot, so a recovery flashed earlier is
+                # not running now. Make the flash step runnable again.
+                session.mark_pending(target_step)
+            session.ctx.extra["fastboot"] = detect.find_tool("fastboot") or "fastboot"
+            return (
+                "Tablet is in fastboot. Steps that need adb (unlock and files) "
+                "were already done, so Rebirth marked them complete and "
+                "starts at step %d: %s." % (target + 1, target_step.title)
+            )
+        if option_id == "unlock" and "unlock" in ids:
+            target = ids.index("unlock")
+            for step in session.steps[: target + 1]:
+                if not session.is_done(step):
+                    session.mark_done(step)
+            return (
+                "Tablet is in fastboot, so the unlock already happened. The "
+                "earlier steps were marked complete. Reboot to TWRP to finish "
+                "the last check."
+            )
+        return ""
 
     def _step_needs_run(self, step) -> bool:
         return step_needs_run(step)
@@ -3272,6 +3423,8 @@ class RebirthApp:
         self.status_label.configure(font=self.f_body)
         if self.back_btn is not None:
             self.back_btn.configure(state="disabled")
+        if self.skip_btn is not None:
+            self.skip_btn.configure(state="disabled")
         if self.step_chip is not None:
             self.step_chip.configure(text="  RUNNING  ", bg="#332a20", fg=WARN)
         self._set_primary("Working...", None, False)
@@ -3570,6 +3723,8 @@ class RebirthApp:
         self._spinner_stop()
         self._hide_attention()
         self.busy = False
+        if self.skip_btn is not None:
+            self.skip_btn.configure(state="disabled")
         if self.complete_box is not None:
             self.complete_title.configure(text=title)
             self.complete_note.configure(text=note)
@@ -3592,6 +3747,8 @@ class RebirthApp:
         self.busy = False
         if self.queue_mode:
             self._queue_mark_failed(message)
+        if self.skip_btn is not None:
+            self.skip_btn.configure(state="normal")
         self.error_title.configure(text=message)
         self.error_hint.configure(text=hint or "")
         for child in self.error_actions.winfo_children():
