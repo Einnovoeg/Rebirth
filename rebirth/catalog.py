@@ -1071,14 +1071,16 @@ TRONA = Device(
     options=(
         FirmwareOption(
             id="lineageos",
-            name="LineageOS 24.0 (Android 17, beta) + MindTheGapps 17 arm64",
-            tagline="Replace Fire OS with LineageOS 24.0, the optional target on top of the unlock.",
+            name="LineageOS 24.0 (Android 17, beta) + MindTheGapps 17 arm64 + Magisk 31.1 root",
+            tagline="Replace Fire OS with rooted LineageOS 24.0, the optional target on top of the unlock.",
             detail=(
                 "Installs bengris32's unofficial LineageOS 24.0 for trona "
-                "(tag lineage-24-trona-v0.1, published as a beta) through "
-                "LineageOS recovery: fastboot writes recovery.img, then the ROM "
-                "and MindTheGapps 17 arm64 are sideloaded. You get Android 17 "
-                "with a normal launcher, Play Store and the 10.1-inch 1920x1200 "
+                "(published as a beta) through LineageOS recovery: fastboot writes "
+                "recovery.img, then the ROM and MindTheGapps 17 arm64 are sideloaded. "
+                "Rebirth also extracts boot.img from the ROM ZIP, patches it with "
+                "Magisk v31.1 plus the trona skip_initramfs fix, flashes it in "
+                "fastboot, and installs the Magisk app. You get Android 17 with "
+                "root, a normal launcher, Play Store and the 10.1-inch 1920x1200 "
                 "panel. Upstream's known issues: touch may not work on some trona "
                 "panel revisions, the tablet does not charge in recovery, and "
                 "coming from 18.1 needs a data wipe because 24.0 forces "
@@ -1087,12 +1089,15 @@ TRONA = Device(
             risk=(
                 "Erases the tablet and removes Fire OS, Alexa and Amazon's apps. "
                 "It is a beta: expect bugs. Encryption is forced, so keep the ROM "
-                "ZIP and a backup of anything you care about."
+                "ZIP and a backup of anything you care about. Root flashes a "
+                "patched boot image; reflash the original boot.img if it does not "
+                "start."
             ),
             needs=(
                 "lineage-24.0-*-trona.zip",
                 "recovery.img",
                 "MindTheGapps-17.0.0-arm64-*.zip",
+                "Magisk-v31.1.apk",
             ),
             family="Android",
         ),

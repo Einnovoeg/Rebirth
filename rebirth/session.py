@@ -412,6 +412,16 @@ def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
             page=trona_method.GAPPS_PAGE,
             auto=True,
         ),
+        FileSlot(
+            key="magisk",
+            label="Magisk v31.1 APK",
+            hint="Magisk-v31.1.apk from the official GitHub release; it roots LineageOS 24.0.",
+            pattern=trona_method.MAGISK_PATTERN,
+            filter_name="Android package",
+            filter_pattern="*.apk",
+            page=trona_method.MAGISK_PAGE,
+            auto=True,
+        ),
     ])
     return slots
 
@@ -645,6 +655,8 @@ def fetch_slot(
                 "MindTheGapps 17 (arm64)",
                 trona_method.GAPPS_PAGE,
             )
+        elif slot.key == "magisk":
+            asset = trona_method.MAGISK_ASSET
     elif device.codename == "biscuit":
         if slot.key == "pmos_backup":
             asset = _github_asset(

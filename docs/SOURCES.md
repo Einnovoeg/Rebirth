@@ -14,7 +14,7 @@ other people. Support them.
 | LineageOS 18.1 thread | Unofficial Android 11 build for checkers | <https://xdaforums.com/t/rom-unofficial-11-checkers-lineageos-18-1-for-the-amazon-echo-show-5-2019.4763475/> |
 | TWRP device tree | Recovery source | <https://github.com/R0rt1z2/twrp_device_amazon_echo-mt8163> |
 | FTVDB | Fire OS firmware archive | <https://ftvdb.com/echo/firmware/com.amazon.checkers.android.os/> |
-| Magisk | `magiskpolicy` used by boot-root | <https://github.com/topjohnwu/Magisk> |
+| Magisk | `magiskpolicy` used by boot-root; Magisk v31.1 boot image patch for trona LineageOS 24.0 root | <https://github.com/topjohnwu/Magisk> |
 
 Author: **R0rt1z2**. Support: <https://github.com/sponsors/R0rt1z2>,
 <https://ko-fi.com/r0rt1z2>.
@@ -129,7 +129,7 @@ Not shipped in this tool, but relevant if you extend it:
 | R0rt1z2/amonet (mt8696-karat) | The unlock payloads, preloader and fastboot steps | <https://github.com/R0rt1z2/amonet/tree/mt8696-karat> |
 | R0rt1z2/twrp_device_amazon_karat | TWRP device tree for the 2nd gen 4K family | <https://github.com/R0rt1z2/twrp_device_amazon_karat> |
 | Pro-me3us/firestick_firmware | Stock Fire OS images for the Sticks | <https://github.com/Pro-me3us/firestick_firmware> |
-| topjohnwu/Magisk | Persistent root, flashed from TWRP | <https://github.com/topjohnwu/Magisk/releases> |
+| topjohnwu/Magisk | Persistent root: flashed from TWRP (karat) or patched into the boot image (trona LineageOS 24.0, v31.1) | <https://github.com/topjohnwu/Magisk/releases> |
 
 ---
 

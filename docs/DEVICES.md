@@ -423,7 +423,7 @@ the build as `PS7331.4463N`, so Rebirth parses the trailing number.
 
 | id | Result | Erases? |
 |---|---|---|
-| `lineageos` | LineageOS 24.0 (Android 17, beta) + MindTheGapps 17 arm64 | yes |
+| `lineageos` | LineageOS 24.0 (Android 17, beta) + MindTheGapps 17 arm64 + Magisk 31.1 root | yes |
 | `unlock` | Unlock + TWRP, Fire OS and data kept | no |
 | `google-play` | Google Play + certification + debloat | no |
 | `debloat` | Debloat + OTA blocking | no |
@@ -446,9 +446,18 @@ LineageOS 24.0 for trona installs through **LineageOS recovery**, not TWRP:
    Press **Volume Down** once to select **Yes**, then press **Power**. That is
    expected.
 6. Reboot and wait. First boot is slow.
+7. Root with **Magisk v31.1**: power off, hold **VOLUME DOWN**, connect USB to
+   reach hacked fastboot, then run **Root LineageOS 24.0 with Magisk 31.1**.
+   Rebirth extracts `boot.img` from the LineageOS ZIP, patches it with Magisk
+   and the trona fix (`skip_initramfs` -> `skip_initramfz` inside `magiskinit`),
+   flashes `boot`, and reboots. If LineageOS does not start, flash the original
+   `boot.img` from the LineageOS ZIP in fastboot to undo root.
+8. In LineageOS enable **Developer options > USB debugging**, then run **Install
+   the Magisk app** so Rebirth installs `Magisk-v31.1.apk`.
 
-This full path has been run on a real Fire HD 10 (11th gen) and Windows PC:
-unlock, patched recovery, ROM and MindTheGapps sideload, and first boot.
+Steps 1-6 have been run on a real Fire HD 10 (11th gen) and Windows PC: unlock,
+patched recovery, ROM and MindTheGapps sideload, and first boot. The Magisk root
+step follows the XDA-verified trona fix.
 
 Known issues from the thread: many trona panel revisions exist, so touch may not
 work on some units; **the tablet does not charge in recovery or fastboot**; and

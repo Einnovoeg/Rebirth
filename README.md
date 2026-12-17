@@ -57,7 +57,7 @@ any damage that this app, or the tools it runs, may cause.**
 | Echo Dot (3rd Generation), 2018 | `donut` | D9N29T | micro-USB, back port | kamakiri-donut via `firebreak` | Supported |
 | Kindle e-readers | `kindle` | many | USB drive | One of eight software jailbreaks, routed by firmware | Supported, 5.6.1.1 to 5.20.3 with per-method gaps |
 | Fire tablets, Fire OS 6/7/8 | `firetablet` | Fire 7 / HD 8 / HD 10 | USB adb | Google Play + certification + debloat, no root | Supported, reversible; Fire OS 6 is a legacy Play path |
-| Fire HD 10 / HD 10 Plus (11th gen), 2021 | `trona` | KFTRWI / KFTRPWI | USB-C, adb | GhostLock + amonet-trona `unlock.bat`; LineageOS 24.0 optional | Supported; Windows unlock and LineageOS 24.0 + MindTheGapps verified on hardware |
+| Fire HD 10 / HD 10 Plus (11th gen), 2021 | `trona` | KFTRWI / KFTRPWI | USB-C, adb | GhostLock + amonet-trona `unlock.bat`; rooted LineageOS 24.0 optional | Supported; Windows unlock and LineageOS 24.0 + MindTheGapps verified on hardware; Magisk root included |
 | Fire TV Stick 4K / 4K Max / 4K Plus (2nd gen), 2023 | `karat` | AFTKRT / AFTKM / AFTMA08C15 | USB, adb | GhostLock + amonet-karat `unlock.bat`; TWRP; Magisk root | Supported; Windows; 8.1.8.6 and newer are patched |
 | Fire TV Stick / Fire TV | `firetv` | many | adb over Wi-Fi | Debloat + OTA blocking, no root | Supported, reversible |
 
@@ -235,7 +235,7 @@ save and checks its name and layout instead.
 | WinterBreak2, Nosebleed, SpringBreak, AdBreak releases | GitHub releases / kindlemodding.org | fetched by the branch that needs them; SpringBreak and AdBreak stay in the workspace |
 | GhostLock `ghostlock-karat` ZIP | Not downloaded: XDA attachment with no published hash | file name must say ghostlock and karat, and `bin/preload` must be inside |
 | amonet-karat ZIP | Not downloaded: XDA attachment with no published hash | file name must say amonet and karat, and `unlock.bat` must be inside |
-| Magisk | `topjohnwu/Magisk` releases | GitHub release asset; pushed to TWRP as `/tmp/magisk.zip` |
+| Magisk | `topjohnwu/Magisk` releases | GitHub release asset; SHA-256 pinned to v31.1 for trona, pushed to TWRP as `/tmp/magisk.zip` for karat |
 | SpiderCat book | `kindlemodding.org/spidercat/spidercat.azw3` | copied into the Kindle's `documents` folder |
 | Fire-Tools bundle (Google APKs) | `mrhaydendp/Fire-Tools` releases | GitHub release asset; the Google APKs are installed from it, not repackaged |
 | Fire OS 6 Google pair | Google Account Manager 7.1.2 and Services Framework 7.1.2 from APKMirror | SHA-256 pinned to the exact tested releases; local file or Fire Toolbox copy accepted if it matches |
@@ -431,7 +431,14 @@ browser.
    once to select **Yes**, then press **Power** (Error 21 means **No** was
    selected). It is a beta: touch may not work on some panel revisions, and the
    tablet does not charge in recovery, so start above 50%.
-8. **Restarting in fastboot:** if you start the desktop app again while the
+8. **Root with Magisk 31.1:** power the tablet off, hold **VOLUME DOWN**, and
+   connect USB to reach hacked fastboot. Rebirth extracts `boot.img` from the
+   LineageOS ZIP, patches it with Magisk v31.1 and the trona `skip_initramfs`
+   fix, flashes the boot partition, and reboots into LineageOS. Then enable
+   **Developer options > USB debugging** in LineageOS and run the **Install the
+   Magisk app** step. If LineageOS does not start after rooting, enter fastboot
+   again and flash the stock `boot.img` from the LineageOS ZIP to undo root.
+9. **Restarting in fastboot:** if you start the desktop app again while the
    tablet shows the hacked fastboot screen, Rebirth sees it over fastboot and
    skips the adb steps that are already done. On the LineageOS target it starts
    at **flash-recovery**; on the unlock-only target it marks the unlock as done
@@ -698,7 +705,9 @@ a plan with a device you care about.
   prove that a given device and firmware accept the writes. The trona
   LineageOS 24.0 path has been run on a real Fire HD 10 (11th gen) and Windows
   PC: unlock, patched recovery, ROM and MindTheGapps sideload, and first boot.
-  Other device plans still need hardware tests.
+  The Magisk 31.1 root step follows the XDA-verified trona fix and needs its
+  own hardware test before release notes call it verified. Other device plans
+  still need hardware tests.
 * **The Fire TV Stick 4K restore point is new and untested on a Stick.** The
   `karat-backup` step pulls `boot`, `system` and `vendor` and writes them back
   with `dd`. The boot image route comes from the post-unlock thread, which

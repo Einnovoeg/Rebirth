@@ -514,6 +514,27 @@ If the tablet was flashed by an older Rebirth, do this once:
 If Windows reports a USB device it cannot use, run `rebirth doctor drivers
 --install`, reconnect the cable, and run the step again.
 
+### LineageOS does not start after the Magisk root step
+
+Enter hacked fastboot again: power the tablet off, hold **VOLUME DOWN**, and
+connect the USB cable. Flash the original `boot.img` from inside the LineageOS
+ZIP to undo root:
+
+```
+fastboot flash boot boot.img
+fastboot reboot
+```
+
+If you still have the ROM ZIP on the PC, Rebirth can rebuild the rooted image
+from it. Check that the ZIP is the same `lineage-24.0-*-trona.zip` build that
+was installed, and that the Magisk APK is the official v31.1 release.
+
+### Magisk is installed but adb shell su is denied
+
+In the Magisk app open **Settings > Superuser** and turn on **Show system
+apps**. The shell request then appears in the **Superuser** tab; approve it.
+Magisk app v31.1 hides adb/shell requests by default.
+
 ### GApps sideload stops with signature verification failed, Error 21
 
 MindTheGapps is not signed with the LineageOS key, so recovery asks:

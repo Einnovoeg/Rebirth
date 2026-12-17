@@ -15,7 +15,9 @@ run the unlock without uid 0.
 
 LineageOS 24.0 is the optional target. It installs through LineageOS recovery
 rather than TWRP: fastboot writes recovery.img, then the ROM and MindTheGapps
-are sideloaded.
+are sideloaded. Root is included too: Rebirth extracts boot.img from the ROM
+ZIP, patches it with Magisk v31.1 plus the trona skip_initramfs fix, flashes it
+in fastboot, and installs the Magisk app.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from typing import List, Optional
 
 from .. import detect, downloads, drivers, guides, ui
 from ..catalog import FirmwareOption, firmware_verdict
+from ..magisk_boot import patch_boot_image
 from ..runner import Context, Step, Stop
 
 UNLOCK_PAGE = (
@@ -68,6 +71,12 @@ RECOVERY_ASSET = "recovery.img"
 # later run would pick it up instead of the downloaded recovery.img.
 SIDELOAD_RECOVERY_NAME = "trona-recovery-sideload.img"
 GAPPS_PATTERN = "MindTheGapps-17.0.0-arm64-*.zip"
+MAGISK_PATTERN = "Magisk-v31.1.apk"
+MAGISK_PAGE = "https://github.com/topjohnwu/Magisk/releases/tag/v31.1"
+MAGISK_SHA256 = "89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7"
+# The rooted boot image is written here before fastboot flashes it. It is not
+# a recovery*.img name, so the recovery downloader never mistakes it for stock.
+ROOT_BOOT_NAME = "trona-boot-magisk.img"
 
 FASTBOOT_WAIT_SECONDS = 20
 
@@ -99,6 +108,20 @@ AMONET_ASSET = downloads.Asset(
             "Internet Archive (v1.2.0)",
             AMONET_SHA256,
         ),
+    ],
+)
+
+MAGISK_ASSET = downloads.Asset(
+    filename="Magisk-v31.1.apk",
+    label="Magisk v31.1",
+    page=MAGISK_PAGE,
+    sources=[
+        downloads.Source(
+            "https://github.com/topjohnwu/Magisk/releases/download/v31.1/"
+            "Magisk-v31.1.apk",
+            "GitHub release",
+            MAGISK_SHA256,
+        )
     ],
 )
 
@@ -411,6 +434,33 @@ def _fetch_github(
     return downloads.download(asset, ctx.path(asset.filename), cancel=ctx.cancel)
 
 
+def _find_magisk(ctx: Context) -> str:
+    """Return the local Magisk v31.1 APK, downloading the pinned release."""
+    explicit = ctx.extra.get("magisk")
+    if explicit:
+        path = os.path.abspath(os.path.expanduser(explicit))
+        if os.path.isfile(path):
+            return path
+        raise Stop(
+            "Magisk APK not found: %s" % path,
+            "Download Magisk v31.1 from %s and save it in %s, or pass it "
+            "through the Magisk file slot." % (MAGISK_PAGE, ctx.workdir),
+        )
+    for root in (ctx.workdir, os.path.join(os.path.expanduser("~"), "Downloads")):
+        matches = sorted(glob.glob(os.path.join(root, MAGISK_PATTERN)))
+        if matches:
+            ctx.extra["magisk"] = matches[0]
+            ui.ok("Magisk v31.1 is already here: %s" % os.path.basename(matches[0]))
+            return matches[0]
+    if ctx.dry_run:
+        return ctx.path(MAGISK_ASSET.filename)
+    path = downloads.download(
+        MAGISK_ASSET, ctx.path(MAGISK_ASSET.filename), cancel=ctx.cancel
+    )
+    ctx.extra["magisk"] = path
+    return path
+
+
 def ensure_rom_files(ctx: Context) -> None:
     _fetch_github(
         ctx,
@@ -443,6 +493,7 @@ def ensure_rom_files(ctx: Context) -> None:
         "MindTheGapps 17 (arm64)",
         GAPPS_PAGE,
     )
+    _find_magisk(ctx)
 
 
 def _adb_public_key() -> bytes:
@@ -680,6 +731,58 @@ def prepare_recovery_image(ctx: Context) -> None:
         "Prepared recovery for this PC's ADB: %s"
         % os.path.basename(destination)
     )
+
+
+def prepare_magisk_boot(ctx: Context) -> None:
+    """Build the Magisk-rooted boot.img from the LineageOS ZIP.
+
+    The stock boot image comes from inside the ROM ZIP so it always matches the
+    installed build. Magisk's arm64 payloads come from the pinned v31.1 APK,
+    and the patcher applies the trona skip_initramfs -> skip_initramfz fix.
+    """
+    rom = _find_rom(
+        ctx, "rom", ROM_PATTERN, "The LineageOS ZIP", LINEAGE_THREAD
+    )
+    try:
+        with zipfile.ZipFile(rom) as archive:
+            boot = archive.read("boot.img")
+    except (OSError, KeyError, zipfile.BadZipFile) as error:
+        raise Stop(
+            "Could not read boot.img from the LineageOS ZIP: %s" % error,
+            "Use the original lineage-24.0-*-trona.zip from the ROM thread.",
+        )
+    apk = _find_magisk(ctx)
+    try:
+        rooted = patch_boot_image(boot, apk)
+    except (OSError, ValueError) as error:
+        raise Stop(
+            "Could not build the Magisk boot image: %s" % error,
+            "Make sure the ROM ZIP is the trona LineageOS 24.0 build and the "
+            "APK is the official Magisk v31.1 release.",
+        )
+    destination = ctx.path(ROOT_BOOT_NAME)
+    temporary = destination + ".part"
+    with open(temporary, "wb") as handle:
+        handle.write(rooted)
+    os.replace(temporary, destination)
+    ctx.extra["boot_flash"] = destination
+    ui.ok(
+        "Prepared Magisk v31.1 boot image (with trona init fix): %s"
+        % os.path.basename(destination)
+    )
+
+
+def _flash_boot_command(ctx: Context) -> str:
+    """Flash the prepared rooted boot image from the hacked fastboot."""
+    tool = _fastboot_tool()
+    boot = ctx.extra.get("boot_flash") or ctx.path(ROOT_BOOT_NAME)
+    if not os.path.isfile(boot):
+        raise Stop(
+            "The Magisk boot image is not prepared.",
+            "Run this step again so Rebirth builds it from the LineageOS ZIP "
+            "and the Magisk APK.",
+        )
+    return '"%s" flash boot "%s" && "%s" reboot' % (tool, boot, tool)
 
 
 # --------------------------------------------------------------------------- checks
@@ -925,6 +1028,47 @@ def _adb_ready(ctx: Context) -> Optional[str]:
         "adb cannot see the tablet.\n"
         "Leave it booted, connect the USB cable and accept the RSA prompt, then "
         "run this step again."
+    )
+
+
+def _lineage_adb_ready(ctx: Context) -> Optional[str]:
+    """Check adb sees the tablet booted in LineageOS (for adb install)."""
+    if ctx.dry_run:
+        return None
+    adb = detect.find_tool("adb")
+    if not adb:
+        return (
+            "adb is not installed.\n"
+            "Install Android platform-tools (`winget install Google.PlatformTools`) "
+            "or run `rebirth doctor drivers --install`, then run this step again."
+        )
+    entries = _adb_entries()
+    if ctx.serial:
+        ready = any(
+            serial == ctx.serial and state == "device" for serial, state in entries
+        )
+        if ready:
+            return None
+    elif any(state == "device" for _serial, state in entries):
+        return None
+    states = {state for _serial, state in entries}
+    if "unauthorized" in states:
+        return (
+            "The tablet sees the PC, but the USB debugging prompt is not "
+            "accepted.\nUnlock LineageOS, tap Allow on 'Allow USB debugging?' and "
+            "tick 'Always allow from this computer', then run this step again."
+        )
+    if states & {"recovery", "sideload"}:
+        return (
+            "The tablet is in recovery, not in LineageOS.\nChoose Reboot system "
+            "now on the tablet, wait for LineageOS to start, then run this step again."
+        )
+    return (
+        "adb cannot see the tablet booted in LineageOS.\n"
+        "Finish the first-start setup, then open Settings > About tablet and tap "
+        "Build number seven times. Open Settings > System > Developer options, "
+        "turn on USB debugging, connect the USB cable, and tap Allow on the "
+        "tablet. Then run this step again."
     )
 
 
@@ -1192,6 +1336,16 @@ def _unlock_command(ctx: Context):
     if os.name == "nt":
         return 'cd /d "%s" && unlock.bat' % root
     return 'cd "%s" && sudo ./unlock.sh' % root
+
+
+def _install_magisk_app_command(ctx: Context) -> str:
+    """Install or update the Magisk app on the booted tablet over adb."""
+    adb = detect.find_tool("adb") or "adb"
+    apk = _find_magisk(ctx)
+    prefix = '"%s"' % adb
+    if ctx.serial:
+        prefix += " -s %s" % ctx.serial
+    return '%s install -r "%s"' % (prefix, apk)
 
 
 def _sideload_command(ctx: Context, key: str):
@@ -1480,20 +1634,21 @@ def _lineage_steps(device, ctx: Context) -> List[Step]:
         ),
         Step(
             id="rom-files",
-            title="Download LineageOS 24.0, recovery.img and MindTheGapps",
-            what="Fetch the ROM, the LineageOS recovery image, and GApps from their releases.",
+            title="Download LineageOS 24.0, recovery.img, MindTheGapps and Magisk",
+            what="Fetch the ROM, recovery, GApps and Magisk from their releases.",
             why=(
                 "LineageOS 24.0 for trona is a beta published in "
-                "amazon-oss/releases as lineage-24-trona-v0.1. It installs through "
-                "LineageOS recovery, not TWRP, so recovery.img is needed as well as "
-                "the ROM. MindTheGapps 17 is the arm64 package for Android 17."
+                "amazon-oss/releases. It installs through LineageOS recovery, not "
+                "TWRP, so recovery.img is needed as well as the ROM. MindTheGapps 17 "
+                "is the arm64 package for Android 17, and Magisk v31.1 patches the "
+                "boot image for root."
             ),
             do=(
                 "Nothing. Rebirth picks the newest lineage-24-trona build and "
-                "downloads all three. Pass --rom, --recovery or --gapps to use files "
-                "you already have."
+                "downloads all four files. Pass --rom, --recovery or --gapps to use "
+                "files you already have; a local Magisk-v31.1.apk is used too."
             ),
-            expect="The ROM ZIP, recovery.img and the GApps ZIP are in the workspace.",
+            expect="The ROM ZIP, recovery.img, GApps ZIP and Magisk APK are in the workspace.",
             risk="None. Nothing is flashed yet.",
             source=LINEAGE_PAGE,
             prepare=ensure_rom_files,
@@ -1622,6 +1777,62 @@ def _lineage_steps(device, ctx: Context) -> List[Step]:
             source=LINEAGE_THREAD,
             allow_fail=True,
             command=lambda ctx: _adb_command(ctx, "reboot"),
+        ),
+        Step(
+            id="root-magisk",
+            title="Root LineageOS 24.0 with Magisk 31.1",
+            what="Flash a Magisk-patched boot image so LineageOS starts with root.",
+            why=(
+                "Rebirth takes the stock boot.img from the LineageOS ZIP, adds "
+                "Magisk v31.1, and applies the trona fix from the ROM thread: "
+                "rename the single skip_initramfs string inside magiskinit to "
+                "skip_initramfz. Without that fix trona's bootloader sends Magisk "
+                "down the legacy path and Android 17 panics."
+            ),
+            do=(
+                "If the tablet is still starting LineageOS, wait for it to finish "
+                "first. Then power it off, hold VOLUME DOWN, and connect the USB "
+                "cable to reach hacked fastboot. Press Run step. Rebirth builds the "
+                "rooted boot image on this PC, flashes the boot partition, and "
+                "reboots into LineageOS."
+            ),
+            expect="fastboot reports OKAY for boot, then LineageOS starts with Magisk root active.",
+            risk=(
+                "Medium. Only the boot partition is written. If LineageOS does not "
+                "start, enter hacked fastboot again and flash the original boot.img "
+                "from the LineageOS ZIP to undo root."
+            ),
+            source=LINEAGE_THREAD,
+            note=(
+                "The rooted image is %s in the workspace. The stock boot.img stays "
+                "inside the LineageOS ZIP, so the same step can rebuild the image "
+                "on any PC with no PC key or prebuilt file." % ROOT_BOOT_NAME
+            ),
+            gate=_fastboot_present,
+            prepare=prepare_magisk_boot,
+            command=lambda ctx: _flash_boot_command(ctx),
+            destructive=True,
+        ),
+        Step(
+            id="magisk-app",
+            title="Install the Magisk app",
+            what="Install Magisk Manager so you can manage root and approve superuser requests.",
+            why=(
+                "The rooted boot image runs Magisk. The Magisk app adds the "
+                "Superuser tab, modules and updates, and shows whether root is active."
+            ),
+            do=(
+                "Let LineageOS finish starting. On the tablet open Settings > About "
+                "tablet and tap Build number seven times. Open Settings > System > "
+                "Developer options, turn on USB debugging, connect the USB cable, "
+                "and tap Allow on the tablet. Then press Run step. If Magisk is "
+                "already installed, this updates it."
+            ),
+            expect="Magisk v31.1 opens on the tablet and shows root is installed.",
+            risk="None. Installs one app over adb.",
+            source=MAGISK_PAGE,
+            gate=_lineage_adb_ready,
+            command=lambda ctx: _install_magisk_app_command(ctx),
         ),
     ]
 
