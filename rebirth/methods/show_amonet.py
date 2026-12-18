@@ -37,6 +37,7 @@ from typing import List, Optional
 from .. import detect, downloads, drivers, guides, modes, ui
 from ..catalog import FirmwareOption, firmware_verdict
 from ..runner import Context, Step, Stop
+from . import magisk
 
 LINEAGE_PAGE = "https://github.com/amazon-oss/releases/releases"
 GAPPS_PAGE = "https://github.com/MindTheGapps/11.0.0-arm/releases"
@@ -886,6 +887,7 @@ def steps(device, option: FirmwareOption, ctx: Context) -> List[Step]:
                     command=lambda ctx: _twrp_install_command(ctx, "gapps"),
                     destructive=True,
                 ),
+                magisk.magisk_flash_step("LineageOS 18.1"),
                 Step(
                     id="rom-reboot",
                     title="Reboot into LineageOS",
@@ -897,8 +899,20 @@ def steps(device, option: FirmwareOption, ctx: Context) -> List[Step]:
                     source=profile.lineage_page,
                     command=lambda ctx: [detect.find_tool("adb") or "adb", "reboot"],
                 ),
+                magisk.magisk_app_step(),
+                magisk.magisk_verify_step(),
             ]
         )
+
+    elif option.id == "root":
+        # Root-only target for a Show that already runs LineageOS 18.1. TWRP is
+        # in recovery from the unlock, so only Magisk is flashed.
+        return [
+            magisk.magisk_flash_step("LineageOS 18.1"),
+            magisk.magisk_reboot_step(),
+            magisk.magisk_app_step(),
+            magisk.magisk_verify_step(),
+        ]
 
     elif option.id == "restore-stock":
         common.extend(

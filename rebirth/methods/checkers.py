@@ -28,6 +28,7 @@ from typing import List, Optional
 from .. import detect, downloads, drivers, guides, modes, restorepoint, ui
 from ..catalog import CHECKERS, FirmwareOption, firmware_verdict
 from ..runner import Context, Step, Stop
+from . import magisk
 
 AMONET_ZIP = "amonet-checkers-v2.0.2.zip"
 AMONET_PATTERN = "amonet-checkers-v*.zip"
@@ -957,6 +958,7 @@ def steps(option: FirmwareOption, ctx: Context) -> List[Step]:
                     command=lambda ctx: _twrp_install_command(ctx, "gapps"),
                     destructive=True,
                 ),
+                magisk.magisk_flash_step("LineageOS 18.1"),
                 Step(
                     id="rom-reboot",
                     title="Reboot into LineageOS",
@@ -968,8 +970,20 @@ def steps(option: FirmwareOption, ctx: Context) -> List[Step]:
                     source=LINEAGE_THREAD,
                     command=lambda ctx: [detect.find_tool("adb") or "adb", "reboot"],
                 ),
+                magisk.magisk_app_step(),
+                magisk.magisk_verify_step(),
             ]
         )
+
+    elif option.id == "root":
+        # Root-only target for a Show that already runs LineageOS 18.1. It uses
+        # TWRP, which the unlock installed in recovery, so no ROM ZIP is needed.
+        return [
+            magisk.magisk_flash_step("LineageOS 18.1"),
+            magisk.magisk_reboot_step(),
+            magisk.magisk_app_step(),
+            magisk.magisk_verify_step(),
+        ]
 
     elif option.id == "restore-stock":
         common.extend(

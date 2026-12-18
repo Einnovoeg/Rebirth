@@ -16,7 +16,7 @@ from typing import List, Optional
 from .. import detect, drivers, guides, modes
 from ..catalog import Device, FirmwareOption
 from ..runner import Context, Step, Stop
-from . import biscuit
+from . import biscuit, magisk
 
 FIREBREAK = biscuit.FIREBREAK
 
@@ -232,4 +232,6 @@ def steps(device: Device, option: FirmwareOption, ctx: Context) -> List[Step]:
                 confirm="Erase the device and return it to stock?",
             ),
         )
+    if option.id == "magisk":
+        sequence.extend(biscuit._magisk_steps())
     return sequence

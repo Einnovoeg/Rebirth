@@ -24,6 +24,7 @@ from typing import Dict, List, Optional
 from .. import detect, downloads, drivers, guides, modes, preflight, ui
 from ..catalog import BISCUIT, FirmwareOption
 from ..runner import Context, Step, Stop
+from . import magisk
 
 XDA_THREAD = (
     "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/"
@@ -828,6 +829,9 @@ def _fireos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
         ),
     ]
 
+    if option.id == "magisk":
+        sequence.extend(_magisk_steps())
+
     if option.id == "stock":
         # The confirmation has to come before the write, not after it.
         position = next(index for index, item in enumerate(sequence) if item.id == "unlock")
@@ -847,6 +851,41 @@ def _fireos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
         )
 
     return sequence
+
+
+def _magisk_steps() -> List[Step]:
+    """Reboot to TWRP, flash Magisk, reboot, install the app, verify su."""
+    def twrp_command(ctx: Context):
+        command = _firebreak_command("twrp")
+        if command is None:
+            return magisk.twrp_command_fallback(ctx)
+        return command
+
+    return [
+        Step(
+            id="magisk-twrp",
+            title="Boot the Dot into TWRP",
+            what="Restart the unlocked Dot into its recovery so Magisk can be flashed.",
+            why=(
+                "Magisk installs by patching the boot image from recovery. The "
+                "Dot already has TWRP from the unlock; firebreak can boot it "
+                "without guessing the button."
+            ),
+            do=(
+                "Nothing. Rebirth asks firebreak to reboot the Dot into TWRP. If "
+                "firebreak is not installed, unplug the Dot, hold VOLUME UP, plug "
+                "the micro-USB cable back in and let go when the ring turns white."
+            ),
+            expect="`adb devices` lists the Dot as `recovery` and the ring is white.",
+            risk="None. This only reboots into recovery.",
+            source=FIREBREAK,
+            command=twrp_command,
+        ),
+        magisk.magisk_flash_step("Fire OS 6"),
+        magisk.magisk_reboot_step(),
+        magisk.magisk_app_step(),
+        magisk.magisk_verify_step(),
+    ]
 
 
 def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:

@@ -118,21 +118,22 @@ def step_needs_run(step) -> bool:
 
 
 def auto_action(step, done: bool) -> str:
-    """What unattended mode should do with this step.
+    """What automatic mode should do with this step.
 
-    advance: already done, just move on. read: a page with nothing to run.
-    run: safe to start. manual/confirm/console: stop and ask the person.
+    advance: already done, just move on. read: a page with nothing to run, so
+    skip it without a click. run: start it by itself (downloads, commands,
+    console scripts and confirmed flashes all count once auto mode is on).
+    manual: the step needs work on the device first, so stop and explain.
     """
     if done:
         return "advance"
-    if getattr(step, "manual", False):
-        return "manual"
-    if step.confirm:
-        return "confirm"
-    if step.console:
-        return "console"
+    # Advice-only steps ("keep it off Wi-Fi", "read the modes table") have no
+    # command, prepare or gate. Skip them even if they were marked manual: the
+    # next real step carries the same instructions in its gate text.
     if step.command is None and step.prepare is None and step.gate is None:
         return "read"
+    if getattr(step, "manual", False):
+        return "manual"
     return "run"
 
 NEXT_STEPS = {
@@ -2506,7 +2507,14 @@ class RebirthApp:
         workspace = self._button(left, "Open folder", self._open_workspace, "subtle")
         workspace.pack(side="left", padx=(8, 0))
 
-        self.primary = self._button(right, "Begin unlock", self._begin, "primary")
+        self.primary = self._button(
+            right,
+            "Start",
+            self._begin,
+            "primary",
+            tip="Start this plan. It runs everything that needs no action from you, "
+            "and stops only when the device needs you.",
+        )
         self.primary.pack(side="right")
         self._refresh_begin()
         self._update_rail()
@@ -2551,7 +2559,7 @@ class RebirthApp:
         ):
             blocked = self._firmware_verdict()[0] == "blocked"
         enabled = not missing and not blocked and not ambiguous
-        label = "Begin device" if self.queue_mode else "Begin unlock"
+        label = "Start device" if self.queue_mode else "Start"
         if ambiguous:
             label = "Unplug the extra Echo"
         elif blocked:
@@ -2819,6 +2827,15 @@ class RebirthApp:
                 self.status_label.configure(
                     text="Tablet is in fastboot: earlier steps skipped.", fg=OK
                 )
+        # One click starts the whole plan. Safe steps, downloads and console
+        # scripts run by themselves; the run stops only at a real device
+        # action (a button hold, a recovery menu, a gate that needs the mode).
+        if self.session is not None and self.index < len(self.session.steps):
+            self._resume_auto = False
+            self.auto_run = True
+            self._update_auto_buttons()
+            self._cancel_job("_auto_job")
+            self._auto_job = self.root.after(250, self._auto_step)
 
     # ------------------------------------------------------------------ files
     def _pick_file(self, slot: FileSlot) -> None:
@@ -3583,6 +3600,11 @@ class RebirthApp:
         self._cancel_job("_advance_job")
         self.busy = True
         self.cancel_event.clear()
+        # In automatic mode the person already chose the whole plan, so step
+        # confirmations are answered by that choice. A gate that needs a real
+        # answer still asks through the normal prompt.
+        if self.session is not None:
+            self.session.ctx.assume_yes = bool(self.auto_run)
         self._hide_error()
         self._hide_attention()
         self.complete_box.grid_remove()
@@ -3703,6 +3725,8 @@ class RebirthApp:
     def _pause_auto(self, note: str = "") -> None:
         self.auto_run = False
         self._resume_auto = False
+        if self.session is not None:
+            self.session.ctx.assume_yes = False
         self._cancel_job("_auto_job")
         self._update_auto_buttons()
         if note and self.status_label is not None:
@@ -3737,28 +3761,19 @@ class RebirthApp:
             self._schedule_advance(200)
         elif action == "manual":
             self._needs_you(
-                "This step needs something done on the device itself. Read it, "
-                "do it, then press Next. Unattended mode waits here."
-            )
-        elif action == "confirm":
-            self._needs_you(
-                "This step writes to the device, so it asks for confirmation "
-                "first. Press Run step when you are ready; unattended mode "
-                "never answers that question for you."
-            )
-        elif action == "console":
-            self._needs_you(
-                "This step opens its own console window and may ask a question "
-                "there. Press Run step to open it."
+                "This step needs something done on the device itself. Do it, "
+                "then press Run step to continue automatically."
             )
         else:
             self._start_step(step)
 
     def _needs_you(self, note: str, title: str = "YOUR TURN") -> None:
-        # An unattended run that stopped only because a person is needed gets
+        # An automatic run that stopped only because a person is needed gets
         # to carry on by itself once that person has done the thing.
         self._resume_auto = bool(self.auto_run)
         self.auto_run = False
+        if self.session is not None:
+            self.session.ctx.assume_yes = False
         self._cancel_job("_auto_job")
         self._update_auto_buttons()
         self._spinner_stop()
@@ -3915,8 +3930,13 @@ class RebirthApp:
 
     def _show_error(self, message: str, hint: str) -> None:
         self._spinner_stop()
+        # Remember that automatic mode was on. When the person fixes the cause
+        # (puts the device in the right mode, connects the cable) and presses
+        # Retry, the run carries on by itself after that step succeeds.
+        self._resume_auto = bool(self.auto_run)
         self.auto_run = False
-        self._resume_auto = False
+        if self.session is not None:
+            self.session.ctx.assume_yes = False
         self._update_auto_buttons()
         self.busy = False
         if self.queue_mode:

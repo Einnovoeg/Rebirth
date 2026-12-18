@@ -291,15 +291,36 @@ class FileSlot:
     auto: bool = False        # Rebirth downloads it in the step that needs it
 
 
+def _magisk_slot() -> FileSlot:
+    """The one file a Magisk root target needs: the pinned v31.1 APK."""
+    from .methods import magisk as magisk_method
+
+    return FileSlot(
+        key="magisk",
+        label="Magisk v31.1 APK",
+        hint="Magisk-v31.1.apk from the official GitHub release; it roots the device.",
+        pattern=magisk_method.MAGISK_PATTERN,
+        filter_name="Android package",
+        filter_pattern="*.apk",
+        page=magisk_method.MAGISK_PAGE,
+        auto=True,
+    )
+
+
 def file_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
     if device.codename == "biscuit":
         return _biscuit_slots(option)
+    if device.codename in ("radar", "donut"):
+        return [_magisk_slot()] if option.id == "magisk" else []
     if device.codename in ("crown", "cronos"):
         return _show_slots(device, option)
     if device.codename == "trona":
         return _trona_slots(option)
     if device.codename != "checkers":
         return []
+    if option.id == "root":
+        # Root-only on LineageOS needs Magisk and nothing else.
+        return [_magisk_slot()]
     slots = [
         FileSlot(
             key="amonet",
@@ -342,6 +363,7 @@ def file_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
                 auto=True,
             )
         )
+        slots.append(_magisk_slot())
     elif option.id == "restore-stock":
         slots.append(
             FileSlot(
@@ -436,6 +458,9 @@ def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
 
 def _show_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
     """crown and cronos: the amonet ZIP is local, the rest is fetched."""
+    if option.id == "root":
+        # Root-only on an existing LineageOS install needs only Magisk.
+        return [_magisk_slot()]
     profile = profile_for(device.codename)
     slots = [
         FileSlot(
@@ -471,6 +496,7 @@ def _show_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
                 auto=True,
             )
         )
+        slots.append(_magisk_slot())
     elif option.id == "restore-stock":
         slots.append(
             FileSlot(
@@ -489,7 +515,9 @@ PMOS_PAGE = "https://github.com/liamtw22/pmaports-biscuit/releases"
 
 
 def _biscuit_slots(option: FirmwareOption) -> List[FileSlot]:
-    """Third-party OS files. Fire OS targets need none."""
+    """Third-party OS files. Plain Fire OS targets need none."""
+    if option.id == "magisk":
+        return [_magisk_slot()]
     if option.id == "postmarketos":
         return [
             FileSlot(
@@ -588,9 +616,12 @@ def fetch_slot(
     if not slot.auto:
         return None
     from .methods import biscuit as biscuit_method, checkers as checkers_method
+    from .methods import magisk as magisk_method
 
     asset: Optional[downloads.Asset] = None
-    if device.codename == "checkers":
+    if slot.key == "magisk":
+        asset = magisk_method.MAGISK_ASSET
+    elif device.codename == "checkers":
         if slot.key == "amonet":
             asset = checkers_method.AMONET_ASSET
         elif slot.key == "bootroot":

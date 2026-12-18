@@ -137,23 +137,48 @@ CHECKERS = Device(
         ),
         FirmwareOption(
             id="lineageos",
-            name="LineageOS 18.1 (Android 11) + MindTheGapps",
-            tagline="Replace Fire OS with a plain Android tablet build and Play Store.",
+            name="LineageOS 18.1 (Android 11) + MindTheGapps + Magisk 31.1 root",
+            tagline="Replace Fire OS with a plain Android tablet build, Play Store and Magisk root.",
             detail=(
                 "Installs bengris32's unofficial LineageOS 18.1 for checkers from "
-                "TWRP, then MindTheGapps 11 ARM. You get a normal Android home "
-                "screen, Play Store, and anything that runs on Android 11: Home "
-                "Assistant, Fully Kiosk, Wallpanel, a browser. The screen, touch, "
-                "speakers, microphones and camera are driven by the device tree. "
-                "Before the wipe, Rebirth makes a TWRP backup of the Fire OS boot "
-                "and system partitions on the PC and verifies every file, so "
+                "TWRP, then MindTheGapps 11 ARM, then flashes Magisk v31.1 from "
+                "TWRP so LineageOS starts with persistent root. You get a normal "
+                "Android home screen, Play Store, and anything that runs on Android "
+                "11: Home Assistant, Fully Kiosk, Wallpanel, a browser. The screen, "
+                "touch, speakers, microphones and camera are driven by the device "
+                "tree. Before the wipe, Rebirth makes a TWRP backup of the Fire OS "
+                "boot and system partitions on the PC and verifies every file, so "
                 "`rebirth restore-point` can put Fire OS back."
             ),
             risk=(
                 "Erases the Show and removes Alexa, Amazon services and the stock "
                 "camera app. Amazon-side features never come back on this install."
             ),
-            needs=("lineage-18.1-*-checkers.zip", "MindTheGapps-11*.zip"),
+            needs=(
+                "lineage-18.1-*-checkers.zip",
+                "MindTheGapps-11*.zip",
+                "Magisk-v31.1.apk",
+            ),
+            family="Android",
+        ),
+        FirmwareOption(
+            id="root",
+            name="Root LineageOS 18.1 only (Magisk 31.1)",
+            tagline="Already on LineageOS 18.1? Flash Magisk from TWRP and keep your data.",
+            detail=(
+                "For an unlocked Echo Show 5 that already runs LineageOS 18.1. "
+                "Rebirth pushes the official Magisk v31.1 APK to TWRP, flashes it "
+                "to patch the boot image, reboots, installs the Magisk app over adb "
+                "and checks `su -c id`. It does not wipe data or reinstall the ROM."
+            ),
+            risk=(
+                "Low. Only the boot image is patched. If LineageOS does not start, "
+                "flash Magisk's uninstall ZIP or restore the TWRP boot backup."
+            ),
+            needs=(
+                "Magisk-v31.1.apk",
+                "TWRP (power off, hold VOLUME UP while applying power)",
+            ),
             family="Android",
         ),
         FirmwareOption(
@@ -237,24 +262,49 @@ CROWN = Device(
     options=(
         FirmwareOption(
             id="lineageos",
-            name="LineageOS 18.1 (Android 11) + MindTheGapps",
-            tagline="Replace Fire OS with a plain Android tablet build and Play Store.",
+            name="LineageOS 18.1 (Android 11) + MindTheGapps + Magisk 31.1 root",
+            tagline="Replace Fire OS with a plain Android tablet build, Play Store and Magisk root.",
             detail=(
                 "Installs R0rt1z2's unofficial LineageOS 18.1 for crown from TWRP, "
-                "then MindTheGapps 11 ARM. You get a normal Android home screen, "
-                "Play Store, and anything that runs on Android 11: Home Assistant, "
-                "Fully Kiosk, Wallpanel, a browser. The 8-inch panel, touch, "
-                "speakers, microphones and camera are driven by the device tree. "
-                "Rebirth fetches the newest crown build from amazon-oss/releases. "
-                "It does not make the automatic restore point that the Show 5 "
-                "(1st gen) plan makes, so the plan first has you take a TWRP "
-                "backup yourself."
+                "then MindTheGapps 11 ARM, then flashes Magisk v31.1 from TWRP so "
+                "LineageOS starts with persistent root. You get a normal Android "
+                "home screen, Play Store, and anything that runs on Android 11: "
+                "Home Assistant, Fully Kiosk, Wallpanel, a browser. The 8-inch "
+                "panel, touch, speakers, microphones and camera are driven by the "
+                "device tree. Rebirth fetches the newest crown build from "
+                "amazon-oss/releases. It does not make the automatic restore point "
+                "that the Show 5 (1st gen) plan makes, so the plan first has you "
+                "take a TWRP backup yourself."
             ),
             risk=(
                 "Erases the Show and removes Alexa, Amazon services and the stock "
                 "camera app. Amazon-side features never come back on this install."
             ),
-            needs=("lineage-18.1-*-crown.zip", "MindTheGapps-11*.zip"),
+            needs=(
+                "lineage-18.1-*-crown.zip",
+                "MindTheGapps-11*.zip",
+                "Magisk-v31.1.apk",
+            ),
+            family="Android",
+        ),
+        FirmwareOption(
+            id="root",
+            name="Root LineageOS 18.1 only (Magisk 31.1)",
+            tagline="Already on LineageOS 18.1? Flash Magisk from TWRP and keep your data.",
+            detail=(
+                "For an unlocked Echo Show 8 that already runs LineageOS 18.1. "
+                "Rebirth pushes the official Magisk v31.1 APK to TWRP, flashes it "
+                "to patch the boot image, reboots, installs the Magisk app over adb "
+                "and checks `su -c id`. It does not wipe data or reinstall the ROM."
+            ),
+            risk=(
+                "Low. Only the boot image is patched. If LineageOS does not start, "
+                "flash Magisk's uninstall ZIP or restore the TWRP boot backup."
+            ),
+            needs=(
+                "Magisk-v31.1.apk",
+                "TWRP (power off, hold VOLUME UP while applying power)",
+            ),
             family="Android",
         ),
         FirmwareOption(
@@ -341,15 +391,16 @@ CRONOS = Device(
     options=(
         FirmwareOption(
             id="lineageos",
-            name="LineageOS 18.1 (Android 11) + MindTheGapps",
-            tagline="Replace Fire OS with a plain Android tablet build and Play Store.",
+            name="LineageOS 18.1 (Android 11) + MindTheGapps + Magisk 31.1 root",
+            tagline="Replace Fire OS with a plain Android tablet build, Play Store and Magisk root.",
             detail=(
                 "Installs R0rt1z2's unofficial LineageOS 18.1 for cronos from TWRP, "
-                "then MindTheGapps 11 ARM. You get a normal Android home screen, "
-                "Play Store, and anything that runs on Android 11: Home Assistant, "
-                "Fully Kiosk, Wallpanel, a browser. The 5.5-inch 1024x600 panel, "
-                "touch, speakers, microphones and camera are driven by the device "
-                "tree. Rebirth fetches the newest cronos build from "
+                "then MindTheGapps 11 ARM, then flashes Magisk v31.1 from TWRP so "
+                "LineageOS starts with persistent root. You get a normal Android "
+                "home screen, Play Store, and anything that runs on Android 11: "
+                "Home Assistant, Fully Kiosk, Wallpanel, a browser. The 5.5-inch "
+                "1024x600 panel, touch, speakers, microphones and camera are driven "
+                "by the device tree. Rebirth fetches the newest cronos build from "
                 "amazon-oss/releases. It does not make the automatic restore point "
                 "that the Show 5 (1st gen) plan makes, so the plan first has you "
                 "take a TWRP backup yourself."
@@ -358,7 +409,32 @@ CRONOS = Device(
                 "Erases the Show and removes Alexa, Amazon services and the stock "
                 "camera app. Amazon-side features never come back on this install."
             ),
-            needs=("lineage-18.1-*-cronos.zip", "MindTheGapps-11*.zip"),
+            needs=(
+                "lineage-18.1-*-cronos.zip",
+                "MindTheGapps-11*.zip",
+                "Magisk-v31.1.apk",
+            ),
+            family="Android",
+        ),
+        FirmwareOption(
+            id="root",
+            name="Root LineageOS 18.1 only (Magisk 31.1)",
+            tagline="Already on LineageOS 18.1? Flash Magisk from TWRP and keep your data.",
+            detail=(
+                "For an unlocked Echo Show 5 (2nd gen) that already runs LineageOS "
+                "18.1. Rebirth pushes the official Magisk v31.1 APK to TWRP, "
+                "flashes it to patch the boot image, reboots, installs the Magisk "
+                "app over adb and checks `su -c id`. It does not wipe data or "
+                "reinstall the ROM."
+            ),
+            risk=(
+                "Low. Only the boot image is patched. If LineageOS does not start, "
+                "flash Magisk's uninstall ZIP or restore the TWRP boot backup."
+            ),
+            needs=(
+                "Magisk-v31.1.apk",
+                "TWRP (power off, hold VOLUME UP while applying power)",
+            ),
             family="Android",
         ),
         FirmwareOption(
@@ -445,6 +521,26 @@ BISCUIT = Device(
             risk=(
                 "Root adb is root. Anyone with your adb key can control the Dot. "
                 "Keep ~/.android/adbkey safe."
+            ),
+        ),
+        FirmwareOption(
+            id="magisk",
+            name="Magisk root (persistent su)",
+            tagline="Unlock if needed, then flash Magisk from TWRP for root that survives reboots.",
+            detail=(
+                "Runs the default firebreak unlock to get amonet and TWRP, then "
+                "flashes the official Magisk v31.1 APK from TWRP, reboots, installs "
+                "the Magisk app and checks `su -c id`. Use this for regular "
+                "Magisk root, modules and Superuser control on Fire OS 6."
+            ),
+            risk=(
+                "Low beyond the unlock. Only the boot image is patched. If the Dot "
+                "does not start, reflash Fire OS 6 in TWRP or flash Magisk's "
+                "uninstall ZIP."
+            ),
+            needs=(
+                "an unlocked Dot (firebreak default unlock, done for you if needed)",
+                "Magisk-v31.1.apk",
             ),
         ),
         FirmwareOption(
@@ -619,6 +715,26 @@ RADAR = Device(
             ),
         ),
         FirmwareOption(
+            id="magisk",
+            name="Magisk root (persistent su)",
+            tagline="Unlock if needed, then flash Magisk from TWRP for root that survives reboots.",
+            detail=(
+                "Runs the default firebreak unlock to get amonet and TWRP, then "
+                "flashes the official Magisk v31.1 APK from TWRP, reboots, installs "
+                "the Magisk app and checks `su -c id`. Use this for regular "
+                "Magisk root, modules and Superuser control on Fire OS 6."
+            ),
+            risk=(
+                "Low beyond the unlock. Only the boot image is patched. If the Echo "
+                "does not start, reflash Fire OS 6 in TWRP or flash Magisk's "
+                "uninstall ZIP."
+            ),
+            needs=(
+                "an unlocked Echo (firebreak default unlock, done for you if needed)",
+                "Magisk-v31.1.apk",
+            ),
+        ),
+        FirmwareOption(
             id="factory-reset",
             name="Fire OS 6 + TWRP, erased",
             tagline="A clean Fire OS 6 install under the unlock.",
@@ -690,6 +806,26 @@ DONUT = Device(
             ),
             risk=(
                 "Root adb is root. Keep ~/.android/adbkey safe."
+            ),
+        ),
+        FirmwareOption(
+            id="magisk",
+            name="Magisk root (persistent su)",
+            tagline="Unlock if needed, then flash Magisk from TWRP for root that survives reboots.",
+            detail=(
+                "Runs the default firebreak unlock to get kamakiri-donut and TWRP, "
+                "then flashes the official Magisk v31.1 APK from TWRP, reboots, "
+                "installs the Magisk app and checks `su -c id`. Use this for regular "
+                "Magisk root, modules and Superuser control on Fire OS 6."
+            ),
+            risk=(
+                "Low beyond the unlock. Only the boot image is patched. If the Dot "
+                "does not start, reflash Fire OS 6 in TWRP or flash Magisk's "
+                "uninstall ZIP."
+            ),
+            needs=(
+                "an unlocked Dot (firebreak default unlock, done for you if needed)",
+                "Magisk-v31.1.apk",
             ),
         ),
         FirmwareOption(

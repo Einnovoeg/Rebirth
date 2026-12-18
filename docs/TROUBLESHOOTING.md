@@ -516,14 +516,23 @@ If Windows reports a USB device it cannot use, run `rebirth doctor drivers
 
 ### LineageOS does not start after the Magisk root step
 
-Enter hacked fastboot again: power the tablet off, hold **VOLUME DOWN**, and
-connect the USB cable. Flash the original `boot.img` from inside the LineageOS
-ZIP to undo root:
+Older Rebirth builds did not put `PREINITDEVICE=metadata` into the Magisk
+config in the boot image. The Magisk app then showed **Requires additional
+setup**. Pressing OK opened the app's installer, which patched the boot image
+without the trona `skip_initramfs` fix, and the tablet stopped starting.
 
-```
-fastboot flash boot boot.img
-fastboot reboot
-```
+The current build writes `PREINITDEVICE` from the boot image fstab, so the app
+shows root as installed and does not ask for that setup. Do not use the app's
+**Install** button on this tablet: its patcher cannot apply the trona fix.
+
+If the tablet is in a boot loop after the app's own install, enter hacked
+fastboot again: power the tablet off, hold **VOLUME DOWN**, and connect the
+USB cable. Then do one of these:
+
+* Run the **Root LineageOS 24.0 with Magisk 31.1** step again in Rebirth. It
+  rebuilds the correct boot image and flashes it. This keeps root.
+* Or flash the original `boot.img` from inside the LineageOS ZIP to undo root
+  (for example `fastboot flash boot boot.img`, then `fastboot reboot`).
 
 If you still have the ROM ZIP on the PC, Rebirth can rebuild the rooted image
 from it. Check that the ZIP is the same `lineage-24.0-*-trona.zip` build that

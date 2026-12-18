@@ -49,12 +49,12 @@ any damage that this app, or the tools it runs, may cause.**
 
 | Device | Codename | Model | Way in | Unlock | Status |
 |---|---|---|---|---|---|
-| Echo Show 5 (1st Generation), 2019 | `checkers` | H23K37 | micro-USB, back port | amonet-checkers v2.0.x via `fastbrick` | Supported, Windows-native |
-| Echo Show 8 (1st Generation), 2019 | `crown` | C7H6N3 | micro-USB, back port | amonet-crown v2.0.2 via `fastbrick` | Supported; you supply the amonet ZIP |
-| Echo Show 5 (2nd Generation), 2021 | `cronos` | C76N8S | micro-USB, back port | amonet-cronos v2.0.2 via `fastbrick` | Supported; you supply the amonet ZIP |
-| Echo Dot (2nd Generation), 2016 | `biscuit` | RS03QR | micro-USB, back port | amonet via `firebreak` | Supported, Windows-tested upstream |
-| Echo (2nd Generation), 2017 | `radar` | XC56PY | micro-USB, back port | amonet-radar v1.0.1 via `firebreak` | Supported |
-| Echo Dot (3rd Generation), 2018 | `donut` | D9N29T | micro-USB, back port | kamakiri-donut via `firebreak` | Supported |
+| Echo Show 5 (1st Generation), 2019 | `checkers` | H23K37 | micro-USB, back port | amonet-checkers v2.0.x via `fastbrick`; LineageOS 18.1 or Fire OS with Magisk root | Supported, Windows-native |
+| Echo Show 8 (1st Generation), 2019 | `crown` | C7H6N3 | micro-USB, back port | amonet-crown v2.0.2 via `fastbrick`; LineageOS 18.1 or Fire OS with Magisk root | Supported; you supply the amonet ZIP |
+| Echo Show 5 (2nd Generation), 2021 | `cronos` | C76N8S | micro-USB, back port | amonet-cronos v2.0.2 via `fastbrick`; LineageOS 18.1 or Fire OS with Magisk root | Supported; you supply the amonet ZIP |
+| Echo Dot (2nd Generation), 2016 | `biscuit` | RS03QR | micro-USB, back port | amonet via `firebreak`; Magisk root option | Supported, Windows-tested upstream |
+| Echo (2nd Generation), 2017 | `radar` | XC56PY | micro-USB, back port | amonet-radar v1.0.1 via `firebreak`; Magisk root option | Supported |
+| Echo Dot (3rd Generation), 2018 | `donut` | D9N29T | micro-USB, back port | kamakiri-donut via `firebreak`; Magisk root option | Supported |
 | Kindle e-readers | `kindle` | many | USB drive | One of eight software jailbreaks, routed by firmware | Supported, 5.6.1.1 to 5.20.3 with per-method gaps |
 | Fire tablets, Fire OS 6/7/8 | `firetablet` | Fire 7 / HD 8 / HD 10 | USB adb | Google Play + certification + debloat, no root | Supported, reversible; Fire OS 6 is a legacy Play path |
 | Fire HD 10 / HD 10 Plus (11th gen), 2021 | `trona` | KFTRWI / KFTRPWI | USB-C, adb | GhostLock + amonet-trona `unlock.bat`; rooted LineageOS 24.0 optional | Supported; Windows unlock and LineageOS 24.0 + MindTheGapps verified on hardware; Magisk root included |
@@ -237,7 +237,7 @@ save and checks its name and layout instead.
 | WinterBreak2, Nosebleed, SpringBreak, AdBreak releases | GitHub releases / kindlemodding.org | fetched by the branch that needs them; SpringBreak and AdBreak stay in the workspace |
 | GhostLock `ghostlock-karat` ZIP | Not downloaded: XDA attachment with no published hash | file name must say ghostlock and karat, and `bin/preload` must be inside |
 | amonet-karat ZIP | Not downloaded: XDA attachment with no published hash | file name must say amonet and karat, and `unlock.bat` must be inside |
-| Magisk | `topjohnwu/Magisk` releases | GitHub release asset; SHA-256 pinned to v31.1 for trona, pushed to TWRP as `/tmp/magisk.zip` for karat |
+| Magisk | `topjohnwu/Magisk` releases | GitHub release asset; SHA-256 pinned to v31.1; pushed to TWRP as `/tmp/magisk.zip` on the Echoes and karat, or used to patch boot.img on trona |
 | SpiderCat book | `kindlemodding.org/spidercat/spidercat.azw3` | copied into the Kindle's `documents` folder |
 | Fire-Tools bundle (Google APKs) | `mrhaydendp/Fire-Tools` releases | GitHub release asset; the Google APKs are installed from it, not repackaged |
 | Fire OS 6 Google pair | Google Account Manager 7.1.2 and Services Framework 7.1.2 from APKMirror | SHA-256 pinned to the exact tested releases; local file or Fire Toolbox copy accepted if it matches |
@@ -277,12 +277,14 @@ wizard is four screens:
 3. **Ready check.** Tools, the Show's firmware build, the ZIPs you need, and
    whether Rebirth is elevated. Missing pieces get an install button or a file
    picker.
-4. **Run.** One click per actionable step: **Auto-advance** is on by default, so
-   Run moves straight on. **Run all** drives the whole plan and stops with a
-   banner and a taskbar flash whenever it needs you (a button press, a cable, a
-   confirmation or a console question). A spinner and elapsed seconds show that
-   a long step is still working. `fastbrick` and `firebreak` open their own
-   console when they need an answer, and completed steps are remembered.
+4. **Run.** Press **Start** once. Automatic mode runs every step that needs
+   no action from you: downloads, checks, Magisk flashes, console scripts and
+   confirmed writes all go by themselves. It stops with a banner and a taskbar
+   flash only when the device needs you: put it in fastboot or TWRP, hold a
+   button, accept a prompt, or answer a question in the console window.
+   **Pause all** stops automatic mode; **Auto-advance** still moves past a
+   finished step. A spinner and elapsed seconds show that a long step is still
+   working, and completed steps are remembered.
 
 Every screen has a **Home** button in the left sidebar. It goes back to the
 first screen and keeps your completed steps and any queued devices. It does
@@ -361,10 +363,13 @@ summary has the same buttons for diagnostics and the workspace folder.
 3. `py -3 -m rebirth unlock checkers`
 4. Choose a target:
    * **Rooted Fire OS** - keep Amazon's software, add root adb.
-   * **LineageOS 18.1 + MindTheGapps** - replace Fire OS with Android 11.
-     Before the wipe, Rebirth makes a TWRP backup of the Fire OS boot and system
-     partitions on the PC, verifies every file, and keeps the restore plan next
-     to it (`rebirth restore-point`).
+   * **LineageOS 18.1 + MindTheGapps + Magisk 31.1 root** - replace Fire OS
+     with Android 11 and root it with Magisk from TWRP. Before the wipe,
+     Rebirth makes a TWRP backup of the Fire OS boot and system partitions on
+     the PC, verifies every file, and keeps the restore plan next to it
+     (`rebirth restore-point`).
+   * **Root LineageOS 18.1 only (Magisk 31.1)** - already on LineageOS 18.1?
+     Boot TWRP and let Rebirth flash Magisk and install the app. Data is kept.
    * **TWRP only** - unlock and stop.
    * **Restore stock** - flash an Amazon OTA back.
 5. Follow the three-key gesture when Rebirth asks:
@@ -436,11 +441,15 @@ browser.
    tablet does not charge in recovery, so start above 50%.
 8. **Root with Magisk 31.1:** power the tablet off, hold **VOLUME DOWN**, and
    connect USB to reach hacked fastboot. Rebirth extracts `boot.img` from the
-   LineageOS ZIP, patches it with Magisk v31.1 and the trona `skip_initramfs`
-   fix, flashes the boot partition, and reboots into LineageOS. Then enable
-   **Developer options > USB debugging** in LineageOS and run the **Install the
-   Magisk app** step. If LineageOS does not start after rooting, enter fastboot
-   again and flash the stock `boot.img` from the LineageOS ZIP to undo root.
+   LineageOS ZIP, patches it with Magisk v31.1, writes `PREINITDEVICE` from the
+   boot image fstab, and applies the trona `skip_initramfs` fix. It flashes the
+   boot partition and reboots into LineageOS. Then enable **Developer options >
+   USB debugging** in LineageOS and run the **Install the Magisk app** step. Do
+   **not** press the Magisk app's **Install** button on this tablet: the app's
+   patcher does not apply the trona fix and leaves LineageOS unable to start.
+   If LineageOS does not start after rooting, enter fastboot again and either
+   run the root step again in Rebirth or flash the stock `boot.img` from the
+   LineageOS ZIP to undo root.
    **Already on LineageOS 24.0?** Pick **Root LineageOS 24.0 only (Magisk
    31.1)**. That target has only three steps: get the LineageOS ZIP (for
    `boot.img`) and Magisk, enter hacked fastboot, then run the root flash and
@@ -712,10 +721,10 @@ a plan with a device you care about.
   synthetic ZIPs. They check the plan, the gates and the parsers. They cannot
   prove that a given device and firmware accept the writes. The trona
   LineageOS 24.0 path has been run on a real Fire HD 10 (11th gen) and Windows
-  PC: unlock, patched recovery, ROM and MindTheGapps sideload, and first boot.
-  The Magisk 31.1 root step follows the XDA-verified trona fix and needs its
-  own hardware test before release notes call it verified. Other device plans
-  still need hardware tests.
+  PC: unlock, patched recovery, ROM and MindTheGapps sideload, first boot, and
+  the Magisk 31.1 root step (LineageOS boots, `magiskd` runs and the pre-init
+  device is on `/metadata`). Shell superuser approval inside the Magisk app was
+  not exercised by Rebirth. Other device plans still need hardware tests.
 * **The Fire TV Stick 4K restore point is new and untested on a Stick.** The
   `karat-backup` step pulls `boot`, `system` and `vendor` and writes them back
   with `dd`. The boot image route comes from the post-unlock thread, which

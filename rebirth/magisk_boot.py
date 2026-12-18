@@ -9,12 +9,19 @@ Windows, so this module does the same small root patch in pure Python:
    ``magisk`` and ``init-ld`` payloads under ``overlay.d/sbin``. Save the
    originals in ``.backup`` and write ``.backup/.magisk`` config, matching
    Magisk's own ``boot_patch.sh``.
-3. Apply the trona-specific fix from the LineageOS 24 XDA thread: lk appends
+3. Write ``PREINITDEVICE=<partition>`` into that config. Magisk's app checks
+   for the pre-init block device (``.magisk/device/preinit``) and, when it is
+   missing, shows "Requires additional setup" and sends the user to the app's
+   own Install button. That installer patches the boot image without the
+   trona fix, so the tablet then fails to start. The partition is taken from
+   the boot image's own fstab with Magisk's own priority: metadata, cache,
+   klogdump, persist, data.
+4. Apply the trona-specific fix from the LineageOS 24 XDA thread: lk appends
    ``skip_initramfs`` to the kernel command line, which sends Magisk into the
    legacy system-as-root path and panics on Android 17. Rename the single
    ``skip_initramfs`` string inside ``magiskinit`` to ``skip_initramfz`` so it
    takes the modern two-stage-init path instead.
-4. Compress the new ramdisk with xz (CRC32) and rebuild the boot image.
+5. Compress the new ramdisk with xz (CRC32) and rebuild the boot image.
 
 The Magisk binaries come from the official ``Magisk-v31.1.apk``. No binary is
 bundled in the repository; the public key/sha256 check happens in the download
@@ -25,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import lzma
+import os
 import struct
 import zipfile
 from dataclasses import dataclass
@@ -227,6 +235,55 @@ def _patch_fstab(data: bytes) -> bytes:
     )
 
 
+# Magisk's find_preinit_device() priority, as mount points. The partition must
+# be a writable ext4/f2fs mount that Magisk can keep files on across boots.
+_PREINIT_TARGETS = (
+    ("/metadata", "metadata"),
+    ("/cache", "cache"),
+    ("/klogdump", "klogdump"),
+    ("/persist", "persist"),
+    ("/mnt/vendor/persist", "persist"),
+    ("/data", "data"),
+)
+
+
+def _preinit_device(original: Dict[str, CpioEntry]) -> str:
+    """Pick the PREINITDEVICE partition from the ramdisk fstab files.
+
+    Magisk writes PREINITDEVICE when it patches on the device, where it can see
+    which partitions are mounted. Rebirth patches on the PC, so read the fstab
+    in the boot ramdisk instead and use Magisk's own order: metadata, cache,
+    klogdump, persist, data. Trona's fstab mounts /metadata ext4 read-write
+    with metadata encryption on /data, so the value is ``metadata``; that
+    partition exists and is mounted before Magisk needs it.
+    """
+    found: Dict[str, str] = {}
+    for name in sorted(original):
+        base = name.rsplit("/", 1)[-1]
+        if base != "fstab" and not base.startswith("fstab."):
+            continue
+        text = original[name].data.decode("utf-8", "replace")
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            source, mount_point, fs_type, flags = parts[:4]
+            if fs_type not in ("ext4", "f2fs"):
+                continue
+            if "ro" in flags.split(","):
+                continue
+            for target, part in _PREINIT_TARGETS:
+                if mount_point == target and part not in found:
+                    found[part] = os.path.basename(source.rstrip("/"))
+    for _target, part in _PREINIT_TARGETS:
+        if part in found and found[part] and not found[part].startswith("dm-"):
+            return found[part]
+    return ""
+
+
 def _read_magisk_libs(apk_path: str):
     """Read arm64 Magisk payload binaries from the official APK."""
     try:
@@ -367,8 +424,12 @@ def patch_boot_image(boot_image: bytes, magisk_apk: str) -> bytes:
         "KEEPFORCEENCRYPT=false\n"
         "RECOVERYMODE=false\n"
         "VENDORBOOT=false\n"
-        "SHA1=%s\n" % hashlib.sha1(boot_image).hexdigest()
-    ).encode("ascii")
+    )
+    preinit = _preinit_device(original)
+    if preinit:
+        config += "PREINITDEVICE=%s\n" % preinit
+    config += "SHA1=%s\n" % hashlib.sha1(boot_image).hexdigest()
+    config = config.encode("ascii")
 
     backups = _backup_original(original, modified)
     modified[".backup"] = CpioEntry(

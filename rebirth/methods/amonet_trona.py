@@ -1809,10 +1809,13 @@ def _root_steps() -> List[Step]:
             what="Flash a Magisk-patched boot image so LineageOS starts with root.",
             why=(
                 "Rebirth takes the stock boot.img from the LineageOS ZIP, adds "
-                "Magisk v31.1, and applies the trona fix from the ROM thread: "
-                "rename the single skip_initramfs string inside magiskinit to "
-                "skip_initramfz. Without that fix trona's bootloader sends Magisk "
-                "down the legacy path and Android 17 panics."
+                "Magisk v31.1, and writes PREINITDEVICE from the boot image fstab "
+                "(metadata on trona) so the Magisk app shows root as installed "
+                "without an extra setup prompt. It also applies the trona fix "
+                "from the ROM thread: rename the single skip_initramfs string "
+                "inside magiskinit to skip_initramfz. Without that fix trona's "
+                "bootloader sends Magisk down the legacy path and Android 17 "
+                "panics."
             ),
             do=(
                 "If the tablet is still starting LineageOS, wait for it to finish "
@@ -1831,7 +1834,10 @@ def _root_steps() -> List[Step]:
             note=(
                 "The rooted image is %s in the workspace. The stock boot.img stays "
                 "inside the LineageOS ZIP, so the same step can rebuild the image "
-                "on any PC with no PC key or prebuilt file." % ROOT_BOOT_NAME
+                "on any PC with no PC key or prebuilt file. Do not use the Magisk "
+                "app's Install button on this tablet: its patcher does not apply "
+                "the trona fix and leaves LineageOS unable to start. If that "
+                "happens, run this step again in Rebirth." % ROOT_BOOT_NAME
             ),
             gate=_fastboot_present,
             prepare=prepare_magisk_boot,
@@ -1851,9 +1857,11 @@ def _root_steps() -> List[Step]:
                 "tablet and tap Build number seven times. Open Settings > System > "
                 "Developer options, turn on USB debugging, connect the USB cable, "
                 "and tap Allow on the tablet. Then press Run step. If Magisk is "
-                "already installed, this updates it."
+                "already installed, this updates it. Open Magisk and check the "
+                "Magisk card shows version 31.1 (31100). Cancel any prompt that "
+                "asks to install again."
             ),
-            expect="Magisk v31.1 opens on the tablet and shows root is installed.",
+            expect="Magisk v31.1 opens on the tablet and shows root is installed without asking for additional setup.",
             risk="None. Installs one app over adb.",
             source=MAGISK_PAGE,
             gate=_lineage_adb_ready,

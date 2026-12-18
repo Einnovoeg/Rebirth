@@ -70,7 +70,8 @@ Rules:
 | id | Result | What changes | Keep? |
 |---|---|---|---|
 | `rooted-stock` | Root adb on your current Fire OS + `boot-root.img` | boot partition, adb flags | Amazon software stays, OTA can undo it |
-| `lineageos` | LineageOS 18.1 (Android 11) + MindTheGapps 11 ARM | system, data, boot | Alexa and Amazon services gone |
+| `lineageos` | LineageOS 18.1 (Android 11) + MindTheGapps 11 ARM + Magisk 31.1 root | system, data, boot | Alexa and Amazon services gone |
+| `root` | Root an existing LineageOS 18.1 with Magisk 31.1 from TWRP | boot only | LineageOS and data kept |
 | `twrp-only` | Unlock + TWRP, Fire OS untouched | LK, recovery | Nothing else |
 | `restore-stock` | Amazon OTA through TWRP | system (and whatever the OTA carries) | Back to Amazon, locked state varies |
 
@@ -156,7 +157,8 @@ is treated as unverified (a warning, not a refusal).
 
 | id | Result | Erases? |
 |---|---|---|
-| `lineageos` | LineageOS 18.1 (Android 11) + MindTheGapps 11 ARM | yes |
+| `lineageos` | LineageOS 18.1 (Android 11) + MindTheGapps 11 ARM + Magisk 31.1 root | yes |
+| `root` | Root an existing LineageOS 18.1 with Magisk 31.1 from TWRP | no (boot only) |
 | `twrp-only` | Unlock + TWRP, Fire OS untouched | no |
 | `restore-stock` | Amazon OTA through TWRP | system (and whatever the OTA carries) |
 
@@ -218,7 +220,8 @@ unlock immediately.
 
 | id | Result | Erases? |
 |---|---|---|
-| `lineageos` | LineageOS 18.1 (Android 11) + MindTheGapps 11 ARM | yes |
+| `lineageos` | LineageOS 18.1 (Android 11) + MindTheGapps 11 ARM + Magisk 31.1 root | yes |
+| `root` | Root an existing LineageOS 18.1 with Magisk 31.1 from TWRP | no (boot only) |
 | `twrp-only` | Unlock + TWRP, Fire OS untouched | no |
 | `restore-stock` | Amazon OTA through TWRP | system (and whatever the OTA carries) |
 
@@ -299,6 +302,7 @@ is in right now.
 | id | Result | Erases? |
 |---|---|---|
 | `fireos6` | Root adb on Fire OS 6 8349, setup preserved | no |
+| `magisk` | Unlock, then flash Magisk 31.1 from TWRP for persistent `su` | no |
 | `fireos5` | Rooted 5.5.5.4, amonet v1.1.0, TWRP 3.7.0_9-bboe2 | yes |
 | `factory-reset` | Fire OS 6 8349 + TWRP, clean | yes |
 | `postmarketos` | postmarketOS on Linux: voice satellite, Music Assistant, Bluetooth speaker, ring, buttons | yes |
