@@ -73,10 +73,10 @@ LINK = "#79c0ff"
 # Secondary text, status chips, step boxes and the output log use their own
 # tokens. Each theme supplies every token, so a light theme never inherits a
 # dark status box or a badge with unreadable text.
-FAINT = "#5b6474"
-DISABLED = "#5f6878"
-SUBTLE = "#6b7485"
-DIM = "#4f5766"
+FAINT = "#808a9c"
+DISABLED = "#929cad"
+SUBTLE = "#8b95a7"
+DIM = "#8b95a7"
 SOFT = "#c3cad7"
 OK_TEXT = "#b9e4cf"
 WARN_TEXT = "#e8cf94"
@@ -103,7 +103,7 @@ THEMES = {
         "BORDER": "#2c313d", "GHOST_HOVER": "#2b313d", "TEXT": "#e7eaf1", "MUTED": "#98a2b4",
         "ACCENT": "#ff6b35", "ACCENT_HOVER": "#ff8255", "ACCENT_INK": "#171310",
         "OK": "#46d99b", "WARN": "#ffc857", "BAD": "#ff6b6b", "LINK": "#79c0ff",
-        "FAINT": "#5b6474", "DISABLED": "#5f6878", "SUBTLE": "#6b7485", "DIM": "#4f5766",
+        "FAINT": "#808a9c", "DISABLED": "#929cad", "SUBTLE": "#8b95a7", "DIM": "#8b95a7",
         "SOFT": "#c3cad7", "OK_TEXT": "#b9e4cf", "WARN_TEXT": "#e8cf94",
         "BAD_TEXT": "#ff9a9a", "BAD_HINT": "#e0b7b7",
         "OK_BG": "#1b352c", "WARN_BG": "#3a3220", "BAD_BG": "#3a2226",
@@ -118,7 +118,7 @@ THEMES = {
         "BORDER": "#c8cfd9", "GHOST_HOVER": "#dfe4ec", "TEXT": "#18202c", "MUTED": "#556070",
         "ACCENT": "#b23f0e", "ACCENT_HOVER": "#973308", "ACCENT_INK": "#ffffff",
         "OK": "#116f3f", "WARN": "#8a5a00", "BAD": "#b42318", "LINK": "#0b5cad",
-        "FAINT": "#5f6b7a", "DISABLED": "#647080", "SUBTLE": "#5c6777", "DIM": "#636e7d",
+        "FAINT": "#5f6b7a", "DISABLED": "#5c6878", "SUBTLE": "#5c6777", "DIM": "#636e7d",
         "SOFT": "#344054", "OK_TEXT": "#145c3a", "WARN_TEXT": "#6b4a00",
         "BAD_TEXT": "#9e1c14", "BAD_HINT": "#7c2d29",
         "OK_BG": "#dff5e8", "WARN_BG": "#fff1cc", "BAD_BG": "#fde7e5",
@@ -133,7 +133,7 @@ THEMES = {
         "BORDER": "#273a52", "GHOST_HOVER": "#243850", "TEXT": "#e6edf7", "MUTED": "#94a6bf",
         "ACCENT": "#ff8a4c", "ACCENT_HOVER": "#ffa06b", "ACCENT_INK": "#17120e",
         "OK": "#4adeaa", "WARN": "#ffd166", "BAD": "#ff7580", "LINK": "#7cc4ff",
-        "FAINT": "#5f7089", "DISABLED": "#64758d", "SUBTLE": "#6b7f99", "DIM": "#53647b",
+        "FAINT": "#7b8ea8", "DISABLED": "#8d9fba", "SUBTLE": "#879ab5", "DIM": "#8194ae",
         "SOFT": "#c9d7ea", "OK_TEXT": "#b8e6d5", "WARN_TEXT": "#ecd79a",
         "BAD_TEXT": "#ff9fa7", "BAD_HINT": "#e2bcc0",
         "OK_BG": "#17362f", "WARN_BG": "#3a3120", "BAD_BG": "#3a2229",
@@ -148,7 +148,7 @@ THEMES = {
         "BORDER": "#383c44", "GHOST_HOVER": "#343840", "TEXT": "#eceef2", "MUTED": "#a0a7b3",
         "ACCENT": "#ffb454", "ACCENT_HOVER": "#ffc57a", "ACCENT_INK": "#1a1510",
         "OK": "#5ee0a5", "WARN": "#ffd166", "BAD": "#ff7a7a", "LINK": "#8ec5ff",
-        "FAINT": "#656b76", "DISABLED": "#6a707b", "SUBTLE": "#737a86", "DIM": "#595f69",
+        "FAINT": "#808894", "DISABLED": "#939aa5", "SUBTLE": "#8f96a1", "DIM": "#8f96a1",
         "SOFT": "#d0d4db", "OK_TEXT": "#bfe3d0", "WARN_TEXT": "#ecd7a2",
         "BAD_TEXT": "#ffa3a3", "BAD_HINT": "#e4bcbc",
         "OK_BG": "#1e362c", "WARN_BG": "#3a3324", "BAD_BG": "#3a2528",
