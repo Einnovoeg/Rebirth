@@ -15,7 +15,7 @@ Data is taken from:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
 
@@ -55,10 +55,76 @@ class Device:
     # replaced with the number the device reported. Only the boards whose
     # bootloader patch is tied to a build carry one.
     blocked_note: str = ""
+    # Extra facts for the searchable specification wiki. Empty means unknown
+    # or not applicable (for example, a Fire TV stick has no screen).
+    display: str = ""
+    memory: str = ""
+    # File name under rebirth/assets/devices. Empty picks the category image.
+    image: str = ""
+    # method: Windows/software route, guide: WSL/Linux or device route, limited: only
+    # old firmware or partial root, none: no public method known.
+    support: str = "method"
 
     @property
     def option_ids(self) -> List[str]:
         return [option.id for option in self.options]
+
+    @property
+    def category(self) -> str:
+        """Broad product family, used for images and wiki filters."""
+        name = self.name.lower()
+        if name.startswith("kindle"):
+            return "kindle"
+        if name.startswith("fire tv"):
+            return "fire-tv"
+        if name.startswith("fire "):
+            return "fire-tablet"
+        if "echo show" in name or "echo spot" in name or "echo hub" in name:
+            return "echo-show"
+        if name.startswith("echo"):
+            return "echo-speaker"
+        return "fire-tablet"
+
+    @property
+    def image_file(self) -> str:
+        return self.image or (self.category + ".png")
+
+    @property
+    def specs(self) -> str:
+        """One line of hardware facts for the wiki and the detected panel."""
+        parts = []
+        if self.display:
+            parts.append(self.display)
+        if self.memory:
+            parts.append(self.memory)
+        if self.soc:
+            parts.append(self.soc)
+        return "; ".join(parts)
+
+    @property
+    def has_method(self) -> bool:
+        return any(option.id not in ("info", "debloat", "restore") for option in self.options)
+
+    def search_text(self) -> str:
+        """Lower-case text the wiki search box matches against."""
+        bits = [
+            self.codename,
+            self.name,
+            self.model,
+            str(self.year),
+            self.soc,
+            self.display,
+            self.memory,
+            self.unlock_short,
+            self.unlock,
+            self.firmware_note,
+            self.product,
+            self.difficulty,
+            self.support,
+            " ".join(self.notes),
+            " ".join(option.name for option in self.options),
+        ]
+        return normalise(" ".join(bits))
 
     def option(self, option_id: str) -> Optional[FirmwareOption]:
         for option in self.options:
@@ -201,7 +267,7 @@ CHECKERS = Device(
                 "critical partitions untouched."
             ),
             risk="Only flash OTAs that match checkers. Do not fastboot-write partitions.",
-            needs=("update-kindle-checkers-*.bin",),
+            needs=("update-kindle-checkers-*.bin (newest live FTVDB record)",),
         ),
     ),
     sources=(
@@ -239,8 +305,9 @@ CROWN = Device(
     unlock=(
         "amonet-crown v2.0.2: the same BROM/preloader/LK chain as the Show 5, "
         "with crown's own payloads and TWRP. Windows runs it through fastbrick. "
-        "The ZIP is only published as a forum attachment, so you download it and "
-        "Rebirth checks the package is crown's before it starts."
+        "Rebirth downloads the XDA attachment (or its pinned Internet Archive "
+        "copy), checks its SHA-256 and checks the package is crown's before it "
+        "starts."
     ),
     unlock_short="amonet-crown / fastbrick",
     firmware_note=(
@@ -327,7 +394,7 @@ CROWN = Device(
                 "critical partitions untouched."
             ),
             risk="Only flash OTAs that name crown. Do not fastboot-write partitions.",
-            needs=("update-kindle-crown-*.bin",),
+            needs=("update-kindle-crown-*.bin (newest live FTVDB record)",),
         ),
     ),
     sources=(
@@ -368,9 +435,9 @@ CRONOS = Device(
     ),
     unlock=(
         "amonet-cronos v2.0.2: the BROM/preloader/LK chain with cronos' own "
-        "payloads and TWRP, driven by fastbrick on Windows. The ZIP is only "
-        "published as a forum attachment, so you download it and Rebirth checks "
-        "the package is cronos' before it starts."
+        "payloads and TWRP, driven by fastbrick on Windows. Rebirth downloads the "
+        "XDA attachment (or its pinned Internet Archive copy), checks its SHA-256 "
+        "and checks the package is cronos' before it starts."
     ),
     unlock_short="amonet-cronos / fastbrick",
     firmware_note=(
@@ -457,7 +524,7 @@ CRONOS = Device(
                 "critical partitions untouched."
             ),
             risk="Only flash OTAs that name cronos. Do not fastboot-write partitions.",
-            needs=("update-kindle-cronos-*.bin",),
+            needs=("update-kindle-cronos-*.bin (newest live FTVDB record)",),
         ),
     ),
     sources=(
@@ -884,7 +951,12 @@ KINDLE = Device(
         "to 5.20.3 with per-method and per-model gaps: SpiderCat 5.16.3-5.19.5, "
         "Véra 5.17.1-5.20.3, WinterBreak2 and WinterBreak 5.6.1.1-5.16.3 and "
         "5.18.0.2, Nosebleed and Sanctuary 5.16.4-5.18.6, SpringBreak 5.18.1-"
-        "5.19.2.0.1 and AdBreak 5.18.1-5.18.5.0.1. The auto target routes for you."
+        "5.19.2.0.1 and AdBreak 5.18.1-5.18.5.0.1. The auto target routes for "
+        "you. Older Kindles (4th gen, Touch/K5, early Paperwhite, Voyage, early "
+        "Oasis) use legacy jailbreaks documented on kindlemodding.org and are "
+        "not automated here. 2026 models (Kindle 2026, Paperwhite 2026, Scribe "
+        "3, Scribe Colorsoft) are not supported: dm-verity stops a persistent "
+        "jailbreak."
     ),
     blocked_builds=(),
     known_builds=(),
@@ -926,12 +998,17 @@ KINDLE = Device(
             name="Véra jailbreak",
             tagline="Browser-delivered books plus a font-calibration setting.",
             detail=(
-                "Véra is downloaded from kindlemodding.org/vera as two books, one "
-                "for font calibration. Covers 5.17.1 to 5.20.3 on Paperwhite 5 and "
-                "newer, Colorsoft, Scribe and the 11th/12th gen Kindles. No files "
-                "are copied over USB."
+                "Véra uses two books from kindlemodding.org/vera, one for font "
+                "calibration. Rebirth downloads both, picks the right book for the "
+                "Kindle's model and firmware, and copies them to documents/. "
+                "Covers 5.17.1 to 5.20.3 on Paperwhite 5 and newer, Colorsoft, "
+                "Scribe and the 11th/12th gen Kindles."
             ),
-            risk="Low. The books only act when opened with the documented font settings.",
+            risk=(
+                "Low. Rebirth picks the model's book automatically after you "
+                "confirm the model code; the books only act when opened with the "
+                "documented font settings."
+            ),
             family="Kindle",
         ),
         FirmwareOption(
@@ -1028,6 +1105,25 @@ KINDLE = Device(
             ),
             family="Kindle",
         ),
+        FirmwareOption(
+            id="shadow",
+            name="Shadow jailbreak",
+            tagline="USB/MTP bug chain for the latest MTP Kindles; no registration and no storage fill.",
+            detail=(
+                "Shadow uses a USB/MTP bug chain released by Ava in October 2026. "
+                "It covers firmware 5.19.4 to 5.19.6 on the Scribe, Scribe 2024, "
+                "Colorsoft, Paperwhite 6 and Kindle 12th gen. Rebirth downloads "
+                "the official release, checks the mounted firmware and launches "
+                "the Shadow tool for this PC."
+            ),
+            risk=(
+                "Low to medium. Rebirth downloads and runs the Shadow tool; keep "
+                "the Kindle connected until it finishes. On Windows, approve the "
+                "Administrator prompt if it appears."
+            ),
+            needs=("a PC and a USB cable"),
+            family="Kindle",
+        ),
     ),
     sources=(
         ("Jailbreaking wizard", "https://kindlemodding.org/jailbreak-wizard.html"),
@@ -1042,6 +1138,9 @@ KINDLE = Device(
         ("SpringBreak guide", "https://kindlemodding.org/jailbreaking/SpringBreak"),
         ("AdBreak guide", "https://kindlemodding.org/jailbreaking/AdBreak/"),
         ("Methods table (jailbreaks.json)", "https://github.com/KindleModding/kindlemodding.github.io/blob/main/static/jailbreaks.json"),
+        ("Shadow guide", "https://kindlemodding.org/jailbreaking/Shadow"),
+        ("Shadow source", "https://github.com/KindleModding/Shadow"),
+        ("Legacy methods index", "https://kindlemodding.org/jailbreaking/Legacy/"),
     ),
     notes=(
         "This is a jailbreak, not a bootloader unlock: it installs homebrew and "
@@ -1053,6 +1152,13 @@ KINDLE = Device(
         "SpringBreak, AdBreak.",
         "An explicit --option is refused when the mounted firmware is outside that "
         "method's range, instead of copying files that cannot work.",
+        "Legacy models (Kindle 4/5, Touch, early Paperwhite, Voyage, early "
+        "Oasis) have firmware-specific packages on kindlemodding.org and "
+        "MobileRead (KindleBreak, WatchThis, LanguageBreak, 5.6.5 jailbreak, "
+        "KUAL/MRPI). They are manual-only and this plan does not download them. "
+        "Shadow covers 5.19.4 to 5.19.6 on MTP Kindles. 2026 models (KT7, PW7, "
+        "CS2) and Scribe 3 / Scribe Colorsoft enforce dm-verity, so a jailbreak "
+        "cannot persist.",
     ),
     difficulty="easy",
     time_estimate="10-20 minutes",
@@ -1152,8 +1258,10 @@ FIRETABLET = Device(
         "This is not root and not a custom ROM: Fire OS stays, with its bootloader "
         "locked. That is the only public route on most current tablets.",
         "The 2021 Fire HD 10 / HD 10 Plus (11th gen, KFTRWI / KFTRPWI) is a "
-        "separate entry, trona: it can be unlocked and can run LineageOS 24.0. "
-        "Pick that one for the 11th gen; this plan is for every other Fire tablet.",
+        "separate entry, trona, and the 2020/2022/2024 HD 8 models are onyx and "
+        "raspite; the Fire 7 models are ford, austin and mustang. Pick those "
+        "for their own unlock plans; this generic plan is for every other Fire "
+        "tablet.",
         "Fire OS 6 is the legacy Play path: it uses Android 7.1 Google packages "
         "that Google may stop supporting. The health check tells you whether "
         "Play actually installed and updated an app; if it fails, choose Debloat "
@@ -1446,7 +1554,7 @@ KARAT = Device(
         "sitting: GhostLock, then unlock.bat, without unplugging or restarting.",
         "TWRP has no touchscreen on a stick: use an OTG mouse and keyboard, or "
         "the `twrp` command over adb (`twrp install`, `twrp reboot`).",
-        "Unbricking needs Linux (bootrom-step.sh, then fastboot-step.sh); "
+        "Unbricking needs a Linux or WSL host (bootrom-step.sh, then fastboot-step.sh); "
         "Rebirth is Windows-native and cannot do that part.",
     ),
     difficulty="advanced",
@@ -1519,13 +1627,1619 @@ FIRETV = Device(
         "the current state of the art for most Fire TV models.",
         "A custom launcher on Fire OS 8 needs an accessibility service, and the "
         "home screen is protected. This plan does not replace it.",
-        "The 2nd gen 4K family (karat/mantra/mantra_plus) has a real unlock and "
-        "its own entry; this generic plan is for every other Fire TV.",
+        "The 2nd gen 4K family (karat/mantra/mantra_plus) has a Windows unlock "
+        "entry. sheldon (Stick Lite / 3rd gen), mantis (4K 1st gen) and tank "
+        "(Stick 2nd gen) have their own guided Linux entries; this generic plan "
+        "is for every other Fire TV.",
     ),
     difficulty="easy",
     time_estimate="10-20 minutes",
 )
 
+
+# ---------------------------------------------------------------------------
+# Shared no-root targets for the newer Fire entries. The wording matches the
+# generic Fire tablet and Fire TV plans so every device offers the same
+# reversible adb work alongside its own unlock.
+
+def _play_option() -> FirmwareOption:
+    return FirmwareOption(
+        id="google-play",
+        name="Google Play + certification + debloat",
+        tagline="Add the Play Store, register it with Google, test an install, then quiet the telemetry and ads.",
+        detail=(
+            "Installs Google Services Framework, Play Services and the Play "
+            "Store from the pinned Fire-Tools APK set, registers the GSF ID "
+            "with Google, tests a real install/update from Play, disables the "
+            "Amazon metrics, ad-ID and promo packages, and blocks the OTA "
+            "client. Amazon's home screen, Settings, Appstore and account stay. "
+            "Fire OS 6 gets the legacy Android 7.1 Google pair."
+        ),
+        risk=(
+            "Low but not zero. Play Services versions age and a Fire OS update "
+            "can break the stack. Nothing is uninstalled, and Restore Amazon "
+            "apps undoes the package changes."
+        ),
+        needs=("Fire OS 6, 7 or 8", "USB debugging", "about 115 MB for the APK bundle"),
+    )
+
+
+def _debloat_option(tv: bool = False) -> FirmwareOption:
+    return FirmwareOption(
+        id="debloat",
+        name="Debloat + block updates",
+        tagline=("Remove telemetry, ads and the forced updater; keep Home and streaming."
+                 if tv else "A quieter device without touching Google or the bootloader."),
+        detail=(
+            "Connects over ADB, disables a conservative list of Amazon "
+            "telemetry, ad-ID and promotion packages, and the updater where "
+            "Fire OS allows it. The home screen, Settings, Appstore, account "
+            "login and playback stay. Before changing anything it snapshots the "
+            "enabled packages, launcher and OTA state, and re-enables what it "
+            "changed if the device stops responding."
+        ),
+        risk="Low. Every change is a user-0 disable, reversible with Restore Amazon apps.",
+        needs=("USB debugging",),
+    )
+
+
+def _restore_option(tv: bool = False) -> FirmwareOption:
+    return FirmwareOption(
+        id="restore",
+        name="Restore Amazon apps",
+        tagline="Undo the debloat and let updates through again.",
+        detail=(
+            "Re-enables the OTA and telemetry packages this plan disabled. This "
+            "is the undo for the debloat target and works after a reboot, "
+            "because nothing was uninstalled."
+        ),
+        risk="Ads, telemetry and updates start again.",
+        needs=("USB debugging",),
+    )
+
+
+def _linux_option(detail: str, needs: Tuple[str, ...], risk: str) -> FirmwareOption:
+    return FirmwareOption(
+        id="linux-unlock",
+        name="Unlock + LineageOS",
+        tagline="Windows GhostLock prep where it exists, then the BootROM unlock in WSL (or Linux), TWRP and LineageOS.",
+        detail=detail,
+        risk=risk,
+        needs=needs,
+        family="Android",
+    )
+
+
+ONYX = Device(
+    codename="onyx",
+    name="Fire HD 8 / HD 8 Plus (10th Generation)",
+    model="KFONWI",
+    year=2020,
+    soc="MediaTek MT8168 (octa-core Cortex-A53)",
+    transport=(
+        "USB-C port on the bottom edge. It carries data when USB debugging is "
+        "on; no opening and no soldering."
+    ),
+    unlock=(
+        "mali_jit_jm (CVE-2023-6241) gives a temporary root shell, then "
+        "amonet-onyx's unlock.bat writes the exploit, unlocks fastboot and "
+        "installs TWRP. Both stages run on Windows. Magisk, flashed from TWRP, "
+        "makes root persistent."
+    ),
+    unlock_short="mali_jit_jm + amonet-onyx",
+    firmware_note=(
+        "Fire OS 7. The onyx thread confirms 7.3.3.1 (PS7331/4463N) and "
+        "PS7331/4494; the author says the CVE-2023-6241 temporary root works "
+        "on 4494. Build PS7331/4460 uses an older kernel that mali_jit_jm "
+        "rejects; Rebirth updates that tablet to PS7331/4494 from the official "
+        "local update file with Wi-Fi off. Anything newer is untested, so keep "
+        "the tablet off Wi-Fi until it is unlocked."
+    ),
+    blocked_builds=(),
+    known_builds=(),
+    options=(
+        FirmwareOption(
+            id="lineageos",
+            name="Unlock + LineageOS 24.0 (Android 17) + MindTheGapps 17 arm64 + Magisk 31.1 root",
+            tagline="Unlock, install LineageOS 24.0, Play Store and Magisk root, and replace Fire OS.",
+            detail=(
+                "Runs the mali_jit_jm temporary root and amonet-onyx unlock, "
+                "then installs the unofficial LineageOS 24.0 for onyx from "
+                "amazon-oss/releases through LineageOS recovery: fastboot writes "
+                "recovery.img, then the ROM and MindTheGapps 17 arm64 are "
+                "sideloaded. It formats user data because Android 17 forces "
+                "encryption. You get Android 17 with a normal launcher and Play "
+                "Store. Magisk v31.1 then patches boot.img from the ROM ZIP; "
+                "fastboot flashes boot and Rebirth installs the Magisk app over "
+                "adb. The unlock target still provides TWRP and Magisk root for "
+                "Fire OS. Upstream notes that first boot can be slow and that "
+                "2 GB models may feel slow with GApps."
+            ),
+            risk=(
+                "Erases the tablet and removes Fire OS and Amazon's apps. The "
+                "ROM is unofficial. Never write LK, preloader or TZ; restore "
+                "stock only through TWRP."
+            ),
+            needs=(
+                "lineage-24.0-*-onyx.zip",
+                "recovery.img",
+                "MindTheGapps-17.0.0-arm64-*.zip",
+                "Magisk-v31.1.apk",
+                "mali_jit_jm.zip and amonet-onyx-v1.0.1.zip from XDA",
+            ),
+            family="Android",
+        ),
+        FirmwareOption(
+            id="root",
+            name="Root LineageOS 24.0 only (Magisk 31.1)",
+            tagline="Already on LineageOS 24.0? Flash Magisk and keep your data.",
+            detail=(
+                "For an unlocked Fire HD 8 / HD 8 Plus (10th gen) that already "
+                "runs LineageOS 24.0. Rebirth never checks for or expects Fire "
+                "OS. It takes boot.img from the lineage-24.0-*-onyx.zip build, "
+                "patches it with Magisk v31.1, flashes boot in hacked fastboot, "
+                "reboots and installs the Magisk app over adb. It does not wipe "
+                "data, reinstall the ROM or change recovery."
+            ),
+            risk=(
+                "Low. Only the boot partition is patched. If LineageOS does not "
+                "start, enter hacked fastboot and flash the original boot.img "
+                "from the LineageOS ZIP to undo root."
+            ),
+            needs=(
+                "lineage-24.0-*-onyx.zip",
+                "Magisk-v31.1.apk",
+                "USB debugging in LineageOS",
+            ),
+            family="Android",
+        ),
+        FirmwareOption(
+            id="unlock",
+            name="Unlock + TWRP + Magisk root (keep Fire OS)",
+            tagline="Fire OS only: temporary root, amonet unlock.bat, TWRP, then Magisk for persistent root.",
+            detail=(
+                "Fire OS only. Gets the temporary root shell with mali_jit_jm, "
+                "runs amonet-onyx's unlock.bat to install TWRP and hacked "
+                "fastboot, then flashes Magisk v31.1 from TWRP, verifies root "
+                "over adb and blocks Fire OS updates. It keeps Fire OS. If the "
+                "tablet already runs LineageOS, choose Root LineageOS 24.0 only "
+                "(Magisk 31.1) instead. To replace Fire OS with LineageOS, choose "
+                "the LineageOS target."
+            ),
+            risk=(
+                "High. A failed bootloader write can brick the tablet, and there "
+                "is no working BROM recovery on onyx. Never write LK, preloader "
+                "or TZ. Restore stock only through TWRP."
+            ),
+            needs=(
+                "USB debugging",
+                "Kindle Fire drivers on Windows",
+                "mali_jit_jm.zip and amonet-onyx-v1.0.1.zip from XDA",
+                "Magisk-v31.1.apk",
+            ),
+            family="Fire OS",
+        ),
+        _play_option(),
+        _debloat_option(),
+        _restore_option(),
+    ),
+    sources=(
+        ("Unlock thread (onyx)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-fire-hd-8-hd-8-plus-10th-gen-2020-onyx.4808149/"),
+        ("Temporary root (mali_jit_jm, CVE-2023-6241)", "https://xdaforums.com/t/temp-root-fire-fire-hd-8-hd-8-plus-10th-gen-onyx.4808148/"),
+        ("LineageOS 24.0 thread", "https://xdaforums.com/t/rom-17-official-lineageos-24-0-for-amazon-fire-hd-8-10th-gen-2020-onyx.4811493/"),
+        ("LineageOS 24.0 builds", "https://github.com/amazon-oss/releases/releases/tag/lineage-24-onyx-v0.2"),
+        ("TWRP device tree", "https://github.com/R0rt1z2/twrp_device_amazon_onyx"),
+        ("Firmware archive", "https://ftvdb.com/firetablet/firmware/com.amazon.onyx.android.os/"),
+    ),
+    notes=(
+        "This is the 2020 10th gen, model KFONWI (Fire HD 8 and HD 8 Plus). "
+        "The 12th gen (raspite) and 11th gen HD 10 (trona) use different "
+        "packages; do not mix them.",
+        "LineageOS 24.0 (Android 17) is unofficial. The LineageOS target "
+        "flashes amonet-onyx in TWRP, then LineageOS recovery and sideloads the "
+        "ROM and MindTheGapps 17 arm64. LineageOS 18.1 is an older alternative.",
+        "After the unlock: VOLUME UP boots TWRP, VOLUME DOWN boots hacked "
+        "fastboot, `adb reboot recovery` also reaches TWRP.",
+        "Restore stock Fire OS by renaming Amazon's update-kindle-*.bin to "
+        ".zip and flashing it in TWRP. Never write LK, preloader or TZ.",
+    ),
+    difficulty="advanced",
+    time_estimate="60-120 minutes the first time",
+)
+
+
+RASPITE = Device(
+    codename="raspite",
+    name="Fire HD 8 / HD 8 Plus (12th Generation)",
+    model="KFRAWI / KFRAPWI / KFRASWI",
+    year=2022,
+    soc="MediaTek MT8169 (octa-core Cortex-A53)",
+    transport=(
+        "USB-C port on the bottom edge. It carries data when USB debugging is "
+        "on; no opening and no soldering."
+    ),
+    unlock=(
+        "GhostLock (CVE-2026-43499) gives the temporary root shell, then "
+        "amonet-raspite's unlock.bat writes the exploit, unlocks fastboot and "
+        "installs TWRP. Both stages run on Windows. Magisk, flashed from TWRP, "
+        "makes root persistent."
+    ),
+    unlock_short="GhostLock + amonet-raspite",
+    firmware_note=(
+        "Fire OS 8. Builds up to 8.3.3.8 (RS8338/3339) are rootable. The "
+        "other 8.3.3.8 build, RS8338/3358, patches GhostLock, and so does "
+        "anything newer. Read the build number, not just the version."
+    ),
+    blocked_builds=(),
+    known_builds=(),
+    options=(
+        FirmwareOption(
+            id="unlock",
+            name="Unlock + TWRP + Magisk root",
+            tagline="GhostLock, amonet unlock.bat, TWRP, then Magisk for persistent root.",
+            detail=(
+                "Gets the temporary root shell with GhostLock's root.bat, runs "
+                "amonet-raspite's unlock.bat to install TWRP and hacked "
+                "fastboot, then flashes Magisk v31.1 from TWRP, verifies root "
+                "over adb and blocks Fire OS updates. It does not install "
+                "LineageOS: that is a separate install through LineageOS "
+                "recovery after the unlock."
+            ),
+            risk=(
+                "High. A failed bootloader write can brick the tablet, and there "
+                "is no working BROM recovery on raspite. Never write LK, "
+                "preloader or TZ. Restore stock only through TWRP."
+            ),
+            needs=(
+                "USB debugging",
+                "Kindle Fire drivers on Windows",
+                "ghostlock-raspite-v1.0.0.zip and amonet-raspite-v1.1.0.zip from XDA",
+                "Magisk-v31.1.apk",
+            ),
+            family="Fire OS",
+        ),
+        _play_option(),
+        _debloat_option(),
+        _restore_option(),
+    ),
+    sources=(
+        ("Unlock thread (raspite)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-fire-hd-8-hd-8-plus-12th-gen-2022-2024-raspite.4808518/"),
+        ("Temporary root (GhostLock, CVE-2026-43499)", "https://xdaforums.com/t/temp-root-amazon-fire-hd-8-hd-8-plus-12th-gen-raspite.4808516"),
+        ("LineageOS 24.0 thread", "https://xdaforums.com/t/rom-17-official-lineageos-24-0-for-amazon-fire-hd-8-hd-8-plus-12th-gen-2022-2024-raspite.4809791"),
+        ("LineageOS downloads (raspite)", "https://download.lineageos.org/devices/raspite"),
+        ("LineageOS 20 (Android 13, closed thread)", "https://xdaforums.com/t/rom-13-unofficial-lineageos-20-0-for-amazon-fire-hd-8-2022-12th-gen-kfrawi-raspite.4809164"),
+        ("Firmware archive", "https://ftvdb.com/firetablet/firmware/com.amazon.raspite.android.os/"),
+    ),
+    notes=(
+        "Covers KFRAWI, KFRAPWI and KFRASWI: the 2022 and 2024 12th gen Fire HD "
+        "8 and HD 8 Plus. KFRASWI (2024) is confirmed by the unlock thread.",
+        "Fire OS 8.3.3.8 has two builds: RS8338/3339 is rootable and "
+        "RS8338/3358 patches GhostLock. Anything newer than 3339 has no "
+        "temporary root and no unlock.",
+        "LineageOS 24.0 is now official for raspite, and LineageOS 20 "
+        "(Android 13) builds from the closed XDA thread include KernelSU "
+        "variants. Flash the latest amonet-raspite in TWRP first.",
+        "After the unlock: VOLUME UP boots TWRP, VOLUME DOWN boots hacked "
+        "fastboot, `adb reboot recovery` also reaches TWRP. Restore stock "
+        "Fire OS by flashing Amazon's .bin renamed to .zip in TWRP.",
+    ),
+    difficulty="advanced",
+    time_estimate="60-120 minutes the first time",
+)
+
+
+FORD = Device(
+    codename="ford",
+    name="Fire 7 (5th Generation)",
+    model="KFFOWI",
+    year=2015,
+    soc="MediaTek MT8127 (quad-core Cortex-A7)",
+    transport=(
+        "micro-USB. USB debugging is on in Fire OS; the BootROM stage also needs "
+        "the case opened on newer firmware."
+    ),
+    unlock=(
+        "amonet-ford v1.4.1 via the BootROM exploit. On preloader 5.3.2 and "
+        "older, hold the left volume button while plugging in; newer firmware "
+        "needs a pin short to ground inside the case. Linux only."
+    ),
+    unlock_short="amonet-ford (Linux)",
+    firmware_note=(
+        "Fire OS 5. Old preloaders (Fire OS 5.3.2 and below) use the volume "
+        "button; newer ones need the pin short or the Fire OS 5.0.1 downgrade "
+        "on 5th gen."
+    ),
+    blocked_builds=(),
+    known_builds=(),
+    options=(
+        _linux_option(
+            "Rebirth checks the tablet over adb, then runs the BootROM unlock "
+            "in WSL on Windows or from Linux, TWRP and the LineageOS 14.1/12.1 "
+            "builds (downloaded automatically).",
+            ("USB debugging", "WSL 2 + usbipd-win, or a Linux live USB (FireISO)", "pin short or volume-button entry"),
+            "High. Opening the case and shorting a pin can damage the board; a "
+            "failed BootROM write needs a Linux or WSL recovery.",
+        ),
+        _debloat_option(),
+        _restore_option(),
+    ),
+    sources=(
+        ("Unlock thread (ford and austin)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-downgrade-fire-7-ford-and-austin.3899860"),
+        ("LineageOS 14.1 thread", "https://xdaforums.com/t/rom-unlocked-ford-austin-lineage-14-1-21-jun-2023.3962457"),
+        ("FireISO live USB", "https://github.com/amonet-kamakiri/fireiso/releases"),
+    ),
+    notes=(
+        "5th gen 2015, KFFOWI. 1 GB RAM: LineageOS runs, but keep apps light.",
+        "Only flash boot and recovery from TWRP. Restore stock with the "
+        "thread's stock-recovery.sh and adb sideload.",
+    ),
+    difficulty="advanced",
+    time_estimate="60-120 minutes the first time",
+)
+
+
+AUSTIN = Device(
+    codename="austin",
+    name="Fire 7 (7th Generation)",
+    model="KFAUWI",
+    year=2017,
+    soc="MediaTek MT8127 (quad-core Cortex-A7)",
+    transport=(
+        "micro-USB. The tablet has to be opened and a motherboard pin shorted "
+        "to ground for the BootROM handshake."
+    ),
+    unlock=(
+        "The same ford/austin thread as the 5th gen: amonet-austin v1.4.1 "
+        "from a Linux live USB after the pin short, then TWRP."
+    ),
+    unlock_short="amonet-austin (Linux)",
+    firmware_note=(
+        "Fire OS 5. The 7th gen needs the pin-short entry on current firmware; "
+        "there is no volume-button shortcut on austin."
+    ),
+    blocked_builds=(),
+    known_builds=(),
+    options=(
+        _linux_option(
+            "Rebirth checks the tablet over adb, then runs the BootROM unlock "
+            "in WSL on Windows or from Linux, TWRP and the LineageOS 14.1/12.1 "
+            "builds (downloaded automatically).",
+            ("USB debugging", "WSL 2 + usbipd-win, or a Linux live USB (FireISO)", "case opening and pin short"),
+            "High. Opening the case and shorting a pin can damage the board; a "
+            "failed BootROM write needs a Linux or WSL recovery.",
+        ),
+        _debloat_option(),
+        _restore_option(),
+    ),
+    sources=(
+        ("Unlock thread (ford and austin)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-downgrade-fire-7-ford-and-austin.3899860"),
+        ("LineageOS 14.1 thread", "https://xdaforums.com/t/rom-unlocked-ford-austin-lineage-14-1-21-jun-2023.3962457"),
+        ("FireISO live USB", "https://github.com/amonet-kamakiri/fireiso/releases"),
+    ),
+    notes=(
+        "7th gen 2017, KFAUWI (also sold as Fire 7 Kids Edition). 1 GB RAM.",
+        "The thread has pin photos; VMs do not work for the BootROM handshake.",
+    ),
+    difficulty="advanced",
+    time_estimate="60-120 minutes the first time",
+)
+
+
+MUSTANG = Device(
+    codename="mustang",
+    name="Fire 7 (9th Generation)",
+    model="KFMUWI",
+    year=2019,
+    soc="MediaTek MT8163V/B (quad-core Cortex-A53)",
+    transport=(
+        "micro-USB. USB debugging is on in Fire OS; on newer builds the back "
+        "comes off and a testpoint is shorted to enter the BootROM."
+    ),
+    unlock=(
+        "amonet-mustang from a Linux live USB. Fire OS 6.3.1.2 (build "
+        "0002517050244) and older can use mtk-su for temporary root first; "
+        "newer builds need the hardware pin short."
+    ),
+    unlock_short="amonet-mustang (Linux)",
+    firmware_note=(
+        "Fire OS 6. mtk-su works only on 6.3.1.2 (build 0002517050244) and "
+        "below. Do not install Fire OS 7: reports say it breaks amonet."
+    ),
+    blocked_builds=(),
+    known_builds=(),
+    options=(
+        _linux_option(
+            "Rebirth checks the tablet over adb, then runs the BootROM unlock "
+            "in WSL on Windows or from Linux, TWRP and the LineageOS "
+            "14.1/16.0/18.1 builds from XDA.",
+            ("USB debugging", "WSL 2 + usbipd-win, or a Linux live USB (FireISO)", "mtk-su (old builds) or hardware pin short"),
+            "High. Opening the case and shorting a point can damage the board; "
+            "a failed BootROM write needs a Linux or WSL recovery.",
+        ),
+        _debloat_option(),
+        _restore_option(),
+    ),
+    sources=(
+        ("Unlock/unbrick thread (mustang)", "https://xdaforums.com/t/fire-7-2019-mustang-unbrick-downgrade-unlock-root.3944365"),
+        ("TWRP thread (mustang)", "https://xdaforums.com/t/recovery-mustang-twrp-touch-recovery-fire-7-2019-9th-gen.3949114"),
+        ("LineageOS 18.1 thread", "https://xdaforums.com/t/rom-11-0-unofficial-lineageos-18-1-for-amazon-fire-7-2019-mustang.4799483"),
+        ("FireISO live USB", "https://github.com/amonet-kamakiri/fireiso/releases"),
+    ),
+    notes=(
+        "9th gen 2019, KFMUWI. Do not use a VM: the thread says to boot a live USB.",
+        "Some 2020+ production runs are reported as hardware-fused and may not "
+        "unlock even with the pin short.",
+    ),
+    difficulty="advanced",
+    time_estimate="60-120 minutes the first time",
+)
+
+
+SHELDON = Device(
+    codename="sheldon",
+    name="Fire TV Stick Lite / Fire TV Stick (3rd Generation)",
+    model="AFTSS / AFTSSS",
+    year=2020,
+    soc="MediaTek MT8695D (quad-core Cortex-A53)",
+    transport=(
+        "micro-USB for power and ADB. No case opening is needed for this route."
+    ),
+    unlock=(
+        "The Fire TV Stick Lite and 3rd gen (sheldon / sheldonp) share one "
+        "route: GhostLock root.bat and downgrade.bat on Windows for the "
+        "preloader, then kamakiri on a Linux live USB."
+    ),
+    unlock_short="GhostLock + kamakiri (Linux stage)",
+    firmware_note=(
+        "Fire OS 7. Fire OS 7.2.7.3 and newer need the GhostLock preloader "
+        "downgrade first. GhostLock supports 7.2.3.4 through 7.7.1.7; older "
+        "builds can run kamakiri directly."
+    ),
+    blocked_builds=(),
+    known_builds=(),
+    options=(
+        _linux_option(
+            "Windows GhostLock steps prepare the preloader, then the Linux "
+            "kamakiri BootROM stage installs TWRP. LineageOS 20 (Android 13) "
+            "comes from amazon-oss/releases (lineage-20-sheldon-v0.5 or newer) "
+            "with sheldon-tz-PS7669.zip flashed first. /e/OS T is an alternative. "
+            "LineageOS 21+ is not offered (1 GB RAM).",
+            ("ADB debugging", "Kindle Fire drivers on Windows", "ghostlock-sheldon-v1.2.0.zip from XDA", "kamakiri-sheldon-1.0.zip and WSL 2 + usbipd-win (or FireISO Linux USB)"),
+            "High. The preloader downgrade and BootROM stage can brick the stick; "
+            "unbricking also needs Linux. Unlocking drops Widevine to L3, so "
+            "Netflix/Prime play in SD.",
+        ),
+        _debloat_option(tv=True),
+        _restore_option(tv=True),
+    ),
+    sources=(
+        ("Unlock thread (sheldon/sheldonp)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-tv-stick-3-and-fire-tv-stick-lite-sheldon-p.4410297/"),
+        ("Temp root + preloader downgrade (GhostLock)", "https://xdaforums.com/t/temp-root-downgrade-fire-tv-stick-lite-3rd-gen-sheldon-sheldonp.4800976/"),
+        ("Step-by-step unlock guide", "https://xdaforums.com/t/guide-bootloader-unlock-lineageos-20-e-os-fire-tv-stick-sheldon-sheldonp-ghostlock-kamakiri.4804384"),
+        ("LineageOS 20 thread", "https://xdaforums.com/t/rom-unofficial-13-lineageos-20-for-fire-tv-stick-lite-3rd-gen-sheldon-p.4792510"),
+        ("LineageOS 20 releases", "https://github.com/amazon-oss/releases/releases/tag/lineage-20-sheldon-v0.5"),
+    ),
+    notes=(
+        "Covers Fire TV Stick Lite (AFTSS, sheldon) and Fire TV Stick 3rd gen "
+        "(AFTSSS, sheldonp); one LineageOS 20 build covers both.",
+        "Windows only runs the GhostLock steps. The kamakiri BootROM stage needs "
+        "a Linux live USB (FireISO). If bootrom-step stops at `Recheck rpmb`, "
+        "the thread uses `rpmb-sheldon-v2.zip`.",
+        "Flash sheldon-tz-PS7669.zip in TWRP first, then LineageOS 20. LineageOS "
+        "20 is permissive SELinux; /e/OS T 4.1 is an alternative.",
+    ),
+    difficulty="advanced",
+    time_estimate="60-120 minutes the first time",
+)
+
+
+MANTIS = Device(
+    codename="mantis",
+    name="Fire TV Stick 4K (1st Generation)",
+    model="AFTMM",
+    year=2018,
+    soc="MediaTek MT8695",
+    transport=(
+        "micro-USB for power. The unlock needs the case opened, the heatshield "
+        "unclipped on the antenna-free side, and CLK/DAT0 shorted to ground."
+    ),
+    unlock=(
+        "kamakiri BootROM exploit (amonet-kamakiri-mantis v2.0.1) from a "
+        "Linux live USB with a patched kernel. On Fire OS 6.7.1.1 and newer, "
+        "Windows GhostLock downgrade.bat lowers the preloader first."
+    ),
+    unlock_short="GhostLock downgrade + kamakiri (Linux)",
+    firmware_note=(
+        "Fire OS 6. Sticks below 6.2.8.7 can run kamakiri directly; 6.7.1.1 "
+        "needs the GhostLock preloader downgrade first. Serials with VM190 or "
+        "higher have BootROM download mode fused off."
+    ),
+    blocked_builds=(),
+    known_builds=(),
+    options=(
+        _linux_option(
+            "Windows GhostLock steps (root.bat, downgrade.bat) lower the "
+            "preloader, then the Linux kamakiri stage writes TWRP. Rebirth "
+            "downloads the LineageOS 14.1 (Android 7.1.2) build for mantis; "
+            "known gaps are HDR, Dolby E-AC-3 and Alexa voice search.",
+            ("ADB debugging", "Kindle Fire drivers on Windows", "ghostlock-mantis-v1.0.0.zip from XDA", "kamakiri-mantis-v2.0.1.zip, case opening and WSL 2 + usbipd-win (or FireISO Linux USB)"),
+            "High. Case opening and pin short can damage the stick, and a failed "
+            "preloader write can brick it; unbricking needs Linux. Unlocking "
+            "drops Widevine to L3.",
+        ),
+        _debloat_option(tv=True),
+        _restore_option(tv=True),
+    ),
+    sources=(
+        ("Unlock thread (mantis)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-tv-stick-4k-mantis.3978459/"),
+        ("Temp root + preloader downgrade (GhostLock)", "https://xdaforums.com/t/temp-root-downgrade-fire-tv-stick-4k-1st-gen-mantis.4808520/"),
+        ("LineageOS 14.1 thread", "https://xdaforums.com/t/rom-unofficial-7-1-2-lineageos-14-1-for-amazon-fire-tv-stick-4k-mantis.4705783"),
+        ("FireISO live USB", "https://github.com/amonet-kamakiri/fireiso/releases"),
+    ),
+    notes=(
+        "1st gen Fire TV Stick 4K, AFTMM (mantis). The 2nd gen 4K family "
+        "(karat/mantra/mantra_plus) has its own entry.",
+        "Sticks whose serial contains VM190 or higher cannot be unlocked with "
+        "kamakiri at all.",
+        "Only LineageOS 14.1 exists for mantis; there is no LineageOS 20 build.",
+    ),
+    difficulty="advanced",
+    time_estimate="60-120 minutes the first time",
+)
+
+
+TANK = Device(
+    codename="tank",
+    name="Fire TV Stick (2nd Generation)",
+    model="AFTT",
+    year=2016,
+    soc="MediaTek MT8127D (quad-core Cortex-A7)",
+    transport=(
+        "micro-USB for power. The stick must be opened and CLK shorted to shield "
+        "ground while plugging in."
+    ),
+    unlock=(
+        "amonet-tank v1.2.2 runs bootrom-step.sh and fastboot-step.sh in WSL "
+        "on Windows or from Linux, then TWRP."
+    ),
+    unlock_short="amonet-tank (WSL / Linux)",
+    firmware_note=(
+        "Any Fire OS 5 build. Sticks manufactured December 2019 or later have "
+        "BootROM download mode disabled and cannot be unlocked."
+    ),
+    blocked_builds=(),
+    known_builds=(),
+    options=(
+        _linux_option(
+            "amonet-tank BootROM unlock in WSL on Windows or from Linux, then "
+            "TWRP and the LineageOS 14.1 (Android 7.1.2) build from "
+            "amazon-oss/releases (lineage-14.1-tank-v0.2 or newer). Netflix and "
+            "Dolby do not work.",
+            ("WSL 2 + usbipd-win, or a Linux live USB (FireISO)", "case opening and CLK pin short", "amonet-tank-v1.2.2.zip from XDA"),
+            "High. Opening the stick and shorting a pin can damage it; a failed "
+            "BootROM write needs a Linux or WSL recovery.",
+        ),
+        _debloat_option(tv=True),
+        _restore_option(tv=True),
+    ),
+    sources=(
+        ("Unlock thread (tank)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-tv-stick-2nd-gen-tank.3907002/"),
+        ("LineageOS 14.1 thread", "https://xdaforums.com/t/rom-unofficial-7-1-2-lineageos-14-1-for-amazon-fire-tv-stick-2nd-gen-tank.4808133"),
+        ("LineageOS 14.1 builds", "https://github.com/amazon-oss/releases/releases/tag/lineage-14.1-tank-v0.2"),
+        ("FireISO live USB", "https://github.com/amonet-kamakiri/fireiso/releases"),
+    ),
+    notes=(
+        "2nd gen Fire TV Stick, AFTT (tank), 2016. The newer 4K and 4K Max "
+        "sticks have their own entries.",
+        "Sticks made December 2019 or later cannot be unlocked.",
+        "Only LineageOS 14.1 exists for tank (older 12.1 route also exists).",
+    ),
+    difficulty="advanced",
+    time_estimate="60-120 minutes the first time",
+)
+
+
+# ---------------------------------------------------------------------------
+# Newer Fire tablets and Sticks with a Windows temporary-root + amonet route.
+# They share the same two-stage shape as onyx and raspite: GhostLock (or, on
+# maverick, SnuSnuRoot) gives a root shell over adb, then amonet's unlock.bat
+# writes the boot chain and TWRP. Magisk makes root stay.
+
+def _windows_unlock_option(detail: str, risk: str, needs: Tuple[str, ...]) -> FirmwareOption:
+    return FirmwareOption(
+        id="unlock",
+        name="Unlock + TWRP + Magisk root",
+        tagline="Temporary root, amonet unlock.bat, TWRP, then Magisk for persistent root.",
+        detail=detail,
+        risk=risk,
+        needs=needs,
+    )
+
+
+def _guide_option(
+    name: str, detail: str, risk: str, needs: Tuple[str, ...], family: str = "Android"
+) -> FirmwareOption:
+    """A BootROM unlock route: Rebirth checks the device and runs WSL where it can."""
+    return FirmwareOption(
+        id="linux-unlock",
+        name=name,
+        tagline="Rebirth checks the device and firmware, then runs the BootROM stage in WSL (or Linux) where a package exists.",
+        detail=detail,
+        risk=risk,
+        needs=needs,
+        family=family,
+    )
+
+
+def _info_option(name: str, detail: str, risk: str = "None. This plan only explains the status.") -> FirmwareOption:
+    return FirmwareOption(
+        id="info",
+        name=name,
+        tagline="What this model is and why there is no automatic method.",
+        detail=detail,
+        risk=risk,
+        needs=("The model number from Settings or the label",),
+        family="Info",
+    )
+
+
+def _device(
+    codename: str,
+    name: str,
+    model: str,
+    year: int,
+    soc: str,
+    *,
+    unlock: str,
+    unlock_short: str,
+    firmware_note: str,
+    options: Tuple[FirmwareOption, ...],
+    sources: Tuple[Tuple[str, str], ...],
+    notes: Tuple[str, ...],
+    display: str = "",
+    memory: str = "",
+    support: str = "guide",
+    product: str = "",
+    transport: str = "",
+    difficulty: str = "advanced",
+    time_estimate: str = "60-120 minutes the first time",
+    image: str = "",
+) -> Device:
+    """Compact constructor for the entries added after the original catalogue."""
+    return Device(
+        codename=codename,
+        name=name,
+        model=model,
+        product=product,
+        year=year,
+        soc=soc,
+        transport=transport
+        or "USB cable to the PC. ADB debugging is needed for the check and the "
+        "Windows steps; the BootROM stage needs a Linux live USB.",
+        unlock=unlock,
+        unlock_short=unlock_short,
+        firmware_note=firmware_note,
+        blocked_builds=(),
+        known_builds=(),
+        options=options,
+        sources=sources,
+        notes=notes,
+        difficulty=difficulty,
+        time_estimate=time_estimate,
+        display=display,
+        memory=memory,
+        image=image,
+        support=support,
+    )
+
+
+QUARTZ = _device(
+    "quartz",
+    "Fire 7 (12th Generation)",
+    "KFQUWI",
+    2022,
+    "MediaTek MT8168V/B (octa-core Cortex-A53)",
+    display="7-inch 1024x600",
+    memory="2 GB RAM; 16/32 GB storage",
+    support="method",
+    unlock=(
+        "GhostLock (CVE-2026-43499) gives a temporary root shell, then "
+        "amonet-quartz v1.0.0 unlock.bat writes the boot chain, fastboot and "
+        "TWRP. Both stages run on Windows; Magisk makes root persistent."
+    ),
+    unlock_short="GhostLock + amonet-quartz",
+    firmware_note=(
+        "Fire OS 8. Builds up to 8.3.3.8 (RS8338/3339) are rootable. "
+        "RS8338/3358 patches GhostLock, and so does anything newer. Read the "
+        "build number before you start."
+    ),
+    options=(
+        _windows_unlock_option(
+            "Runs GhostLock root.bat, amonet-quartz's unlock.bat, TWRP, Magisk "
+            "31.1 and the root check, then blocks Fire OS updates. LineageOS is "
+            "official for quartz and is a separate install after the unlock.",
+            "High. A failed bootloader write can brick the tablet. Never write "
+            "LK, preloader or TZ by hand. Restore stock only through TWRP.",
+            ("USB debugging", "Kindle Fire drivers on Windows", "ghostlock-quartz ZIP and amonet-quartz ZIP", "Magisk-v31.1.apk"),
+        ),
+        _play_option(),
+        _debloat_option(),
+        _restore_option(),
+    ),
+    sources=(
+        ("Unlock thread (quartz)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-fire-7-12th-gen-2022-quartz.4810061"),
+        ("Temporary root (quartz)", "https://xdaforums.com/t/temp-root-amazon-fire-7-12th-gen-quartz.4810054"),
+        ("LineageOS wiki (quartz)", "https://wiki.lineageos.org/devices/quartz/"),
+        ("Fire OS notice (GhostLock patch)", "https://www.reddit.com/r/AmazonFire/comments/1y0gjbz/important_notice_regarding_bootloader_unlocking/"),
+    ),
+    notes=(
+        "12th gen 2022, KFQUWI. Use this entry for the 2022 Fire 7; the 2024 "
+        "Fire HD 8 is raspite and the 9th gen Fire 7 is mustang.",
+        "Fire OS 8.3.3.8 build 3358 patches GhostLock. Keep the tablet offline "
+        "until the unlock is finished.",
+    ),
+)
+
+
+MAVERICK = _device(
+    "maverick",
+    "Fire HD 10 (9th Generation)",
+    "KFMAWI",
+    2019,
+    "MediaTek MT8183 (octa-core Cortex-A73/A53)",
+    display="10.1-inch 1920x1200",
+    memory="2/4 GB RAM; 32/64 GB storage",
+    support="method",
+    unlock=(
+        "A temporary root shell (SnuSnuRoot CVE-2019-2181 or the "
+        "CVE-2024-31317 variant from the temp-root thread), then "
+        "amonet-maverick v1.1.0 unlock.bat writes fastboot and TWRP. Windows "
+        "runs both stages; Magisk makes root persistent."
+    ),
+    unlock_short="temp root + amonet-maverick",
+    firmware_note=(
+        "Fire OS 7. The working temporary root depends on the exact build: "
+        "mtk-su worked on 7.3.1.0 and the newer variants cover later builds. "
+        "Read the build and the temp-root thread before you start."
+    ),
+    options=(
+        _windows_unlock_option(
+            "Runs the manual temporary root, amonet-maverick's unlock.bat, TWRP, "
+            "Magisk 31.1, the root check and OTA blocking. A LineageOS 24 beta "
+            "for maverick is published by amazon-oss/releases; flashing it is "
+            "a separate manual step after the unlock.",
+            "High. A failed bootloader write can brick the tablet. Never write "
+            "LK, preloader or TZ. Restore stock only through TWRP.",
+            ("USB debugging", "Kindle Fire drivers on Windows", "temp-root package (SnuSnuRoot or CVE-2024-31317)", "amonet-maverick-v1.1.0.zip", "Magisk-v31.1.apk"),
+        ),
+        _play_option(),
+        _debloat_option(),
+        _restore_option(),
+    ),
+    sources=(
+        ("Unlock thread (maverick)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-fire-hd-10-9th-gen-2019-maverick.4811708/"),
+        ("Temporary root (SnuSnuRoot, CVE-2019-2181)", "https://xdaforums.com/t/temp-root-amazon-fire-hd-10-9th-gen-maverick.4811436/"),
+        ("Temporary root (CVE-2024-31317)", "https://xdaforums.com/t/temp-root-fire-hd-10-9th-gen-maverick.4811706"),
+        ("LineageOS 24 beta", "https://github.com/amazon-oss/releases/releases/tag/lineage-24-maverick-v0.1"),
+    ),
+    notes=(
+        "9th gen 2019, KFMAWI. The 11th gen 2021 is trona and the 2023 model "
+        "is tungsten; the packages are not interchangeable.",
+        "The temporary root is lost on reboot. Do the whole unlock in one "
+        "sitting and keep the tablet off Wi-Fi.",
+    ),
+)
+
+
+SUNSTONE = _device(
+    "sunstone",
+    "Fire Max 11 (13th Generation)",
+    "KFSNWI",
+    2023,
+    "MediaTek MT8188J (octa-core Cortex-A78/A55)",
+    display="11-inch 2000x1200",
+    memory="4 GB RAM; 64/128 GB storage",
+    support="method",
+    unlock=(
+        "GhostLock (kernel 5.10, CVE-2026-43499) gives a temporary root "
+        "shell, then amonet-sunstone v1.1.0 unlock.bat writes the boot chain, "
+        "fastboot and TWRP. Windows runs both stages; Magisk keeps root."
+    ),
+    unlock_short="GhostLock + amonet-sunstone",
+    firmware_note=(
+        "Fire OS 8. Builds up to 8.3.3.8 (RS8338/3339) are rootable; "
+        "RS8338/3358 patches GhostLock, and later builds do too. Keep it "
+        "offline until the unlock is done."
+    ),
+    options=(
+        _windows_unlock_option(
+            "Runs GhostLock root.bat, amonet-sunstone's unlock.bat, TWRP, Magisk "
+            "31.1, the root check and OTA blocking. LineageOS 24 is official "
+            "for sunstone and installs separately after the unlock.",
+            "High. A failed bootloader write can brick the tablet. Never write "
+            "LK, preloader or TZ. Restore stock only through TWRP.",
+            ("USB debugging", "Kindle Fire drivers on Windows", "ghostlock-sunstone ZIP and amonet-sunstone ZIP", "Magisk-v31.1.apk"),
+        ),
+        _play_option(),
+        _debloat_option(),
+        _restore_option(),
+    ),
+    sources=(
+        ("Unlock thread (sunstone)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-max-11-2023-sunstone.4800303"),
+        ("LineageOS / amazon-oss releases", "https://github.com/amazon-oss/releases"),
+        ("Fire OS notice (GhostLock patch)", "https://www.reddit.com/r/AmazonFire/comments/1y0gjbz/important_notice_regarding_bootloader_unlocking/"),
+    ),
+    notes=(
+        "Fire Max 11 (2023), KFSNWI. Amazon calls the model 13th generation; "
+        "the codename is sunstone, not cairo.",
+        "Fire OS 8.3.3.8 build 3358 patches GhostLock. Do not update.",
+    ),
+)
+
+
+TUNGSTEN = _device(
+    "tungsten",
+    "Fire HD 10 (13th Generation)",
+    "KFTUWI",
+    2023,
+    "MediaTek MT8186A (octa-core Cortex-A76/A55)",
+    display="10.1-inch 1920x1200",
+    memory="3/4 GB RAM; 32/64 GB storage",
+    support="method",
+    unlock=(
+        "GhostLock (CVE-2026-43499) gives a temporary root shell, then "
+        "amonet-tungsten v1.1.0 unlock.bat writes fastboot and TWRP. Windows "
+        "runs both stages; Magisk keeps root."
+    ),
+    unlock_short="GhostLock + amonet-tungsten",
+    firmware_note=(
+        "Fire OS 8. Builds up to 8.3.3.8 (RS8338/3339) are rootable; "
+        "RS8338/3358 patches GhostLock. Some units report the secure-boot eFuse "
+        "already set, and those cannot be unlocked at all."
+    ),
+    options=(
+        _windows_unlock_option(
+            "Runs GhostLock root.bat, amonet-tungsten's unlock.bat, TWRP, Magisk "
+            "31.1, the root check and OTA blocking. If the eFuse is set, the "
+            "unlock step refuses and says so. LineageOS builds are reported "
+            "separately in the community; flashing one is a manual step.",
+            "High. A failed bootloader write can brick the tablet, and a set "
+            "eFuse blocks the unlock. Never write LK, preloader or TZ.",
+            ("USB debugging", "Kindle Fire drivers on Windows", "ghostlock-tungsten ZIP and amonet-tungsten ZIP", "Magisk-v31.1.apk"),
+        ),
+        _play_option(),
+        _debloat_option(),
+        _restore_option(),
+    ),
+    sources=(
+        ("Unlock thread (tungsten)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-fire-hd-10-13th-gen-2023-tungsten.4809028"),
+        ("Temporary root (tungsten)", "https://xdaforums.com/t/temp-root-amazon-fire-hd-10-13th-gen-2023-tungsten.4809027"),
+        ("eFuse report", "https://github.com/ericsandine/fire-hd10-tungsten-root"),
+    ),
+    notes=(
+        "13th gen 2023, KFTUWI. This is not trona (11th gen 2021) or maverick "
+        "(9th gen 2019).",
+        "Some units have the secure-boot eFuse set and cannot be unlocked. "
+        "Check the unlock thread before you buy or start.",
+    ),
+)
+
+
+KARA = _device(
+    "kara",
+    "Fire TV Stick 4K Max (1st Generation)",
+    "AFTKA / K2R2TE",
+    2021,
+    "MediaTek MT8696 (quad-core Cortex-A55)",
+    display="TV output; the stick has no screen",
+    memory="2 GB RAM; 8 GB storage",
+    support="method",
+    image="fire-tv.png",
+    unlock=(
+        "GhostLock (kernel 4.14, CVE-2026-43499) gives a temporary root "
+        "shell over adb, then amonet-kara v1.1.0's unlock.bat writes kaeru "
+        "into LK, unlocks fastboot and installs TWRP. Both stages run on "
+        "Windows; Magisk makes root persistent."
+    ),
+    unlock_short="GhostLock + amonet-kara",
+    transport=(
+        "micro-USB for power and ADB. Enable Settings > My Fire TV > Developer "
+        "Options > ADB debugging first. Unbricking needs Linux."
+    ),
+    firmware_note=(
+        "Fire OS 7. GhostLock and amonet-kara support the builds listed in the "
+        "two XDA threads; later Fire OS 7 builds and Fire OS 8 patch the route. "
+        "Read the build in Settings > My Fire TV > About before you start."
+    ),
+    options=(
+        _windows_unlock_option(
+            "Runs GhostLock root.bat for the temporary shell, amonet-kara's "
+            "unlock.bat for kaeru and TWRP, then Magisk, a root check and OTA "
+            "blocking. TWRP has no touch on a stick: use an OTG mouse or the "
+            "twrp commands over adb. Unbricking needs Linux.",
+            "High. A failed LK write can brick the stick and unbricking needs "
+            "Linux. Keep the cable connected and do not reboot during the run.",
+            ("ADB debugging", "Kindle Fire drivers on Windows", "ghostlock-kara ZIP and amonet-kara ZIP", "Magisk-v31.1.apk"),
+        ),
+        _debloat_option(tv=True),
+        _restore_option(tv=True),
+    ),
+    sources=(
+        ("Unlock thread (kara)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-tv-stick-4k-max-1st-gen-kara.4810185/"),
+        ("Temporary root (kara)", "https://xdaforums.com/t/temp-root-fire-tv-stick-4k-max-1st-gen-kara.4801361/"),
+        ("GhostLock source", "https://github.com/R0rt1z2/GhostLock"),
+    ),
+    notes=(
+        "1st gen 4K Max (2021), AFTKA / K2R2TE. The 2nd gen 4K Max family is "
+        "karat; the 1st gen 4K is mantis.",
+        "The temporary root is gone after a reboot: plan the unlock in one "
+        "sitting, GhostLock then unlock.bat.",
+    ),
+)
+
+
+# ---------------------------------------------------------------------------
+# Legacy Fire tablets: amonet is Linux-only. The plan checks the model and
+# firmware over adb, then gives the exact Linux BootROM steps and the thread's
+# ROM links. Every model here is documented as never patched by Amazon.
+
+def _legacy_amonet(
+    codename: str,
+    name: str,
+    model: str,
+    year: int,
+    soc: str,
+    display: str,
+    memory: str,
+    page: str,
+    package: str,
+    extra_note: str = "",
+    product: str = "",
+) -> Device:
+    return _device(
+        codename,
+        name,
+        model,
+        year,
+        soc,
+        product=product,
+        display=display,
+        memory=memory,
+        support="guide",
+        unlock=(
+            "%s from a Linux live USB: bootrom-step.sh enters the BootROM "
+            "(hold the right keys or short the test point the thread shows), "
+            "then fastboot-step.sh installs TWRP. Rebirth checks the model over "
+            "adb and guides that stage." % package
+        ),
+        unlock_short="%s (Linux)" % package,
+        firmware_note=(
+            "Amazon never patched this route on %s, so all shipped Fire OS "
+            "builds are listed as supported in the thread. %s"
+            % (codename, extra_note)
+        ),
+        options=(
+            _guide_option(
+                "Unlock + TWRP",
+                "Rebirth checks the model over adb, then runs the BootROM "
+                "unlock (%s) in WSL on Windows or from Linux, TWRP and the "
+                "LineageOS/legacy ROM build when a fixed release exists." % package,
+                "High. A wrong package or an interrupted BootROM write can "
+                "brick the tablet; unbricking also needs Linux or WSL. Use the "
+                "exact package for this model.",
+                ("USB debugging", "WSL 2 + usbipd-win, or a Linux live USB (FireISO)", "%s release package" % package),
+            ),
+            _debloat_option(),
+            _restore_option(),
+        ),
+        sources=(("Unlock thread (%s)" % codename, page),),
+        notes=(
+            "%d, %s. %s" % (year, model, extra_note or "Keep the tablet offline until the unlock is done."),
+            "Rebirth runs the packaged BootROM scripts in WSL on Windows when "
+            "WSL 2 and usbipd-win are available, or from Linux, and gives the "
+            "source-thread steps for the rest.",
+        ),
+    )
+
+
+ARIEL = _legacy_amonet(
+    "ariel", "Fire HD 6 (4th Generation)", "KFARWI", 2014,
+    "MediaTek MT8135V (dual Cortex-A15 + dual Cortex-A7)",
+    "6-inch 1280x800", "1 GB RAM; 8/16 GB storage",
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-hd7-hd6-ariel.4679761/",
+    "amonet-ariel",
+    "2014 4th gen. The prep thread has a Fire OS 5 downgrade route: https://xdaforums.com/t/root-twrp-downgrade-fire-hd7-hd6-ariel.4676003",
+)
+
+ASTON = _legacy_amonet(
+    "aston", "Fire HD 7 (4th Generation)", "KFASWI", 2014,
+    "MediaTek MT8135V (dual Cortex-A15 + dual Cortex-A7)",
+    "7-inch 1280x800", "1 GB RAM; 8/16 GB storage",
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-hd7-hd6-ariel.4679761/",
+    "amonet-ariel",
+    "2014 4th gen. The same amonet-ariel package covers the Fire HD 6 and 7.",
+)
+
+MEMPHIS = _legacy_amonet(
+    "memphis", "Fire HD 8 (5th Generation)", "KFMEWI", 2015,
+    "MediaTek MT8135V (dual Cortex-A15 + dual Cortex-A7)",
+    "8-inch 1280x800", "1 GB RAM; 8/16 GB storage",
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-hd-8-10-2015-thebes-and-memphis.4680312",
+    "amonet-thempis",
+    "2015 5th gen. amonet-thempis covers memphis and thebes.",
+)
+
+THEBES = _legacy_amonet(
+    "thebes", "Fire HD 10 (5th Generation)", "KFTBWI", 2015,
+    "MediaTek MT8135V (dual Cortex-A15 + dual Cortex-A7)",
+    "10.1-inch 1280x800", "1 GB RAM; 16/32 GB storage",
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-hd-8-10-2015-thebes-and-memphis.4680312",
+    "amonet-thempis",
+    "2015 5th gen. amonet-thempis covers memphis and thebes.",
+)
+
+GIZA = _legacy_amonet(
+    "giza", "Fire HD 8 (6th Generation)", "KFGIWI", 2016,
+    "MediaTek MT8163V/B (quad Cortex-A53)",
+    "8-inch 1280x800", "1.5 GB RAM; 8/16 GB storage",
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-hd-8-2016-giza.4303443",
+    "amonet-giza",
+    "2016 6th gen.",
+)
+
+DOUGLAS = _legacy_amonet(
+    "douglas", "Fire HD 8 (7th Generation)", "KFDOWI", 2017,
+    "MediaTek MT8163V/B (quad Cortex-A53)",
+    "8-inch 1280x800", "2 GB RAM; 16/32 GB storage",
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-hd-8-2017-douglas.3962846/",
+    "amonet-douglas",
+    "2017 7th gen.",
+)
+
+SUEZ = _legacy_amonet(
+    "suez", "Fire HD 10 (7th Generation)", "KFSUWI", 2017,
+    "MediaTek MT8173M (dual Cortex-A72 + dual Cortex-A53)",
+    "10.1-inch 1920x1200", "2 GB RAM; 32/64 GB storage",
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-hd-10-2017-suez.3913639",
+    "amonet-suez",
+    "2017 7th gen.",
+)
+
+KARNAK = _legacy_amonet(
+    "karnak", "Fire HD 8 (8th Generation)", "KFKAWI", 2018,
+    "MediaTek MT8163V/B (quad Cortex-A53)",
+    "8-inch 1280x800", "1.5 GB RAM; 16/32 GB storage",
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-hd-8-2018-karnak-amonet-3.3963496",
+    "amonet-karnak",
+    "2018 8th gen. mtk-su also gives temporary root on Fire OS 6.3.1.2; the amonet route covers all builds.",
+)
+
+
+# ---------------------------------------------------------------------------
+# Echo and Fire TV models with a public but advanced route. They are plan-first:
+# Rebirth checks model and firmware over adb and then gives the exact steps.
+
+def _guide_device(
+    codename: str,
+    name: str,
+    model: str,
+    year: int,
+    soc: str,
+    image: str,
+    unlock: str,
+    unlock_short: str,
+    firmware_note: str,
+    detail: str,
+    risk: str,
+    needs: Tuple[str, ...],
+    page: str,
+    notes: Tuple[str, ...],
+    display: str = "",
+    memory: str = "",
+    product: str = "",
+    support: str = "guide",
+    extra_sources: Tuple[Tuple[str, str], ...] = (),
+) -> Device:
+    return _device(
+        codename,
+        name,
+        model,
+        year,
+        soc,
+        product=product,
+        display=display,
+        memory=memory,
+        unlock=unlock,
+        unlock_short=unlock_short,
+        firmware_note=firmware_note,
+        options=(
+            _guide_option("Unlock + TWRP", detail, risk, needs),
+            _debloat_option(tv="fire tv" in name.lower()),
+            _restore_option(tv="fire tv" in name.lower()),
+        ),
+        sources=(("Unlock thread (%s)" % codename, page),) + extra_sources,
+        notes=notes,
+        image=image,
+        support=support,
+    )
+
+
+ATHENA = _guide_device(
+    "athena", "Echo Show 8 (2nd Generation)", "A8H3N2 / AEOAT", 2021, "MediaTek MT8183",
+    "echo-show.png",
+    "saiyaku-athena v1.1.1 reads the serial port pads (TP103 TX, TP104 RX), "
+    "unlocks the bootloader and installs TWRP. No soldering to the SoC is "
+    "needed if the test pads can be probed.",
+    "saiyaku-athena (serial pads)",
+    "Fire OS 6. The saiyaku profiles cover builds 7561 to 7574. Read the "
+    "build and the device notes before opening the Show.",
+    "The saiyaku-athena thread has the pad map and Linux steps. Rebirth "
+    "checks the model over adb, then guides the serial-port stage, unlock "
+    "and TWRP, and downloads the LineageOS build for athena.",
+    "High. Opening the Show and probing pads can damage it, and the BootROM "
+    "stage needs Linux. Do not try this without the thread's photos.",
+    ("Opening the Show and a Linux live USB", "saiyaku-athena v1.1.1 from XDA", "serial adapter or probes for TP103/TP104"),
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-8-2nd-gen-2021-athena.4804958/",
+    ("The 2019 Show 8 is crown and has a Windows route. This entry is the 2021 2nd gen only.",),
+    display="8-inch 1280x800", memory="2 GB RAM; 8 GB storage", product="athena",
+    extra_sources=(("Device notes (athena)", "https://github.com/Gamer92000/echo-dot-assist/blob/main/devices/athena/README.md"),),
+)
+
+CUPCAKE = _guide_device(
+    "cupcake", "Echo Input", "C1125P / AEOCK", 2018, "MediaTek MT8516", "echo-speaker.png",
+    "kamakiri-cupcake v1.0.0 reaches the BootROM over micro-USB and installs "
+    "TWRP. No soldering is needed on this model.",
+    "kamakiri-cupcake (WSL / Linux)",
+    "Fire OS 5. The kamakiri route works on the shipped builds; keep the "
+    "Echo Input offline until the unlock is done.",
+    "Rebirth checks the model over adb, then runs kamakiri-cupcake's "
+    "bootrom-step.sh and fastboot-step.sh in WSL 2 with usbipd-win on Windows "
+    "or from Linux, then TWRP.",
+    "High. A failed BootROM write needs a Linux or WSL recovery; use the exact "
+    "package for this model.",
+    ("ADB debugging", "WSL 2 + usbipd-win, or a Linux live USB (FireISO)", "kamakiri-cupcake-v1.0.0.zip from XDA"),
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-input-2018-cupcake.4797603/",
+    ("Echo Input (2018), no speaker: it needs an external speaker or headphones.",),
+    product="cupcake",
+)
+
+BROWNIE = _guide_device(
+    "brownie", "Echo Dot (4th Generation)", "B7W64E / AEOBN", 2020, "MediaTek MT8512BAAV", "echo-speaker.png",
+    "Community bl2/USB-loader unlock (Gamer92000's firebreak fork): soldered "
+    "USB test pads, then ram-boot the access loader and write rooted slot B.",
+    "bl2 / USB-loader (soldered pads)",
+    "Fire OS 6. The community support is one confirmed unit, so treat the "
+    "build and model as experimental.",
+    "The firebreak fork's devices.md and MODELS.md have the pad locations and "
+    "`unlock --device brownie` steps. Rebirth does not automate soldering; "
+    "the plan explains the route and checks the model over adb.",
+    "High. Soldering to the main board can destroy the Dot, and the route is community-supported only.",
+    ("Micro-soldering tools and USB test pads", "a Linux live USB", "Gamer92000/firebreak fork"),
+    "https://github.com/Gamer92000/firebreak/blob/main/docs/devices.md",
+    ("Only one unit is confirmed in the community notes. The Dot 4 with Clock (ganache) is not supported.",),
+    product="brownie",
+    extra_sources=(("Model notes", "https://github.com/Gamer92000/echo-dot-assist/blob/main/devices/MODELS.md"),),
+)
+
+CANNOLI = _guide_device(
+    "cannoli", "Echo Dot (5th Generation)", "C2N6L4 / AEOCA", 2022, "MediaTek MT8519", "echo-speaker.png",
+    "bl2-cannoli v1.0.0 / firebreak community route: soldered USB pads and a "
+    "U-Boot FIT check bypass (CVE-2026-46728).",
+    "bl2-cannoli (soldered pads)",
+    "Fire OS 6. Check the firebreak README and Pinna docs for the builds covered; the community route is new.",
+    "The firebreak README and Pinna device docs give the exact `unlock --device cannoli` steps and pads. Rebirth checks the model over adb and guides them.",
+    "High. Soldering and a new exploit can brick the Dot; support is community-level.",
+    ("Micro-soldering tools and USB pads", "a Linux live USB", "firebreak release with cannoli support"),
+    "https://github.com/bboe/firebreak",
+    ("The Dot 5 with Clock (cheesecake) and Echo Pop (churro) have no public method.",),
+    product="cannoli",
+    extra_sources=(("Pinna device docs", "https://getpinna.dev/docs/devices"),),
+)
+
+LASER = _guide_device(
+    "laser", "Echo (4th Generation)", "L4S3RE", 2020, "MediaTek MT8512", "echo-speaker.png",
+    "Gamer92000's firebreak fork supports `unlock --device laser`: a "
+    "RAM-booted access loader writes rooted slot B.",
+    "firebreak fork (laser)",
+    "Fire OS 6. Community-supported; check the fork's docs for the covered builds.",
+    "Use the fork's `unlock --device laser` steps. Rebirth checks the model over adb and guides the route; it does not automate the fork.",
+    "High. Experimental community route.",
+    ("ADB access", "Gamer92000/firebreak fork"),
+    "https://github.com/bboe/firebreak",
+    ("Echo 4th gen (2020) with the spherical design. Not radar (2nd gen).",),
+    product="laser",
+    extra_sources=(("Fork device docs", "https://github.com/Gamer92000/firebreak/blob/main/docs/devices.md"),),
+)
+
+BUELLER = _guide_device(
+    "bueller", "Fire TV (1st Generation)", "AFTB / CL1130", 2014, "Qualcomm APQ8064T", "fire-tv.png",
+    "cuber (CVE-2014-0973) bootloader unlock, then TWRP and custom ROMs via "
+    "fastboot. Only firmware 51.1.0.2 and older is vulnerable.",
+    "cuber (legacy, old firmware)",
+    "Fire OS 3: only firmware 51.1.0.2 and earlier can use cuber. Newer firmware closes it.",
+    "The XDA bueller thread has the cuber package and fastboot steps. Rebirth checks the model over adb and guides the route.",
+    "High. Wrong firmware bricks the box; cuber only works on old builds.",
+    ("Fire OS 51.1.0.2 or older", "a Linux or Windows PC with fastboot"),
+    "https://xdaforums.com/t/firetv-1-bueller-full-bootloader-unlock.3031867",
+    ("Fire TV 1st gen box (2014), not the Stick (montoya).",),
+    display="TV output", memory="2 GB RAM; 8 GB storage", product="bueller",
+)
+
+SLOANE = _guide_device(
+    "sloane", "Fire TV (2nd Generation)", "AFTS / DV83WY", 2015, "MediaTek MT8173C", "fire-tv.png",
+    "amonet-sloane unlock and TWRP in WSL on Windows or from Linux. Amazon never patched it.",
+    "amonet-sloane (WSL / Linux)",
+    "Fire OS 5: all builds are listed as supported by the amonet-sloane thread.",
+    "Rebirth checks the model over adb, then runs the amonet-sloane bootrom-step.sh and fastboot-step.sh in WSL 2 with usbipd-win on Windows or from Linux, then TWRP and a ROM from the thread.",
+    "High. A failed BootROM write needs a Linux or WSL recovery.",
+    ("ADB debugging", "WSL 2 + usbipd-win, or a Linux live USB (FireISO)", "amonet-sloane from XDA"),
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-firetv-2-sloane.4222331/",
+    ("Fire TV 2nd gen box (2015). Not the pendant or Cube.",),
+    display="TV output", memory="2 GB RAM; 8 GB storage", product="sloane",
+)
+
+NEEDLE = _guide_device(
+    "needle", "Fire TV (3rd Generation)", "AFTN / LDC9WZ", 2017, "Amlogic S905Z", "fire-tv.png",
+    "firefu root and unlock, only if the firmware is Fire OS 6.2.5.8 or older.",
+    "firefu (old firmware)",
+    "Fire OS 6: firefu works only up to 6.2.5.8. Later builds patch it.",
+    "The firefu XDA thread has the package and USB steps. Rebirth checks model and firmware over adb and guides the procedure.",
+    "High. Firmware above 6.2.5.8 cannot use firefu.",
+    ("Fire OS 6.2.5.8 or older", "USB-A male to male cable or ADB access"),
+    "https://xdaforums.com/t/root-rooting-the-firetv-cube-and-pendant-with-firefu.3861272/",
+    ("Fire TV 3rd gen pendant (2017).",),
+    display="TV output", memory="2 GB RAM; 8 GB storage", product="needle",
+)
+
+STARK = _guide_device(
+    "stark", "Fire TV Cube (1st Generation)", "AFTA / EX69VW", 2018, "Amlogic S905Z", "fire-tv.png",
+    "firefu root and unlock, only if the firmware is Fire OS 6.2.5.8 or older.",
+    "firefu (old firmware)",
+    "Fire OS 6: firefu works only up to 6.2.5.8. Later builds patch it.",
+    "The firefu XDA thread has the package and USB steps. Rebirth checks model and firmware over adb and guides the procedure.",
+    "High. Firmware above 6.2.5.8 cannot use firefu.",
+    ("Fire OS 6.2.5.8 or older", "USB-A male to male cable or ADB access"),
+    "https://xdaforums.com/t/root-rooting-the-firetv-cube-and-pendant-with-firefu.3861272/",
+    ("Fire TV Cube 1st gen (2018).",),
+    display="TV output", memory="2 GB RAM; 16 GB storage", product="stark",
+)
+
+RAVEN = _guide_device(
+    "raven", "Fire TV Cube (2nd Generation)", "AFTR / A78V3N", 2019, "Amlogic S922X", "fire-tv.png",
+    "amonet-raven unlock and TWRP up to PS7292; on newer builds GhostLock "
+    "gives a temporary root shell (PS7713).",
+    "amonet-raven / GhostLock",
+    "Fire OS 7: amonet works up to PS7292. On PS7713 and nearby builds only the GhostLock temp-root port is listed.",
+    "The raven thread gives amonet bootrom-step.sh and fastboot-step.sh; the temp-root thread gives the GhostLock steps for newer builds. Rebirth checks model and firmware over adb and guides the matching route.",
+    "High. BootROM work needs Linux, and a wrong preloader write can brick the Cube.",
+    ("ADB debugging", "a Linux live USB (FireISO)", "amonet-raven or the GhostLock raven package from XDA"),
+    "https://xdaforums.com/t/unlock-root-twrp-unbrick-firetv-2nd-gen-cube-raven-ps7242.4445971/",
+    ("Fire TV Cube 2nd gen (2019).",),
+    display="TV output", memory="2 GB RAM; 16 GB storage", product="raven",
+    extra_sources=(("Temp root (GhostLock, raven)", "https://xdaforums.com/t/temp-root-firetv-3rd-gen-cube-gazelle-ps7715-2nd-gen-cube-raven-ps7713.4799743/"),),
+)
+
+GAZELLE = _guide_device(
+    "gazelle", "Fire TV Cube (3rd Generation)", "AFTGAZL / GA5Z9L", 2022, "Amlogic POP1-G", "fire-tv.png",
+    "gazelle_unlock v1.2: gazl_ghostlock gives a temporary root shell, "
+    "gazl_unlock.sh writes TWRP and Magisk and enables unrestricted fastboot/ADNL.",
+    "gazelle_unlock (GhostLock)",
+    "Fire OS 7: supported up to PS7717. Later builds are not covered.",
+    "The gazelle thread has the Windows/Linux steps: run gazl_ghostlock, then gazl_unlock.sh, then install Magisk and TWRP. Rebirth checks model and firmware over adb and guides it.",
+    "High. A failed bootloader write can brick the Cube.",
+    ("ADB debugging", "gazelle_unlock v1.2 from XDA", "a PC with adb and fastboot"),
+    "https://xdaforums.com/t/unlock-magisk-twrp-firetv-3nd-gen-cube-gazelle-ps7717.4800530/",
+    ("Fire TV Cube 3rd gen (2022), PS7717 or older.",),
+    display="TV output", memory="2 GB RAM; 16 GB storage", product="gazelle",
+)
+
+THOR = _guide_device(
+    "thor", "Fire HDX 7 (3rd Generation)", "KFTHWI / KFTHWA", 2013, "Qualcomm APQ8074", "fire-tablet.png",
+    "Legacy Qualcomm aboot bootloader unlock on old firmware, then TWRP and "
+    "custom ROMs. Root on 3.2.8 and older via towelroot; 4.x needs 4.5.2.",
+    "aboot unlock (legacy)",
+    "Fire OS 3/4: old firmware only. 4.x root needs build 4.5.2; newer builds close the route.",
+    "The HDX unlock threads have the aboot commands and firmware limits. Rebirth checks the model over adb and guides the manual fastboot steps.",
+    "High. Wrong firmware or a bad aboot write bricks the tablet.",
+    ("Old Fire OS build (3.2.8 or 4.5.2 depending on root step)", "a PC with adb and fastboot"),
+    "https://xdaforums.com/t/thor-apollo-unlocking-bootloader-with-any-firmware.3463982",
+    ("2013 HDX 7, Qualcomm APQ8074. The 2014 HDX 8.9 (saturn) has no bootloader unlock.",),
+    display="7-inch 1920x1200", memory="2 GB RAM; 16/32/64 GB storage", product="thor",
+)
+
+APOLLO = _guide_device(
+    "apollo", "Fire HDX 8.9 (3rd Generation)", "KFAPWI / KFAPWA", 2013, "Qualcomm APQ8074", "fire-tablet.png",
+    "Legacy Qualcomm aboot bootloader unlock on old firmware, then TWRP and "
+    "custom ROMs. Root on 3.2.8 and older via towelroot; 4.x needs 4.5.2.",
+    "aboot unlock (legacy)",
+    "Fire OS 3/4: old firmware only. 4.x root needs build 4.5.2; newer builds close the route.",
+    "The HDX unlock threads have the aboot commands and firmware limits. Rebirth checks the model over adb and guides the manual fastboot steps.",
+    "High. Wrong firmware or a bad aboot write bricks the tablet.",
+    ("Old Fire OS build (3.2.8 or 4.5.2 depending on root step)", "a PC with adb and fastboot"),
+    "https://xdaforums.com/t/thor-apollo-unlocking-bootloader-with-any-firmware.3463982",
+    ("2013 HDX 8.9, Qualcomm APQ8074. The 2014 HDX 8.9 (saturn) has no bootloader unlock.",),
+    display="8.9-inch 2560x1600", memory="2 GB RAM; 16/32/64 GB storage", product="apollo",
+)
+
+
+ROOK = _device(
+    "rook",
+    "Echo Spot (1st Generation)",
+    "VN94DQ / AEORK",
+    2017,
+    "MediaTek MT8163V (quad Cortex-A53)",
+    product="rook",
+    display="2.5-inch round screen",
+    memory="512 MB RAM; 8 GB storage",
+    support="method",
+    unlock=(
+        "firebreak drives amonet-rook v2.0.0 over the micro-USB port. It "
+        "installs TWRP and roots Fire OS 5.5.6.9, or returns the Spot to stock."
+    ),
+    unlock_short="firebreak (amonet-rook)",
+    transport="micro-USB power/data cable on the back. No opening or soldering.",
+    firmware_note=(
+        "Fire OS 5. firebreak supports the Spot through its `unlock fireos5` "
+        "target (5.5.6.9). Keep the Spot offline until the unlock is done."
+    ),
+    options=(
+        FirmwareOption(
+            id="fireos5",
+            name="Rooted Fire OS 5.5.6.9 + TWRP (firebreak)",
+            tagline="Unlock the Spot, install amonet-rook and TWRP, and root the Fire OS build.",
+            detail=(
+                "Runs `firebreak unlock fireos5`: amonet-rook v2.0.0, TWRP and "
+                "root adb on Fire OS 5.5.6.9. The Spot keeps its setup, and "
+                "`adb shell id -u` returns 0 afterwards."
+            ),
+            risk="Medium. Writes the boot chain; firebreak can resume a stopped run. Keep the cable and power connected.",
+            needs=("micro-USB data cable", "uv or a firebreak install"),
+        ),
+        FirmwareOption(
+            id="stock",
+            name="Return to stock",
+            tagline="Amazon's Fire OS, locked again.",
+            detail="`firebreak stock` writes a stock build and erases the Spot. Use it to undo the unlock or hand it on.",
+            risk="Erases the Spot and locks the bootloader again.",
+        ),
+    ),
+    sources=(
+        ("Unlock thread (rook)", "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-spot-2017-rook.4754878/"),
+        ("firebreak (Windows automation)", "https://github.com/bboe/firebreak"),
+    ),
+    notes=(
+        "Echo Spot 1st gen (2017), round screen, codename rook. The 2024 Spot "
+        "(baklava) has no public method.",
+    ),
+    difficulty="easy",
+    time_estimate="15-30 minutes",
+)
+
+
+# ---------------------------------------------------------------------------
+# Models with only a legacy/partial route or no public method. They are in the
+# wiki so a search before purchase or plug-in gives a clear answer.
+
+def _unsupported(
+    codename: str,
+    name: str,
+    model: str,
+    year: int,
+    soc: str,
+    image: str,
+    status: str,
+    detail: str,
+    notes: Tuple[str, ...],
+    page: str = "",
+    display: str = "",
+    memory: str = "",
+    product: str = "",
+) -> Device:
+    return _device(
+        codename,
+        name,
+        model,
+        year,
+        soc,
+        product=product,
+        display=display,
+        memory=memory,
+        unlock=detail,
+        unlock_short="No public method" if status == "none" else "Limited legacy route only",
+        firmware_note=detail,
+        options=(_info_option("No public root/jailbreak" if status == "none" else "Legacy/limited route only", detail),),
+        sources=(("Reference (%s)" % codename, page or "https://bitbyte.miraheze.org/wiki/Amazon_device_codenames"),),
+        notes=notes,
+        image=image,
+        support=status,
+        difficulty="not supported",
+        time_estimate="n/a",
+    )
+
+
+SATURN = _unsupported(
+    "saturn", "Fire HDX 8.9 (4th Generation)", "KFSAWI / KFSAWA", 2014, "Qualcomm MSM8084", "fire-tablet.png", "limited",
+    "Root only on old firmware (4.5.3 to 5.1.1) via KingRoot 4.8. No bootloader unlock, no Safestrap and no custom ROMs exist for saturn.",
+    ("The 2013 HDX 8.9 is apollo and can unlock its bootloader. This 2014 model cannot.",),
+    display="8.9-inch 2560x1600", memory="2 GB RAM; 16/32/64 GB storage", product="saturn",
+)
+
+MONTOYA = _unsupported(
+    "montoya", "Fire TV Stick (1st Generation)", "AFTM / W87CUN", 2014, "Broadcom BCM28155", "fire-tv.png", "limited",
+    "No bootloader unlock. Only legacy root (KingRoot/dirtycow) with TWRP through 2ndinit on Fire OS 5.2.1.x and older; newer builds need hardware eMMC work.",
+    ("The Fire TV 1st gen box (bueller) has a cuber unlock; the 1st gen Stick does not.",),
+    display="TV output", memory="1 GB RAM; 8 GB storage", product="montoya",
+)
+
+SOHO = _unsupported(
+    "soho", "Fire HD 7 (3rd Generation)", "KFSOWI", 2013, "TI OMAP4", "fire-tablet.png", "limited",
+    "Legacy KitKat-era root and ROM scene only. There is no amonet port; newer builds have no reliable root.",
+    ("Not to be confused with Fire HD 7 4th gen (aston), which has amonet-ariel.",),
+    display="7-inch 1280x800", memory="1 GB RAM; 8/16 GB storage", product="soho",
+)
+
+CALLIE = _unsupported(
+    "callie", "Fire TV Stick 4K Select", "AFTCA", 2025, "MediaTek MT8698 (Vega OS)", "fire-tv.png", "none",
+    "No public method. This Stick runs Vega OS, not Android: ADB and Android exploits do not apply, and only firmware analysis exists.",
+    ("Vega OS is Linux/Yocto-based. Do not follow Fire OS ADB guides for this model.",),
+    display="TV output", memory="2 GB RAM; 8 GB storage", product="callie",
+)
+
+CALYPSO = _unsupported(
+    "calypso", "Fire TV Stick HD (2nd Generation)", "AFTCA2", 2026, "MediaTek (Vega OS)", "fire-tv.png", "none",
+    "No public method. Vega OS device: no ADB root and no Android bootloader route.",
+    ("The 2024 Fire TV Stick HD is sheldon hardware; this 2026 model is Vega OS.",),
+    display="TV output", product="calypso",
+)
+
+CRUMPET = _unsupported(
+    "crumpet", "Echo Dot (3rd Generation) Refresh", "C78MP8", 2019, "MediaTek MT8516", "echo-speaker.png", "none",
+    "No public method. Its bootrom reports like a donut, but firebreak starts the donut route and then stops; no kit unlocks crumpet.",
+    ("The 2018 Dot 3 (donut, D9N29T) has a firebreak route. This refresh does not.",),
+    product="crumpet",
+)
+
+CHURRO = _unsupported(
+    "churro", "Echo Pop", "C2H4R9", 2023, "MediaTek MT8519AAA", "echo-speaker.png", "none",
+    "No public root or unlock.",
+    ("No community route is published for churro.",),
+    product="churro",
+)
+
+GANACHE = _unsupported(
+    "ganache", "Echo Dot (4th Generation) with Clock", "B7W644", 2020, "MediaTek MT8512", "echo-speaker.png", "none",
+    "No public root or unlock. Only the plain Dot 4 (brownie) has the community soldered-pad route.",
+    ("Not supported by the brownie firebreak fork.",),
+    product="ganache",
+)
+
+CHEESECAKE = _unsupported(
+    "cheesecake", "Echo Dot (5th Generation) with Clock", "C4E8S3", 2022, "MediaTek MT8519", "echo-speaker.png", "none",
+    "No public root or unlock. Only the plain Dot 5 (cannoli) has a community route.",
+    ("Not supported by the cannoli route.",),
+    product="cheesecake",
+)
+
+CROISSANT = _unsupported(
+    "croissant", "Echo Flex", "C77A68", 2019, "MediaTek MT8516", "echo-speaker.png", "none",
+    "No public root or unlock.",
+    ("No community route is published for croissant.",),
+    product="croissant",
+)
+
+OCTAVE = _unsupported(
+    "octave", "Echo Studio", "O2T2V3", 2019, "MediaTek MT8516", "echo-speaker.png", "none",
+    "No public root or unlock for the Echo Studio (1st or 2nd gen).",
+    ("The 2025 Echo Studio 2nd gen runs a different platform and also has no method.",),
+    product="octave",
+)
+
+HYPOS = _unsupported(
+    "hypnos", "Echo Show 5 (3rd Generation)", "H97N6S", 2023, "MediaTek MT8169BV (Vega OS)", "echo-show.png", "none",
+    "No public method. Runs Vega OS, not Android; ADB unlock guides do not apply.",
+    ("The 2019 and 2021 Show 5 models (checkers, cronos) have Windows unlock routes. This 2023 model does not.",),
+    display="5.5-inch 960x480", product="hypnos",
+)
+
+RHODES = _unsupported(
+    "rhodes", "Echo Show 8 (3rd Generation)", "R85SD6", 2023, "Amlogic POP1-R", "echo-show.png", "none",
+    "No public root or unlock.",
+    ("The 2019 Show 8 (crown) has a Windows route and the 2021 Show 8 (athena) has a manual serial-pad route. This 2023 model has none.",),
+    display="8-inch 1280x800", product="rhodes",
+)
+
+THEIA = _unsupported(
+    "theia", "Echo Show 10 (3rd Generation)", "T4E4AT", 2021, "MediaTek MT8183V / MT8512", "echo-show.png", "none",
+    "No public method. Same MT8183 family as athena, but no port or unlock is published.",
+    ("Do not use athena or crown packages on this model.",),
+    display="10.1-inch 1280x800 rotating", memory="2 GB RAM", product="theia",
+)
+
+HOYA = _unsupported(
+    "hoya", "Echo Show 15 (1st Generation)", "H6Y2A5", 2021, "Amlogic POP1-C", "echo-show.png", "none",
+    "No public root or unlock.",
+    ("The 2024 Show 15 2nd gen (cypress) also has no method.",),
+    display="15.6-inch 1920x1080", product="hoya",
+)
+
+BAKLAVA = _unsupported(
+    "baklava", "Echo Spot (2nd Generation)", "BV84J9", 2024, "MediaTek MT8519 (Vega OS)", "echo-show.png", "none",
+    "No public method. Vega OS device.",
+    ("The 2017 Spot (rook) has a firebreak route; this 2024 model does not.",),
+    display="2.83-inch round screen", product="baklava",
+)
+
+KNIGHT = _unsupported(
+    "knight", "Echo Show (1st Generation)", "MW46WB", 2017, "Intel Atom x5-Z8350", "echo-show.png", "none",
+    "No known root or unlock.",
+    ("The 2017 first Show is a different board from the Show 5 (checkers). It has no public unlock.",),
+    display="7-inch 1024x600", product="knight",
+)
+
+BISHOP = _unsupported(
+    "bishop", "Echo Show (2nd Generation)", "DW84JL", 2018, "Intel Atom x5-Z8350", "echo-show.png", "none",
+    "No public root or unlock.",
+    ("The 2018 Show 2nd gen has no published method.",),
+    display="10.1-inch 1280x800", product="bishop",
+)
+
+SONAR = _unsupported(
+    "sonar", "Echo Plus (1st Generation)", "ZE39KL", 2017, "MediaTek MT8163V", "echo-speaker.png", "none",
+    "No public root or unlock.",
+    ("The 2nd gen Echo Plus (lidar) also has no method.",),
+    product="sonar",
+)
+
+LIDAR = _unsupported(
+    "lidar", "Echo Plus (2nd Generation)", "L9D29R", 2018, "MediaTek MT8516B", "echo-speaker.png", "none",
+    "No public root or unlock.",
+    ("No community route is published for lidar.",),
+    product="lidar",
+)
+
+MADELEINE = _unsupported(
+    "madeleine", "Echo Show 8 (4th Generation)", "R2S8N3", 2024, "MediaTek (Vega OS)", "echo-show.png", "none",
+    "No public method. Runs Vega OS.",
+    ("The 2019 Show 8 (crown) has a Windows route. This 2024 model does not.",),
+    product="madeleine",
+)
+
+MACAROON = _unsupported(
+    "macaroon", "Echo Dot Max", "D3H3L6", 2025, "MediaTek (Vega OS)", "echo-speaker.png", "none",
+    "No public method. Runs Vega OS.",
+    ("Not related to the Dot 2 (biscuit) or Dot 3 (donut) routes.",),
+    product="macaroon",
+)
+
+
+# Hardware facts for the original entries, filled by codename so the searchable
+# wiki and the detected-device panel show specs for every device, not only the
+# models added later.
+_ORIGINAL_SPECS = {
+    "CHECKERS": ("5.5-inch 960x480 touchscreen", "1 GB RAM; 8 GB storage"),
+    "CROWN": ("8-inch 1280x800 touchscreen", "1 GB RAM; 8 GB storage"),
+    "CRONOS": ("5.5-inch 960x480 touchscreen", "1 GB RAM; 8 GB storage"),
+    "BISCUIT": ("No screen (light ring)", "512 MB RAM; 4 GB storage"),
+    "RADAR": ("No screen (light ring)", "1 GB RAM; 4 GB storage"),
+    "DONUT": ("No screen (light ring)", "512 MB RAM; 4 GB storage"),
+    "KINDLE": ("6-10.2-inch E Ink (model-dependent)", "8-32 GB storage"),
+    "FIRETABLET": ("7-11-inch (model-dependent)", "2-4 GB RAM; 16-64 GB storage"),
+    "TRONA": ("10.1-inch 1920x1200", "3/4 GB RAM; 32/64 GB storage"),
+    "ONYX": ("8-inch 1280x800", "2/3 GB RAM; 32/64 GB storage"),
+    "RASPITE": ("8-inch 1280x800", "3/4 GB RAM; 32/64 GB storage"),
+    "FORD": ("7-inch 1024x600", "1 GB RAM; 8/16 GB storage"),
+    "AUSTIN": ("7-inch 1024x600", "1 GB RAM; 8/16 GB storage"),
+    "MUSTANG": ("7-inch 1024x600", "2 GB RAM; 16/32 GB storage"),
+    "KARAT": ("TV output; no screen", "2 GB RAM; 8/16 GB storage"),
+    "SHELDON": ("TV output; no screen", "1 GB RAM; 8 GB storage"),
+    "MANTIS": ("TV output; no screen", "1.5 GB RAM; 8 GB storage"),
+    "TANK": ("TV output; no screen", "1 GB RAM; 8 GB storage"),
+    "FIRETV": ("TV output; no screen", "1-4 GB RAM (model-dependent)"),
+}
+for _attr, (_display, _memory) in _ORIGINAL_SPECS.items():
+    _existing = globals()[_attr]
+    if not _existing.display and not _existing.memory:
+        globals()[_attr] = replace(_existing, display=_display, memory=_memory)
 
 DEVICES: Dict[str, Device] = {
     CHECKERS.codename: CHECKERS,
@@ -1536,9 +3250,66 @@ DEVICES: Dict[str, Device] = {
     DONUT.codename: DONUT,
     KINDLE.codename: KINDLE,
     FIRETABLET.codename: FIRETABLET,
+    ONYX.codename: ONYX,
+    RASPITE.codename: RASPITE,
+    FORD.codename: FORD,
+    AUSTIN.codename: AUSTIN,
+    MUSTANG.codename: MUSTANG,
     TRONA.codename: TRONA,
     KARAT.codename: KARAT,
+    SHELDON.codename: SHELDON,
+    MANTIS.codename: MANTIS,
+    TANK.codename: TANK,
     FIRETV.codename: FIRETV,
+    QUARTZ.codename: QUARTZ,
+    MAVERICK.codename: MAVERICK,
+    SUNSTONE.codename: SUNSTONE,
+    TUNGSTEN.codename: TUNGSTEN,
+    KARA.codename: KARA,
+    ARIEL.codename: ARIEL,
+    ASTON.codename: ASTON,
+    MEMPHIS.codename: MEMPHIS,
+    THEBES.codename: THEBES,
+    GIZA.codename: GIZA,
+    DOUGLAS.codename: DOUGLAS,
+    SUEZ.codename: SUEZ,
+    KARNAK.codename: KARNAK,
+    ROOK.codename: ROOK,
+    ATHENA.codename: ATHENA,
+    CUPCAKE.codename: CUPCAKE,
+    BROWNIE.codename: BROWNIE,
+    CANNOLI.codename: CANNOLI,
+    LASER.codename: LASER,
+    BUELLER.codename: BUELLER,
+    SLOANE.codename: SLOANE,
+    NEEDLE.codename: NEEDLE,
+    STARK.codename: STARK,
+    RAVEN.codename: RAVEN,
+    GAZELLE.codename: GAZELLE,
+    THOR.codename: THOR,
+    APOLLO.codename: APOLLO,
+    SATURN.codename: SATURN,
+    MONTOYA.codename: MONTOYA,
+    SOHO.codename: SOHO,
+    CALLIE.codename: CALLIE,
+    CALYPSO.codename: CALYPSO,
+    CRUMPET.codename: CRUMPET,
+    CHURRO.codename: CHURRO,
+    GANACHE.codename: GANACHE,
+    CHEESECAKE.codename: CHEESECAKE,
+    CROISSANT.codename: CROISSANT,
+    OCTAVE.codename: OCTAVE,
+    HYPOS.codename: HYPOS,
+    RHODES.codename: RHODES,
+    THEIA.codename: THEIA,
+    HOYA.codename: HOYA,
+    BAKLAVA.codename: BAKLAVA,
+    KNIGHT.codename: KNIGHT,
+    BISHOP.codename: BISHOP,
+    SONAR.codename: SONAR,
+    LIDAR.codename: LIDAR,
+    MADELEINE.codename: MADELEINE,
+    MACAROON.codename: MACAROON,
 }
 
 ALIASES: Dict[str, str] = {
@@ -1650,6 +3421,196 @@ ALIASES: Dict[str, str] = {
     "fire stick": "firetv",
     "fire tv cube": "firetv",
     "fire tv 4k": "firetv",
+    "onyx": "onyx",
+    "onix": "onyx",
+    "fire hd 8 10th gen": "onyx",
+    "fire hd 8 10th generation": "onyx",
+    "fire hd 8 (10th generation)": "onyx",
+    "fire hd 8 2020": "onyx",
+    "fire hd 8 plus 10th gen": "onyx",
+    "kfonwi": "onyx",
+    "raspite": "raspite",
+    "fire hd 8 12th gen": "raspite",
+    "fire hd 8 12th generation": "raspite",
+    "fire hd 8 (12th generation)": "raspite",
+    "fire hd 8 2022": "raspite",
+    "fire hd 8 2024": "raspite",
+    "fire hd 8 plus 12th gen": "raspite",
+    "kfrawi": "raspite",
+    "kfrapwi": "raspite",
+    "kfraswi": "raspite",
+    "sheldon": "sheldon",
+    "sheldonp": "sheldon",
+    "fire tv stick lite": "sheldon",
+    "fire tv stick 3rd gen": "sheldon",
+    "fire tv stick 3rd generation": "sheldon",
+    "fire tv stick (3rd generation)": "sheldon",
+    "fire tv stick 2020": "sheldon",
+    "aftss": "sheldon",
+    "aftsss": "sheldon",
+    "mantis": "mantis",
+    "fire tv stick 4k 1st gen": "mantis",
+    "fire tv stick 4k 1st generation": "mantis",
+    "fire tv stick 4k (1st generation)": "mantis",
+    "fire tv stick 4k 2018": "mantis",
+    "aftmm": "mantis",
+    "tank": "tank",
+    "fire tv stick 2nd gen": "tank",
+    "fire tv stick 2nd generation": "tank",
+    "fire tv stick (2nd generation)": "tank",
+    "fire tv stick 2016": "tank",
+    "aftt": "tank",
+    "ford": "ford",
+    "fire 7 5th gen": "ford",
+    "fire 7 5th generation": "ford",
+    "fire 7 (5th generation)": "ford",
+    "fire 7 2015": "ford",
+    "kffowi": "ford",
+    "austin": "austin",
+    "fire 7 7th gen": "austin",
+    "fire 7 7th generation": "austin",
+    "fire 7 (7th generation)": "austin",
+    "fire 7 2017": "austin",
+    "kfauwi": "austin",
+    "mustang": "mustang",
+    "fire 7 9th gen": "mustang",
+    "fire 7 9th generation": "mustang",
+    "fire 7 (9th generation)": "mustang",
+    "fire 7 2019": "mustang",
+    "kfmuwi": "mustang",
+    "quartz": "quartz",
+    "fire 7 12th gen": "quartz",
+    "fire 7 12th generation": "quartz",
+    "fire 7 2022": "quartz",
+    "kfquwi": "quartz",
+    "maverick": "maverick",
+    "fire hd 10 9th gen": "maverick",
+    "fire hd 10 2019": "maverick",
+    "kfmawi": "maverick",
+    "sunstone": "sunstone",
+    "fire max 11": "sunstone",
+    "fire max 11 2023": "sunstone",
+    "kfsnwi": "sunstone",
+    "tungsten": "tungsten",
+    "fire hd 10 13th gen": "tungsten",
+    "fire hd 10 2023": "tungsten",
+    "kftuwi": "tungsten",
+    "kara": "kara",
+    "fire tv stick 4k max 1st gen": "kara",
+    "fire tv stick 4k max 2021": "kara",
+    "aftka": "kara",
+    "k2r2te": "kara",
+    "ariel": "ariel",
+    "fire hd 6": "ariel",
+    "kfarwi": "ariel",
+    "aston": "aston",
+    "fire hd 7 2014": "aston",
+    "kfaswi": "aston",
+    "memphis": "memphis",
+    "fire hd 8 2015": "memphis",
+    "kfmewi": "memphis",
+    "thebes": "thebes",
+    "fire hd 10 2015": "thebes",
+    "kftbwi": "thebes",
+    "giza": "giza",
+    "fire hd 8 2016": "giza",
+    "kfgiwi": "giza",
+    "douglas": "douglas",
+    "fire hd 8 2017": "douglas",
+    "kfdowi": "douglas",
+    "suez": "suez",
+    "fire hd 10 2017": "suez",
+    "kfsuwi": "suez",
+    "karnak": "karnak",
+    "fire hd 8 2018": "karnak",
+    "kfkawi": "karnak",
+    "rook": "rook",
+    "echo spot": "rook",
+    "echo spot 1st gen": "rook",
+    "vn94dq": "rook",
+    "athena": "athena",
+    "echo show 8 2nd gen": "athena",
+    "echo show 8 2021": "athena",
+    "a8h3n2": "athena",
+    "cupcake": "cupcake",
+    "echo input": "cupcake",
+    "c1125p": "cupcake",
+    "brownie": "brownie",
+    "echo dot 4": "brownie",
+    "echo dot 4th gen": "brownie",
+    "b7w64e": "brownie",
+    "cannoli": "cannoli",
+    "echo dot 5": "cannoli",
+    "echo dot 5th gen": "cannoli",
+    "c2n6l4": "cannoli",
+    "laser": "laser",
+    "echo 4": "laser",
+    "echo 4th gen": "laser",
+    "l4s3re": "laser",
+    "bueller": "bueller",
+    "fire tv 1st gen": "bueller",
+    "aftb": "bueller",
+    "sloane": "sloane",
+    "fire tv 2nd gen": "sloane",
+    "afts": "sloane",
+    "needle": "needle",
+    "fire tv 3rd gen": "needle",
+    "aftn": "needle",
+    "stark": "stark",
+    "fire tv cube": "stark",
+    "fire tv cube 1st gen": "stark",
+    "afta": "stark",
+    "raven": "raven",
+    "fire tv cube 2nd gen": "raven",
+    "aftr": "raven",
+    "gazelle": "gazelle",
+    "fire tv cube 3rd gen": "gazelle",
+    "aftgazl": "gazelle",
+    "thor": "thor",
+    "fire hdx 7": "thor",
+    "fire hdx 8.9 2013": "thor",
+    "apollo": "apollo",
+    "fire hdx 8.9 3rd gen": "apollo",
+    "saturn": "saturn",
+    "fire hdx 8.9 4th gen": "saturn",
+    "fire hdx 8.9 2014": "saturn",
+    "montoya": "montoya",
+    "fire tv stick 1st gen": "montoya",
+    "soho": "soho",
+    "fire hd 7 2013": "soho",
+    "callie": "callie",
+    "fire tv stick 4k select": "callie",
+    "calypso": "calypso",
+    "crumpet": "crumpet",
+    "echo dot 3 refresh": "crumpet",
+    "churro": "churro",
+    "echo pop": "churro",
+    "ganache": "ganache",
+    "cheesecake": "cheesecake",
+    "croissant": "croissant",
+    "echo flex": "croissant",
+    "octave": "octave",
+    "echo studio": "octave",
+    "hypnos": "hypnos",
+    "echo show 5 3rd gen": "hypnos",
+    "rhodes": "rhodes",
+    "echo show 8 3rd gen": "rhodes",
+    "theia": "theia",
+    "echo show 10": "theia",
+    "hoya": "hoya",
+    "echo show 15": "hoya",
+    "baklava": "baklava",
+    "echo spot 2nd gen": "baklava",
+    "knight": "knight",
+    "echo show 1st gen": "knight",
+    "bishop": "bishop",
+    "echo show 2nd gen": "bishop",
+    "sonar": "sonar",
+    "echo plus": "sonar",
+    "lidar": "lidar",
+    "madeleine": "madeleine",
+    "macaroon": "macaroon",
+    "echo dot max": "macaroon",
 }
 
 
@@ -1691,12 +3652,39 @@ def device_for_product(product: Optional[str]) -> Optional[Device]:
         return TRONA
     if value.startswith("karat") or value.startswith("mantra"):
         return KARAT
+    if value.startswith(("onyx", "onix")):
+        return ONYX
+    if value.startswith("raspite"):
+        return RASPITE
+    if value.startswith("sheldon"):
+        return SHELDON
+    if value.startswith("mantis"):
+        return MANTIS
+    if value.startswith("tank"):
+        return TANK
+    if value.startswith("ford"):
+        return FORD
+    if value.startswith("austin"):
+        return AUSTIN
+    if value.startswith("mustang"):
+        return MUSTANG
     if value.startswith("biscuit"):
         return BISCUIT
     if value.startswith("radar"):
         return RADAR
     if value.startswith("donut"):
         return DONUT
+    # The newer Fire tablets, Echoes and Fire TV models all advertise their
+    # codename as ro.product.device. Match the longest codename first so a
+    # variant suffix (sheldonp, mantra_plus) still lands on the right entry.
+    generic = {"kindle", "firetablet", "firetv"}
+    for codename in sorted(DEVICES, key=len, reverse=True):
+        if codename in generic:
+            continue
+        if value == codename or value.startswith(codename):
+            return DEVICES[codename]
+    if value in ("onix",):
+        return ONYX
     return None
 
 
@@ -1749,6 +3737,49 @@ def firmware_verdict(device: Device, build: Optional[int]) -> Tuple[str, str]:
             "bootloader door is shut on this unit."
             % (build, device.codename),
         )
+    if device.codename in (
+        "onyx",
+        "raspite",
+        "quartz",
+        "maverick",
+        "sunstone",
+        "tungsten",
+        "kara",
+        "ford",
+        "austin",
+        "mustang",
+        "sheldon",
+        "mantis",
+        "tank",
+        "ariel",
+        "aston",
+        "memphis",
+        "thebes",
+        "giza",
+        "douglas",
+        "suez",
+        "karnak",
+        "rook",
+        "athena",
+        "cupcake",
+        "brownie",
+        "cannoli",
+        "laser",
+        "bueller",
+        "sloane",
+        "needle",
+        "stark",
+        "raven",
+        "gazelle",
+        "thor",
+        "apollo",
+    ):
+        return (
+            "warn",
+            "Build %d is not checked by number for %s. The plan reads the Fire OS "
+            "version over adb and refuses the builds the route no longer supports."
+            % (build, device.codename),
+        )
     if device.codename == "checkers":
         if build in device.blocked_builds:
             return (
@@ -1788,12 +3819,91 @@ def fire_device(manufacturer: str, characteristics: str = "", model: str = "") -
     if "amazon" not in (manufacturer or "").lower():
         return None
     hint = " ".join((characteristics or "", model or "")).lower()
+    model_id = (model or "").strip().upper()
     # The 2021 HD 10 has a bootloader route of its own, so it is its own entry.
     if (model or "").lower().startswith("kftr"):
         return TRONA
     # The 2nd gen 4K Sticks (karat/mantra/mantra_plus) have a real unlock.
-    if (model or "").lower().startswith(("aftkrt", "aftkm", "aftma")):
+    if model_id.startswith(("AFTKRT", "AFTKM", "AFTMA")):
         return KARAT
+    # 2020-2024 Fire HD 8 generations each have a Windows unlock entry.
+    if model_id.startswith("KFONWI"):
+        return ONYX
+    if model_id.startswith(("KFRAWI", "KFRAPWI", "KFRASWI")):
+        return RASPITE
+    # Fire 7 models: Linux-only BootROM routes with their own entries.
+    if model_id.startswith("KFFOWI"):
+        return FORD
+    if model_id.startswith("KFAUWI"):
+        return AUSTIN
+    if model_id.startswith("KFMUWI"):
+        return MUSTANG
+    # Fire TV Sticks with public unlocks that Rebirth only guides (Linux stage).
+    if model_id.startswith("AFTSS"):
+        return SHELDON
+    if model_id.startswith("AFTMM"):
+        return MANTIS
+    if model_id.startswith("AFTT"):
+        return TANK
+    # 2022-2023 Fire tablets with a Windows GhostLock + amonet route.
+    if model_id.startswith("KFQUWI"):
+        return QUARTZ
+    if model_id.startswith("KFMAWI"):
+        return MAVERICK
+    if model_id.startswith("KFSNWI"):
+        return SUNSTONE
+    if model_id.startswith("KFTUWI"):
+        return TUNGSTEN
+    if model_id.startswith(("AFTKA", "K2R2TE")):
+        return KARA
+    # Legacy amonet tablets (Linux-guided).
+    if model_id.startswith(("KFARWI",)):
+        return ARIEL
+    if model_id.startswith(("KFASWI",)):
+        return ASTON
+    if model_id.startswith(("KFMEWI",)):
+        return MEMPHIS
+    if model_id.startswith(("KFTBWI",)):
+        return THEBES
+    if model_id.startswith(("KFGIWI",)):
+        return GIZA
+    if model_id.startswith(("KFDOWI",)):
+        return DOUGLAS
+    if model_id.startswith(("KFSUWI",)):
+        return SUEZ
+    if model_id.startswith(("KFKAWI",)):
+        return KARNAK
+    # Echo and Fire TV models that are not ADB-visible but still turn up by model.
+    if model_id.startswith("AFTS"):
+        return SLOANE
+    if model_id.startswith("AFTN"):
+        return NEEDLE
+    if model_id.startswith("AFTA"):
+        return STARK
+    if model_id.startswith("AFTB"):
+        return BUELLER
+    if model_id.startswith("AFTR"):
+        return RAVEN
+    if model_id.startswith("AFTGAZL"):
+        return GAZELLE
+    if model_id.startswith("AFTM"):
+        return MONTOYA
+    if model_id.startswith("VN94DQ"):
+        return ROOK
+    if model_id.startswith("A8H3N2"):
+        return ATHENA
+    if model_id.startswith("C1125P"):
+        return CUPCAKE
+    if model_id.startswith("B7W64E"):
+        return BROWNIE
+    if model_id.startswith("C2N6L4"):
+        return CANNOLI
+    if model_id.startswith("L4S3RE"):
+        return LASER
+    if model_id.startswith("KFSAWI"):
+        return SATURN
+    if model_id.startswith("KFSOWI"):
+        return SOHO
     return FIRETV if "tv" in hint else FIRETABLET
 
 
@@ -1807,7 +3917,25 @@ def all_devices() -> List[Device]:
         DEVICES["donut"],
         DEVICES["kindle"],
         DEVICES["firetablet"],
+        DEVICES["onyx"],
+        DEVICES["raspite"],
+        DEVICES["ford"],
+        DEVICES["austin"],
+        DEVICES["mustang"],
         DEVICES["trona"],
         DEVICES["karat"],
+        DEVICES["sheldon"],
+        DEVICES["mantis"],
+        DEVICES["tank"],
         DEVICES["firetv"],
+    ] + [
+        device
+        for codename, device in DEVICES.items()
+        if codename
+        not in {
+            "checkers", "crown", "cronos", "biscuit", "radar", "donut",
+            "kindle", "firetablet", "onyx", "raspite", "ford", "austin",
+            "mustang", "trona", "karat", "sheldon", "mantis", "tank",
+            "firetv",
+        }
     ]

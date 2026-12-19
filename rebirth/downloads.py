@@ -38,14 +38,36 @@ from typing import Callable, List, Optional
 from . import ui
 from .runner import Stop
 
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Rebirth/0.1"
+# XDA's CDN answers a short client string with a JavaScript challenge. A normal
+# desktop browser header set gets the attachment directly, so the app can fetch
+# the file itself instead of sending the user to a browser.
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
 CHUNK = 256 * 1024
 ATTEMPTS = 3               # per source, each one resuming where the last stopped
 BACKOFF = 2.0              # seconds; multiplied by the attempt number
 LARGE_FILE = 128 * 1024 * 1024
 SPACE_MARGIN = 32 * 1024 * 1024
 
-_HEADERS = {"User-Agent": USER_AGENT, "Accept": "*/*"}
+_HEADERS = {
+    "User-Agent": USER_AGENT,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+
+def _curl_headers() -> List[str]:
+    """curl arguments that send the same headers as the Python path."""
+    return [
+        "-A",
+        USER_AGENT,
+        "-H",
+        "Accept: " + _HEADERS["Accept"],
+        "-H",
+        "Accept-Language: " + _HEADERS["Accept-Language"],
+    ]
 
 
 class Cancelled(Stop):
@@ -64,6 +86,9 @@ class Source:
     url: str
     label: str
     sha256: str = ""
+    # FTVDB publishes an MD5 for every firmware record and no SHA-256. MD5 is
+    # weaker than SHA-256, but it still rejects a truncated or replaced file.
+    md5: str = ""
 
 
 @dataclass
@@ -71,16 +96,24 @@ class Asset:
     filename: str
     label: str
     sources: List[Source] = field(default_factory=list)
-    page: str = ""
     magic: str = "PK"          # file signature; "" skips the check (plain text)
 
 
-def sha256(path: str) -> str:
-    digest = hashlib.sha256()
+def _digest(path: str, algorithm: str) -> str:
+    digest = hashlib.new(algorithm)
     with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(CHUNK), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def sha256(path: str) -> str:
+    return _digest(path, "sha256")
+
+
+def md5(path: str) -> str:
+    """MD5 used only for FTVDB's published firmware checksums."""
+    return _digest(path, "md5")
 
 
 def _size(path: str) -> int:
@@ -142,7 +175,9 @@ def _probe_size(url: str) -> int:
         return 0
     try:
         completed = subprocess.run(
-            [curl, "-fsSI", "--max-time", "20", url],
+            [curl, "-fsSI", "--max-time", "20"]
+            + _curl_headers()
+            + [url],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -271,9 +306,7 @@ def _stream_curl(
         "1024",
         "--speed-time",
         "120",
-        "-o",
-        part,
-    ]
+    ] + _curl_headers() + ["-o", part]
     if existing:
         arguments += ["-C", "-"]
     arguments.append(url)
@@ -367,6 +400,29 @@ def _attempt_source(
     return False
 
 
+def _checksum_ok(
+    part: str,
+    source: Source,
+    problems: List[str],
+    say: Callable[[str], None],
+) -> bool:
+    """Check the pinned hashes for one source, and report which one failed."""
+    checks = (
+        ("SHA-256", source.sha256, sha256, "the published value"),
+        ("MD5", source.md5, md5, "the FTVDB record"),
+    )
+    for name, expected, hasher, origin in checks:
+        if not expected:
+            continue
+        actual = hasher(part)
+        if actual.lower() != expected.lower():
+            problems.append("%s: %s mismatch" % (source.label, name))
+            say("  checksum mismatch: got %s" % actual)
+            return False
+        ui.ok("%s matches %s." % (name, origin))
+    return True
+
+
 def download(
     asset: Asset,
     destination: str,
@@ -404,18 +460,13 @@ def download(
             problems.append(
                 "%s: the response is not the file (a login or error page)" % source.label
             )
-            say("  the server answered with something that is not a ZIP")
+            say("  the server answered with something that is not the expected file")
             _discard(part)
             continue
 
-        if source.sha256:
-            actual = sha256(part)
-            if actual != source.sha256:
-                problems.append("%s: SHA-256 mismatch" % source.label)
-                say("  checksum mismatch: got %s" % actual)
-                _discard(part)
-                continue
-            ui.ok("SHA-256 matches the published value.")
+        if not _checksum_ok(part, source, problems, say):
+            _discard(part)
+            continue
 
         try:
             os.replace(part, destination)
@@ -439,8 +490,10 @@ def download(
             "\n\nThe partial download is kept:\n  %s\nRun this step again to "
             "resume from it." % part
         )
-    if asset.page:
-        hint += "\n\nYou can also open the page and download it by hand:\n  " + asset.page
+    hint += (
+        "\n\nCheck the internet connection, then run this step again. Rebirth "
+        "resumes a partial download."
+    )
     raise Stop("%s could not be downloaded." % asset.label, hint)
 
 
@@ -460,9 +513,8 @@ def apkmirror_source(page: str, label: str, sha256_value: str = "") -> Source:
                 return response.read().decode("utf-8", "replace")
         except (OSError, ValueError, http.client.HTTPException) as error:
             raise Stop(
-                "Could not open the APKMirror page for %s: %s" % (label, error),
-                "Open the page and download the APK by hand, then pick it when "
-                "Rebirth asks for the file:\n  %s" % page,
+                "Could not get the APKMirror file for %s: %s" % (label, error),
+                "Check the internet connection, then run this step again.",
             )
 
     page = urljoin("https://www.apkmirror.com/", page)
@@ -471,8 +523,8 @@ def apkmirror_source(page: str, label: str, sha256_value: str = "") -> Source:
     if not match:
         raise Stop(
             "APKMirror did not offer a download link for %s." % label,
-            "The page layout may have changed. Open it and download by hand:\n  %s"
-            % page,
+            "The site layout may have changed. Check for a Rebirth update, then "
+            "try this step again.",
         )
     download_page = urljoin(page, html.unescape(match.group(1)))
     second = read(download_page)
@@ -482,7 +534,7 @@ def apkmirror_source(page: str, label: str, sha256_value: str = "") -> Source:
     if not match:
         raise Stop(
             "APKMirror did not finish the download link for %s." % label,
-            "Open it in a browser and download by hand:\n  %s" % page,
+            "Check the internet connection, then run this step again.",
         )
     return Source(
         url=urljoin("https://www.apkmirror.com/", html.unescape(match.group(1))),
@@ -491,44 +543,194 @@ def apkmirror_source(page: str, label: str, sha256_value: str = "") -> Source:
     )
 
 
+FTVDB_DB = (
+    "https://raw.githubusercontent.com/FTVDB/FTVDB/main/database/firmware/%s.json"
+)
+
+
+def _ftvdb_newest(records, pattern: str) -> Optional[dict]:
+    """Pick the newest live FTVDB record whose firmware file matches pattern."""
+    chosen: Optional[dict] = None
+    chosen_rank = None
+    for record in records or []:
+        if not isinstance(record, dict):
+            continue
+        # FTVDB marks dead mirrors with a non-200 status. Only live links are
+        # useful, or the download would stop at a 404 page.
+        if str(record.get("status", 200)) != "200":
+            continue
+        url = str(record.get("url") or "")
+        if not url.lower().startswith(("http://", "https://")):
+            continue
+        filename = os.path.basename(url.split("?", 1)[0])
+        if not fnmatch.fnmatch(filename.lower(), pattern.lower()):
+            continue
+        try:
+            code = int(str(record.get("versionCode") or "0"))
+        except ValueError:
+            code = 0
+        rank = (str(record.get("uploaded") or ""), code)
+        if chosen_rank is None or rank > chosen_rank:
+            chosen = record
+            chosen_rank = rank
+    return chosen
+
+
+def ftvdb_source(device_id: str, pattern: str, label: str = "") -> Optional[Source]:
+    """Newest live FTVDB firmware record for one device ID, as a Source.
+
+    FTVDB is a community index of Amazon's own update links. Its per-device
+    JSON file holds every captured OTA with its MD5, version and date, so
+    Rebirth can fetch the newest matching file without opening a web page.
+    """
+    request = urllib.request.Request(
+        FTVDB_DB % device_id,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            records = json.load(response)
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    if not isinstance(records, list):
+        return None
+    record = _ftvdb_newest(records, pattern)
+    if record is None:
+        return None
+    url = str(record.get("url") or "")
+    version = str(record.get("versionName") or "").strip()
+    name = os.path.basename(url.split("?", 1)[0])
+    return Source(
+        url=url,
+        label="%s (%s)" % (label or "FTVDB", version or name),
+        md5=str(record.get("md5") or ""),
+    )
+
+
+def ftvdb_sources(
+    device_id: str,
+    pattern: str,
+    label: str = "",
+    sha256_value: str = "",
+) -> List[Source]:
+    """Every live FTVDB firmware record whose file name matches pattern.
+
+    Used as fallback mirrors for a pinned update: each source keeps the
+    record's MD5 from FTVDB and the caller's pin for the exact build.
+    """
+    request = urllib.request.Request(
+        FTVDB_DB % device_id,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            records = json.load(response)
+    except (OSError, ValueError, http.client.HTTPException):
+        return []
+    if not isinstance(records, list):
+        return []
+    sources: List[Source] = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        if str(record.get("status", 200)) != "200":
+            continue
+        url = str(record.get("url") or "")
+        if not url.lower().startswith(("http://", "https://")):
+            continue
+        filename = os.path.basename(url.split("?", 1)[0])
+        if not fnmatch.fnmatch(filename.lower(), pattern.lower()):
+            continue
+        version = str(record.get("versionName") or "").strip()
+        sources.append(
+            Source(
+                url=url,
+                label="%s (%s)" % (label or "FTVDB", version or filename),
+                sha256=sha256_value,
+                md5=str(record.get("md5") or ""),
+            )
+        )
+    return sources
+
+
+def ftvdb_asset(
+    device_id: str,
+    pattern: str,
+    label: str,
+    as_zip: bool = False,
+) -> Optional[Asset]:
+    """Build an Asset for the newest FTVDB firmware record.
+
+    Amazon OTA files end in .bin. TWRP and the Show plans expect a .zip name,
+    so as_zip renames the saved copy while the source URL stays unchanged.
+    """
+    source = ftvdb_source(device_id, pattern, label)
+    if source is None:
+        return None
+    original = os.path.basename(source.url.split("?", 1)[0])
+    if as_zip and original.lower().endswith(".bin"):
+        filename = original[:-4] + ".zip"
+    else:
+        filename = original
+    return Asset(filename=filename, label=label, sources=[source])
+
+
 def github_source(
     repo: str,
     pattern: str,
     tag_prefix: str = "",
     label: str = "",
 ) -> Optional[Source]:
-    """Newest release asset whose name matches `pattern`."""
-    url = "https://api.github.com/repos/%s/releases?per_page=60" % repo
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "application/vnd.github+json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            releases = json.load(response)
-    except (OSError, ValueError):
-        return None
-    if not isinstance(releases, list):
-        return None
-    for release in releases:
-        tag = str(release.get("tag_name") or "")
-        if tag_prefix and not tag.startswith(tag_prefix):
-            continue
-        for asset in release.get("assets") or []:
-            name = str(asset.get("name") or "")
-            if fnmatch.fnmatch(name, pattern):
-                return Source(
-                    str(asset.get("browser_download_url")),
-                    "%s %s" % (label or repo, tag),
-                )
+    """Newest release asset whose name matches `pattern`.
+
+    GitHub returns releases newest first and caps one page at 100. Some
+    projects have older builds past the first page (amazon-oss has ariel and
+    thempis there), so keep paging until a matching asset is found or the
+    pages end. Ten pages is 1000 releases; more than any project here has.
+    """
+    for page in range(1, 11):
+        url = "https://api.github.com/repos/%s/releases?per_page=100&page=%d" % (
+            repo,
+            page,
+        )
+        request = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                releases = json.load(response)
+        except (OSError, ValueError, http.client.HTTPException):
+            return None
+        if not isinstance(releases, list) or not releases:
+            return None
+        for release in releases:
+            tag = str(release.get("tag_name") or "")
+            if tag_prefix and not tag.startswith(tag_prefix):
+                continue
+            for asset in release.get("assets") or []:
+                name = str(asset.get("name") or "")
+                if fnmatch.fnmatch(name, pattern):
+                    return Source(
+                        str(asset.get("browser_download_url")),
+                        "%s %s" % (label or repo, tag),
+                    )
+        if len(releases) < 100:
+            return None
     return None
 
 
 def open_page(url: str) -> bool:
-    """Open a download page in the user's browser. One click, no searching."""
+    """Open a web page the device needs, such as Google's registration page."""
     if not url:
         return False
     try:

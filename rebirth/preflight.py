@@ -125,7 +125,11 @@ def check_firebreak() -> ToolCheck:
         name="firebreak",
         ok=spec is not None,
         version="installed" if spec else "not installed (uvx can run it on demand)",
-        install="py -3 -m pip install --user firebreak",
+        install=_os_install(
+            "py -3 -m pip install --user firebreak",
+            "python3 -m pip install --user firebreak",
+            "python3 -m pip install --user firebreak",
+        ),
         note="Fallback runner when uv is unavailable.",
         required=False,
     )
@@ -179,7 +183,7 @@ def check_drivers() -> ToolCheck:
         ok=bool(pieces) and not bad,
         version=detail,
         install="rebirth doctor drivers --install",
-        note="Bootloader, MediaTek VCOM, UsbDk and libusb.",
+        note="Bootloader, MediaTek VCOM, fastboot WinUSB, UsbDk and libusb.",
         required=False,
     )
 

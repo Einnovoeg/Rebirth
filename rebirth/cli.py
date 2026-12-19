@@ -32,7 +32,7 @@ from .state import JournalError, State, clean_serial, data_dir
 def print_detections(found: List[detect.Detected]) -> None:
     ui.section("Connected right now")
     if not found:
-        ui.warning("Nothing Echo-shaped is on USB.")
+        ui.warning("No Amazon device is on USB.")
         ui.blank()
         ui.para(
             "Checklist: a data cable (not charge-only), the Echo powered from its own "
@@ -44,15 +44,15 @@ def print_detections(found: List[detect.Detected]) -> None:
     for item in found:
         rows.append(
             [
-                item.kind.upper(),
+                (item.mode or detect.mode_label(item.kind, item.state, item)),
                 item.device.name if item.device else (item.name or "unrecognised"),
                 item.device.codename if item.device else "-",
                 item.vid_pid or "-",
                 item.serial or "-",
-                item.state or "-",
+                item.good_state if hasattr(item, "good_state") else (item.state or "-"),
             ]
         )
-    ui.table(["Mode", "Device", "Codename", "USB ID", "Serial", "State"], rows)
+    ui.table(["Boot mode", "Device", "Codename", "USB ID", "Serial", "State"], rows)
     ui.blank()
     for item in found:
         if item.kind == "bootrom":
@@ -810,6 +810,22 @@ def cmd_modes(args) -> int:
     return 0
 
 
+def cmd_search(args) -> int:
+    from . import wiki
+
+    query = " ".join(getattr(args, "query", []) or [])
+    matched = wiki.search_devices(query)
+    if not matched:
+        ui.warning("No device matches %r. Try `rebirth list`." % query)
+        return 1
+    ui.section("Wiki search: %s" % query)
+    for device in matched:
+        ui.para(wiki.text_card(device))
+        ui.blank()
+    ui.para("%d device(s) matched." % len(matched))
+    return 0
+
+
 def print_bundle(bundle) -> None:
     ui.section("Diagnostics bundle")
     ui.kv("File", bundle.path)
@@ -1182,6 +1198,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     sub.add_parser("list", help="list supported devices")
+    search = sub.add_parser(
+        "search", help="search the device specification wiki by name, model or codename"
+    )
+    search.add_argument("query", nargs="+", help="words to match, e.g. KFONWI or 'fire hd 8'")
     sub.add_parser("detect", help="show what is on USB right now")
     sub.add_parser("sources", help="upstream projects, threads and credits")
 
@@ -1320,6 +1340,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command == "sources":
         print_sources()
         return 0
+    if args.command == "search":
+        return cmd_search(args)
     if args.command == "card":
         return cmd_card(args)
     if args.command == "modes":

@@ -31,10 +31,12 @@ from . import (
     diagnostics,
     downloads,
     drivers,
+    modes,
     preflight,
     recovery,
     ui,
 )
+from . import wiki
 from .catalog import CHECKERS, Device, FirmwareOption, all_devices, firmware_verdict, resolve
 from .methods import checkers as checkers_method
 from .queue import DeviceQueue, FAILED, PASSED, PENDING, RUNNING, SKIPPED
@@ -68,15 +70,29 @@ BAD = "#ff6b6b"
 LINK = "#79c0ff"
 
 WINGET = {
-    "adb": "winget install --id Google.PlatformTools -e --accept-source-agreements --accept-package-agreements",
-    "fastboot": "winget install --id Google.PlatformTools -e --accept-source-agreements --accept-package-agreements",
-    "uv": "winget install --id astral-sh.uv -e --accept-source-agreements --accept-package-agreements",
+    "adb": [
+        "winget", "install", "--id", "Google.PlatformTools", "-e",
+        "--accept-source-agreements", "--accept-package-agreements",
+    ],
+    "fastboot": [
+        "winget", "install", "--id", "Google.PlatformTools", "-e",
+        "--accept-source-agreements", "--accept-package-agreements",
+    ],
+    "uv": [
+        "winget", "install", "--id", "astral-sh.uv", "-e",
+        "--accept-source-agreements", "--accept-package-agreements",
+    ],
 }
 
 STEP_SLOTS = {
     "amonet": ("amonet",),
+    "unlock-package": ("amonet",),
+    "temp-root-run": (),
+    "prep-ghostlock": ("ghostlock",),
+    "prep-downgrade": ("ghostlock",),
     "bootroot": ("bootroot",),
     "rom-files": ("rom", "gapps"),
+    "root-files": ("rom", "magisk"),
     "stock-file": ("stock",),
     "pmos-files": ("pmos_backup", "pmos", "fireos"),
     "pmos-undo-files": ("pmos_stock", "fireos"),
@@ -85,7 +101,18 @@ STEP_SLOTS = {
 }
 
 # Steps that fetch a file, so the only one that can use a Cancel button.
-DOWNLOAD_STEPS = {"amonet", "bootroot", "rom-files", "pmos-files", "pmos-undo-files", "fire-play"}
+DOWNLOAD_STEPS = {
+    "amonet",
+    "bootroot",
+    "rom-files",
+    "stock-file",
+    "guide-package",
+    "pmos-files",
+    "pmos-undo-files",
+    "kindle-books",
+    "kindle-files",
+    "fire-play",
+}
 
 
 def asset_path(name: str) -> str:
@@ -127,14 +154,43 @@ def auto_action(step, done: bool) -> str:
     """
     if done:
         return "advance"
-    # Advice-only steps ("keep it off Wi-Fi", "read the modes table") have no
-    # command, prepare or gate. Skip them even if they were marked manual: the
-    # next real step carries the same instructions in its gate text.
-    if step.command is None and step.prepare is None and step.gate is None:
-        return "read"
+    # A manual step asks for work on the device (buttons held, a cable moved,
+    # a backup taken). Stop for it even when it has no command or gate; the
+    # next step checks the result, but nobody performed the work yet.
     if getattr(step, "manual", False):
         return "manual"
+    # Advice-only pages ("read the modes table") have nothing to run.
+    if step.command is None and step.prepare is None and step.gate is None:
+        return "read"
     return "run"
+
+def rewind_stale_fastbrick(session) -> str:
+    """Undo a stale 'fastbrick done' mark when the Show is in stock fastboot.
+
+    A stock bootloader has no kaeru-version. In that mode the unlock has not
+    run, even if an older Rebirth build wrongly saved fastbrick as completed.
+    Clear that step and every later done mark, then let the caller start at
+    fastbrick instead of stopping at the TWRP check and asking for a step back.
+    """
+    if session is None or session.device.codename != "checkers":
+        return ""
+    ids = [step.id for step in session.steps]
+    if "fastbrick" not in ids:
+        return ""
+    index = ids.index("fastbrick")
+    if session.first_pending() <= index:
+        return ""
+    if checkers_method.fastboot_mode(session.ctx) != "stock":
+        return ""
+    for step in session.steps[index:]:
+        if session.is_done(step):
+            session.mark_pending(step)
+    return (
+        "The Show is in stock fastboot, so the unlock has not run. "
+        "Rebirth moved back to step %d: %s."
+        % (index + 1, session.steps[index].title)
+    )
+
 
 NEXT_STEPS = {
     ("checkers", "rooted-stock"): [
@@ -150,6 +206,17 @@ NEXT_STEPS = {
         "First boot takes several minutes; that is Android building its runtime, not a hang.",
         "Root is part of the step list: power off, hold VOLUME DOWN, connect USB for hacked fastboot, then run the Magisk root step.",
         "If LineageOS does not start after root, flash the original boot.img from the LineageOS ZIP in fastboot to undo root.",
+    ],
+    ("onyx", "lineageos"): [
+        "First boot takes several minutes; let the tablet settle for about 10 minutes after setup.",
+        "Play Store comes from MindTheGapps. On a 2 GB model, upstream advises against GApps because it can make LineageOS slow.",
+        "Root is part of this target: when LineageOS is up, the last two steps flash a Magisk 31.1 boot image in hacked fastboot and install the Magisk app.",
+        "If you are already on LineageOS 24.0, choose Root LineageOS 24.0 only (Magisk 31.1) instead of the Fire OS unlock target.",
+    ],
+    ("onyx", "root"): [
+        "This target works on LineageOS 24.0 only. It does not need Fire OS, TWRP, recovery or the unlock package.",
+        "Power off, hold VOLUME DOWN, connect USB for hacked fastboot, then run the root step. LineageOS and your data stay as they are.",
+        "If Magisk shows root is active, open Magisk > Settings and turn on Superuser access as needed.",
     ],
     ("trona", "root"): [
         "The tablet keeps its current LineageOS data. Only the boot partition was changed.",
@@ -212,6 +279,41 @@ NEXT_STEPS = {
     ],
     ("firetv", "restore"): [
         "Ads, telemetry and updates are back on. Nothing was reinstalled, only re-enabled.",
+    ],
+    ("onyx", "unlock"): [
+        "The tablet stays on Fire OS with TWRP and Magisk root. VOLUME UP at power reaches TWRP, VOLUME DOWN reaches hacked fastboot.",
+        "To replace Fire OS, choose the LineageOS target for onyx.",
+        "Never write LK, preloader or TZ: there is no working BROM recovery on this tablet.",
+    ],
+    ("raspite", "unlock"): [
+        "The tablet stays on Fire OS with TWRP and Magisk root. VOLUME UP at power reaches TWRP, VOLUME DOWN reaches hacked fastboot.",
+        "LineageOS 24.0 is official for raspite. Flash the latest amonet-raspite in TWRP first, then follow the LineageOS install guide.",
+        "Never write LK, preloader or TZ: there is no working BROM recovery on this tablet.",
+    ],
+    ("sheldon", "linux-unlock"): [
+        "The Windows GhostLock steps prepare the preloader. On Windows, Rebirth runs the BootROM stage in WSL 2 with usbipd-win; a FireISO Linux live USB is the fallback.",
+        "In TWRP flash sheldon-tz-PS7669.zip first, then the LineageOS 20 ZIP from amazon-oss/releases.",
+        "Unlocking drops Widevine to L3, so Netflix and Prime Video play in SD at best.",
+    ],
+    ("mantis", "linux-unlock"): [
+        "The Windows GhostLock steps prepare the preloader. On Windows, Rebirth runs the BootROM stage in WSL 2 with usbipd-win; a FireISO Linux live USB is the fallback.",
+        "Only LineageOS 14.1 exists for mantis. Known gaps: HDR, Dolby E-AC-3 and Alexa voice search.",
+    ],
+    ("tank", "linux-unlock"): [
+        "The BootROM stage runs in WSL 2 with usbipd-win, or from a Linux live USB; open the case and short CLK.",
+        "Install the LineageOS 14.1 build for tank from amazon-oss/releases in TWRP. Netflix and Dolby do not work.",
+    ],
+    ("ford", "linux-unlock"): [
+        "The BootROM stage runs in WSL 2 with usbipd-win, or from a Linux live USB. Older preloaders use the volume button; newer ones need a pin short.",
+        "Flash LineageOS 14.1 (or 12.1) for ford/austin in TWRP. 1 GB RAM: keep apps light.",
+    ],
+    ("austin", "linux-unlock"): [
+        "The BootROM stage runs in WSL 2 with usbipd-win, or from a Linux live USB; open the case and short the pin.",
+        "Flash LineageOS 14.1 (or 12.1) for ford/austin in TWRP. 1 GB RAM: keep apps light.",
+    ],
+    ("mustang", "linux-unlock"): [
+        "The BootROM stage runs in WSL 2 with usbipd-win, or from a Linux live USB. On Fire OS 6.3.1.2 or older you can use mtk-su first; newer builds need the pin short.",
+        "LineageOS 14.1, 16.0 and 18.1 exist for mustang; the 18.1 microphone does not work.",
     ],
 }
 
@@ -496,6 +598,7 @@ class RebirthApp:
         self.auto_run = False
         self.auto_advance = True
         self._resume_auto = False
+        self.launched_step = None
         self._advance_job = None
         self._auto_job = None
         self._spin_job = None
@@ -530,6 +633,8 @@ class RebirthApp:
         self.stage_widgets = []
         self.detected = set()
         self.serials: Dict[str, List[str]] = {}
+        self.detected_items: List[dict] = []
+        self.search_text = ""
         self.scanning = False
         self.pending_asks = []
         self.probe_token = 0
@@ -550,6 +655,7 @@ class RebirthApp:
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(60, self._pump)
         self._scan()
+        self.root.after(3500, self._auto_scan)
 
     # ------------------------------------------------------------------ setup
     def _work_area(self):
@@ -679,11 +785,12 @@ class RebirthApp:
         self.root.option_add("*TCombobox*Listbox.font", self.f_small)
 
     def _build_shell(self) -> None:
-        self.root.grid_rowconfigure(0, weight=1)
+        self.root.grid_rowconfigure(0, weight=0)
+        self.root.grid_rowconfigure(1, weight=1)
         self.root.grid_columnconfigure(1, weight=1)
 
         rail = tk.Frame(self.root, bg=RAIL, width=252)
-        rail.grid(row=0, column=0, sticky="ns")
+        rail.grid(row=0, column=0, rowspan=2, sticky="ns")
         rail.grid_propagate(False)
 
         brand = tk.Frame(rail, bg=RAIL)
@@ -779,8 +886,13 @@ class RebirthApp:
         self.rail_summary = tk.Frame(rail, bg=RAIL)
         self.rail_summary.pack(side="bottom", fill="x", padx=24, pady=(0, 16))
 
+        # The mode bar stays above every page: current USB mode on top and the
+        # button/ring guide for the selected device below, so it is on screen
+        # while a step is running and while a mode has to be changed.
+        self.mode_bar = tk.Frame(self.root, bg=PANEL)
+        self.mode_bar.grid(row=0, column=1, sticky="ew")
         self.content = tk.Frame(self.root, bg=BG)
-        self.content.grid(row=0, column=1, sticky="nsew")
+        self.content.grid(row=1, column=1, sticky="nsew")
 
     # ------------------------------------------------------------------ helpers
     def _button(self, parent, text, command, kind="ghost", tip="", **kwargs):
@@ -890,6 +1002,143 @@ class RebirthApp:
         self._chips = {}
         for child in self.content.winfo_children():
             child.destroy()
+        self._render_mode_bar()
+
+    def _mode_device(self) -> Optional[Device]:
+        if self.device is not None:
+            return self.device
+        for item in getattr(self, "detected_items", []) or []:
+            codename = item.get("codename") if isinstance(item, dict) else ""
+            if not codename:
+                continue
+            for device in all_devices():
+                if device.codename == codename:
+                    return device
+        return None
+
+    def _mode_status_text(self, active: Optional[Device]) -> str:
+        items = [
+            item for item in (getattr(self, "detected_items", []) or []) if isinstance(item, dict)
+        ]
+        if not items:
+            if getattr(self, "scanning", False):
+                return "Scanning USB..."
+            return "No supported device detected. Plug the device in and turn it on."
+        parts = []
+        for item in items[:4]:
+            name = item.get("name") or item.get("codename") or "Device"
+            mode_text = item.get("mode") or item.get("kind") or "unknown mode"
+            text = "%s: %s" % (name, mode_text)
+            codename = item.get("codename") or ""
+            device = active if active is not None and active.codename == codename else None
+            if device is None and codename:
+                for candidate in all_devices():
+                    if candidate.codename == codename:
+                        device = candidate
+                        break
+            if device is not None and item.get("state") != "sideload":
+                matched = modes.match_mode(
+                    device,
+                    item.get("kind", ""),
+                    item.get("state", ""),
+                    item.get("recovery_name", ""),
+                )
+                if matched is not None and matched.screen:
+                    text += "  -  Looks: " + matched.screen
+            parts.append(text)
+        return "   |   ".join(parts)
+
+    def _render_mode_bar(self) -> None:
+        bar = getattr(self, "mode_bar", None)
+        if bar is None:
+            return
+        try:
+            for child in bar.winfo_children():
+                child.destroy()
+        except tk.TclError:
+            return
+        tk.Frame(bar, bg=BORDER, height=1).pack(side="bottom", fill="x")
+        inner = tk.Frame(bar, bg=PANEL)
+        inner.pack(fill="x", padx=44, pady=(7, 7))
+
+        active = self._mode_device()
+        head = tk.Frame(inner, bg=PANEL)
+        head.pack(fill="x")
+        tk.Label(
+            head, text="CURRENT MODE", bg=PANEL, fg=ACCENT, font=self.f_tag
+        ).pack(side="left", anchor="n")
+        has_device = bool(getattr(self, "detected_items", []) or [])
+        status = tk.Label(
+            head,
+            text=self._mode_status_text(active),
+            bg=PANEL,
+            fg=TEXT if has_device else MUTED,
+            font=self.f_small_bold if has_device else self.f_small,
+            justify="left",
+            anchor="w",
+        )
+        status.pack(side="left", fill="x", expand=True, padx=(10, 0))
+        self._fit_wrap(status, head, reserve=118, floor=160)
+
+        guide = tk.Frame(inner, bg=PANEL)
+        guide.pack(fill="x", pady=(5, 0))
+        tk.Label(
+            guide,
+            text="HOW TO GET INTO EACH MODE",
+            bg=PANEL,
+            fg=ACCENT,
+            font=self.f_tag,
+            justify="left",
+        ).grid(row=0, column=0, sticky="nw", padx=(0, 12))
+        grid = tk.Frame(guide, bg=PANEL)
+        grid.grid(row=0, column=1, sticky="ew")
+        guide.grid_columnconfigure(1, weight=1)
+        grid.grid_columnconfigure(0, weight=1)
+        grid.grid_columnconfigure(1, weight=1)
+        rows = modes.guide(active) if active is not None else []
+        if not rows:
+            hint = (
+                "Pick a device or plug one in. Its buttons and light codes show here."
+                if active is None
+                else "No button guide for this device yet."
+            )
+            tk.Label(
+                grid, text=hint, bg=PANEL, fg=MUTED, font=self.f_small, justify="left"
+            ).grid(row=0, column=0, columnspan=2, sticky="w")
+            return
+        for index, (name, keys, look) in enumerate(rows):
+            row, column = divmod(index, 2)
+            cell = tk.Frame(grid, bg=PANEL)
+            cell.grid(
+                row=row,
+                column=column,
+                sticky="new",
+                padx=(0, 8) if column == 0 else (8, 0),
+                pady=(0, 3),
+            )
+            tk.Label(
+                cell, text=name, bg=PANEL, fg=TEXT, font=self.f_small_bold, justify="left"
+            ).pack(anchor="w")
+            detail = tk.Label(
+                cell,
+                text=keys + "  |  Looks: " + look,
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_small,
+                justify="left",
+                wraplength=330,
+            )
+            detail.pack(anchor="w")
+
+            def fit(event, label=detail):
+                room = event.width - 4
+                if room >= 120:
+                    try:
+                        label.configure(wraplength=room)
+                    except tk.TclError:
+                        pass
+
+            cell.bind("<Configure>", fit, add="+")
 
     def _header(self, parent, kicker, title, subtitle=""):
         """The kicker, title and optional wrapped subtitle at the top of a page."""
@@ -972,6 +1221,7 @@ class RebirthApp:
         window.geometry("%dx%d+%d+%d" % (width, height, x, y))
 
     def _update_rail(self) -> None:
+        self._render_mode_bar()
         for child in self.rail_summary.winfo_children():
             child.destroy()
         if self.screen in ("queue", "queue_connect", "queue_summary") and self.device_queue:
@@ -1095,33 +1345,87 @@ class RebirthApp:
         return os.path.join(self.assets, self.device.codename)
 
     # ------------------------------------------------------------------ screen 1
+    # ------------------------------------------------------------ welcome / wiki
+    @staticmethod
+    def _support_color(kind: str) -> str:
+        return {"ok": OK, "warn": WARN, "bad": BAD}.get(kind, MUTED)
+
+    def _device_photo(self, filename: str):
+        """Load a bundled category image; missing files are not an error."""
+        if not filename:
+            return None
+        try:
+            path = asset_path(os.path.join("devices", filename))
+            if os.path.exists(path):
+                return tk.PhotoImage(file=path)
+        except Exception:
+            pass
+        return None
+
     def show_welcome(self) -> None:
         self.screen = "welcome"
         self._set_stage(0)
         body, left, right = self._page(
             "Step 1 of 4",
             "Which Amazon device is on your desk?",
-            "Echo speakers and displays, Kindle e-readers, one click-through plan each. "
-            "Pick the one you are unlocking.",
+            "Search the device wiki for any Amazon model before you plug it "
+            "in. When a device is detected on USB, its name, specs, boot mode "
+            "and available options appear at the top automatically.",
         )
 
-        cards = tk.Frame(body, bg=BG)
-        cards.pack(fill="x", pady=(6, 4))
-        cards.grid_columnconfigure(0, weight=1, uniform="cards")
-        cards.grid_columnconfigure(1, weight=1, uniform="cards")
-        self._device_cards = {}
+        # Search bar: matches name, model number (KFONWI), codename, year,
+        # SoC, method text and notes. The list below filters as you type.
+        search_row = tk.Frame(body, bg=BG)
+        search_row.pack(fill="x", pady=(10, 8))
+        tk.Label(search_row, text="SEARCH WIKI", bg=BG, fg=ACCENT, font=self.f_tag).pack(
+            side="left", padx=(0, 10)
+        )
+        self.search_var = tk.StringVar(value=getattr(self, "search_text", ""))
+        self._search_entry = tk.Entry(
+            search_row,
+            textvariable=self.search_var,
+            bg=PANEL,
+            fg=TEXT,
+            insertbackground=TEXT,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT,
+            font=self.f_body,
+        )
+        self._search_entry.pack(side="left", fill="x", expand=True, ipady=6)
+        Tooltip(
+            self._search_entry,
+            "Type a device name, model number (for example KFONWI), codename, "
+            "year or feature to see if a method exists before plugging it in.",
+        )
+        self._small_button(
+            search_row,
+            "Clear",
+            lambda: self.search_var.set(""),
+            "ghost",
+            tip="Clear the search so every device shows again.",
+        ).pack(side="left", padx=(8, 0))
+        self.search_var.trace_add("write", lambda *args: self._apply_wiki_filter())
 
-        for index, device in enumerate(all_devices()):
-            row, column = divmod(index, 2)
-            outer = self._device_card(cards, device)
-            outer.grid(
-                row=row,
-                column=column,
-                sticky="nsew",
-                padx=(0, 12) if column == 0 else (12, 0),
-                pady=(0, 10),
-            )
-            self._device_cards[device.codename] = outer
+        # Live detected-device panel, rebuilt by _update_detection_ui().
+        self._detected_frame = tk.Frame(body, bg=BG)
+        self._detected_frame.pack(fill="x", pady=(2, 8))
+
+        # Specification panel for the selected wiki entry. It sits above the
+        # list so a detected or searched device is readable without scrolling.
+        self._wiki_detail = tk.Frame(
+            body, bg=PANEL, highlightthickness=1, highlightbackground=BORDER
+        )
+        self._wiki_detail.pack(fill="x", pady=(0, 12))
+        self._wiki_photo = None
+
+        self._wiki_count = tk.Label(body, text="", bg=BG, fg=MUTED, font=self.f_small)
+        self._wiki_count.pack(anchor="w", pady=(0, 6))
+        self._wiki_list = tk.Frame(body, bg=BG)
+        self._wiki_list.pack(fill="x")
+        self._wiki_rows: Dict[str, tuple] = {}
+        self._chips = {}
 
         self._detection_note = tk.Label(
             body,
@@ -1137,11 +1441,10 @@ class RebirthApp:
         tk.Label(
             body,
             text=(
-                "Not supported: the Echo Show (1st gen, 2017) has no known unlock. "
-                "Fire tablets and Fire TV get the no-root plan (Google Play with "
-                "certification, debloat, update blocking); their bootloader unlocks "
-                "need Linux and, on some "
-                "models, opening the case, so they are not automated here."
+                "Badges: METHOD AVAILABLE (Windows or software route), GUIDED "
+                "(BootROM/WSL or device steps), LEGACY / LIMITED (old firmware only), "
+                "NO PUBLIC METHOD (nothing published). The wiki lists "
+                "unsupported models too so a search gives a clear answer."
             ),
             bg=BG,
             fg="#6b7485",
@@ -1152,123 +1455,319 @@ class RebirthApp:
 
         self.scan_label = tk.Label(left, text="", bg=BG, fg=MUTED, font=self.f_small)
         self.scan_label.pack(side="left")
-        rescan = self._button(left, "Rescan USB", self._scan, "ghost")
-        rescan.pack(side="left", padx=(14, 0))
-        recovery_button = self._button(
-            left, "Recovery guide", self._show_recovery, "ghost"
+        self._button(left, "Rescan USB", self._scan, "ghost").pack(side="left", padx=(14, 0))
+        self._button(left, "Recovery guide", self._show_recovery, "ghost").pack(
+            side="left", padx=(8, 0)
         )
-        recovery_button.pack(side="left", padx=(8, 0))
         self.primary = self._button(right, "Continue", self._welcome_continue, "primary")
         self.primary.pack(side="right")
-        queue_label = "Queue several"
-        if self.device_queue:
-            queue_label = "Queue (%d)" % len(self.device_queue)
-        queue_button = self._button(right, queue_label, self.show_queue, "ghost")
-        queue_button.pack(side="right", padx=(0, 8))
+        queue_label = "Queue (%d)" % len(self.device_queue) if self.device_queue else "Queue several"
+        self._button(right, queue_label, self.show_queue, "ghost").pack(
+            side="right", padx=(0, 8)
+        )
 
-        for codename, card in self._device_cards.items():
-            self._bind_click(card, lambda code=codename: self._select_device(code))
-        self._select_device(self.device.codename if self.device else None)
+        initial = self.device.codename if self.device is not None else None
+        self._select_device(initial)
+        self._apply_wiki_filter()
         self._update_detection_ui()
         self._update_rail()
 
-    def _device_card(self, parent, device: Device):
-        outer = tk.Frame(parent, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
-        inner = tk.Frame(outer, bg=PANEL)
-        inner.pack(fill="both", expand=True)
-        bar = tk.Frame(inner, bg=BORDER, width=4)
-        bar.pack(side="left", fill="y")
-        pad = tk.Frame(inner, bg=PANEL)
-        pad.pack(side="left", fill="both", expand=True, padx=18, pady=18)
-
-        tk.Label(
-            pad,
-            text=device.name,
-            bg=PANEL,
-            fg=TEXT,
-            font=self.f_medium_bold,
-            wraplength=280,
-            justify="left",
-            anchor="w",
-        ).pack(anchor="w")
-
-        meta = tk.Frame(pad, bg=PANEL)
-        meta.pack(fill="x", pady=(2, 10))
-        tk.Label(
-            meta,
-            text="%s  \u00b7  %d  \u00b7  %s" % (device.model, device.year, device.codename),
-            bg=PANEL,
-            fg=MUTED,
-            font=self.f_small,
-        ).pack(side="left")
-        chip = self._chip(meta, "Not on USB", MUTED, PANEL_2)
-        chip.pack(side="right")
-        self._chips[device.codename] = chip
-
-        for label, value in (
-            ("Method", device.unlock_short),
-            ("Level", device.difficulty),
-            ("Time", device.time_estimate),
-        ):
-            row = tk.Frame(pad, bg=PANEL)
-            row.pack(fill="x", pady=2)
+    def _apply_wiki_filter(self) -> None:
+        """Filter the device list with the search box and redraw the rows."""
+        if self.screen != "welcome" or not hasattr(self, "_wiki_list"):
+            return
+        try:
+            query = self.search_var.get()
+        except tk.TclError:
+            return
+        self.search_text = query
+        all_list = all_devices()
+        ordered = wiki.search_devices(query, all_list, detected=self.detected)
+        try:
+            self._wiki_count.configure(
+                text="%d of %d devices%s"
+                % (
+                    len(ordered),
+                    len(all_list),
+                    " - detected first" if self.detected else "",
+                )
+            )
+            for child in self._wiki_list.winfo_children():
+                child.destroy()
+        except tk.TclError:
+            return
+        self._wiki_rows = {}
+        if not ordered:
             tk.Label(
-                row, text=label.upper(), bg=PANEL, fg="#6b7485", font=self.f_tag, width=8, anchor="w"
-            ).pack(side="left")
-            tk.Label(
-                row,
-                text=value,
-                bg=PANEL,
-                fg=TEXT,
+                self._wiki_list,
+                text="No device matches that search. Try a model number like KFONWI, a name like Fire HD 8, or a codename.",
+                bg=BG,
+                fg=MUTED,
                 font=self.f_body,
-                wraplength=230,
                 justify="left",
-            ).pack(side="left", anchor="w")
+                wraplength=640,
+            ).pack(anchor="w", pady=8)
+            return
+        for device in ordered:
+            entry = wiki.entry_for(device)
+            row = tk.Frame(
+                self._wiki_list, bg=PANEL, highlightthickness=1, highlightbackground=BORDER
+            )
+            row.pack(fill="x", pady=2)
+            bar = tk.Frame(row, bg=BORDER, width=4)
+            bar.pack(side="left", fill="y")
+            pad = tk.Frame(row, bg=PANEL)
+            pad.pack(side="left", fill="x", expand=True, padx=12, pady=8)
+            title = tk.Label(
+                pad, text=device.name, bg=PANEL, fg=TEXT, font=self.f_bold, anchor="w"
+            )
+            title.pack(side="left")
+            meta = tk.Label(
+                pad,
+                text="  %s  ·  %s  ·  %d  ·  %s"
+                % (device.model, device.codename, device.year, device.unlock_short),
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_small,
+                anchor="w",
+            )
+            meta.pack(side="left", padx=(8, 0))
+            chip_text = entry["badge"]
+            chip_color = self._support_color(entry["badge_kind"])
+            if device.codename in self.detected:
+                chip_text = "ON USB  ·  " + chip_text
+                chip_color = OK
+            chip = tk.Label(
+                pad,
+                text=chip_text,
+                bg=PANEL_2,
+                fg=chip_color,
+                font=self.f_small_bold,
+                padx=8,
+                pady=2,
+            )
+            chip.pack(side="right")
+            self._wiki_rows[device.codename] = (row, bar)
+            for widget in (row, bar, pad, title, meta, chip):
+                self._bind_click(
+                    widget, lambda code=device.codename: self._select_device(code)
+                )
+        self._highlight_wiki_row()
 
-        tk.Frame(pad, bg=BORDER, height=1).pack(fill="x", pady=(12, 10))
-        tk.Label(
-            pad,
-            text=device.transport,
-            bg=PANEL,
-            fg=MUTED,
-            font=self.f_small,
-            wraplength=280,
-            justify="left",
-        ).pack(anchor="w")
-        return outer
+    def _highlight_wiki_row(self) -> None:
+        selected = self.device.codename if self.device is not None else None
+        for key, (row, bar) in getattr(self, "_wiki_rows", {}).items():
+            try:
+                active = key == selected
+                row.configure(highlightbackground=ACCENT if active else BORDER)
+                bar.configure(bg=ACCENT if active else BORDER)
+            except tk.TclError:
+                continue
 
     def _select_device(self, codename: Optional[str]) -> None:
         self.device = None
-        for key, card in getattr(self, "_device_cards", {}).items():
-            selected = key == codename
-            card.configure(highlightbackground=ACCENT if selected else BORDER)
-            bar = card.winfo_children()[0].winfo_children()[0]
-            bar.configure(bg=ACCENT if selected else BORDER)
-            if selected:
-                self.device = resolve(key)
-        if self.device is not None:
-            self.option = None
-            self._update_rail()
+        if codename:
+            for device in all_devices():
+                if device.codename == codename:
+                    self.device = device
+                    break
+        self.option = None if self.device is not None else self.option
+        self._highlight_wiki_row()
+        self._update_wiki_detail()
+        self._render_mode_bar()
         if self.primary is not None:
             self._set_primary("Continue", self._welcome_continue, self.device is not None)
+
+    def _update_wiki_detail(self) -> None:
+        panel = getattr(self, "_wiki_detail", None)
+        if panel is None:
+            return
+        try:
+            for child in panel.winfo_children():
+                child.destroy()
+        except tk.TclError:
+            return
+        if self.device is None:
+            tk.Label(
+                panel,
+                text="Search or pick a device to see its specifications, method and available options.",
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_body,
+                justify="left",
+            ).pack(anchor="w", padx=16, pady=16)
+            return
+        entry = wiki.entry_for(self.device)
+        wrap = tk.Frame(panel, bg=PANEL)
+        wrap.pack(fill="x", padx=16, pady=14)
+        photo = self._device_photo(entry["image"])
+        if photo is not None:
+            self._wiki_photo = photo
+            tk.Label(wrap, image=photo, bg=PANEL).pack(side="left", anchor="n", padx=(0, 16))
+        info = tk.Frame(wrap, bg=PANEL)
+        info.pack(side="left", fill="x", expand=True)
+        heading = tk.Frame(info, bg=PANEL)
+        heading.pack(fill="x")
+        tk.Label(
+            heading, text=entry["name"], bg=PANEL, fg=TEXT, font=self.f_medium_bold,
+            justify="left",
+        ).pack(side="left", anchor="w")
+        tk.Label(
+            heading, text=entry["badge"], bg=PANEL_2, fg=self._support_color(entry["badge_kind"]),
+            font=self.f_tag, padx=8, pady=3,
+        ).pack(side="right", anchor="n")
+        tk.Label(
+            info,
+            text=entry["meta"] + ("  ·  ON USB" if entry["codename"] in self.detected else ""),
+            bg=PANEL, fg=MUTED, font=self.f_small,
+        ).pack(anchor="w", pady=(2, 8))
+        for text, color in (
+            ("Specs: " + entry["specs"], TEXT),
+            ("Method: " + entry["method"], self._support_color(entry["badge_kind"])),
+            ("Options: " + " ; ".join(entry["options"]), "#c3cad7"),
+            (entry["detail"], TEXT),
+            ("Firmware: " + entry["firmware"], MUTED),
+        ):
+            tk.Label(
+                info, text=text, bg=PANEL, fg=color, font=self.f_small,
+                justify="left", wraplength=520,
+            ).pack(anchor="w", pady=(0, 4))
+        if entry["notes"]:
+            tk.Label(
+                info, text="Notes: " + entry["notes"], bg=PANEL, fg="#9aa4b6",
+                font=self.f_small, justify="left", wraplength=520,
+            ).pack(anchor="w", pady=(0, 4))
+        if entry["source_url"]:
+            link = tk.Label(
+                info, text="Source: " + entry["source_name"], bg=PANEL, fg=LINK,
+                font=self.f_small, cursor="hand2",
+            )
+            link.pack(anchor="w", pady=(2, 0))
+            link.bind("<Button-1>", lambda event, url=entry["source_url"]: webbrowser.open(url))
+
+    def _render_detected_panel(self) -> None:
+        panel = getattr(self, "_detected_frame", None)
+        if panel is None:
+            return
+        try:
+            for child in panel.winfo_children():
+                child.destroy()
+        except tk.TclError:
+            return
+        self._detected_photos = []
+        items = getattr(self, "detected_items", []) or []
+        if self.scanning and not items:
+            tk.Label(panel, text="Scanning USB...", bg=BG, fg=MUTED, font=self.f_small).pack(
+                anchor="w"
+            )
+            return
+        if not items:
+            return
+        tk.Label(panel, text="DETECTED ON USB", bg=BG, fg=OK, font=self.f_tag).pack(
+            anchor="w", pady=(0, 4)
+        )
+        for item in items[:4]:
+            view = wiki.detected_for(item)
+            card = tk.Frame(panel, bg=PANEL, highlightthickness=1, highlightbackground=OK)
+            card.pack(fill="x", pady=(0, 8))
+            inner = tk.Frame(card, bg=PANEL)
+            inner.pack(fill="x", padx=14, pady=12)
+            photo = self._device_photo(view["image"])
+            if photo is not None:
+                self._detected_photos.append(photo)
+                tk.Label(inner, image=photo, bg=PANEL).pack(side="left", anchor="n", padx=(0, 14))
+            text = tk.Frame(inner, bg=PANEL)
+            text.pack(side="left", fill="x", expand=True)
+            title_row = tk.Frame(text, bg=PANEL)
+            title_row.pack(fill="x")
+            tk.Label(title_row, text=view["title"], bg=PANEL, fg=TEXT, font=self.f_medium_bold).pack(
+                side="left", anchor="w"
+            )
+            tk.Label(title_row, text="ON USB", bg="#1b352c", fg=OK, font=self.f_tag, padx=8, pady=2).pack(
+                side="right", anchor="n"
+            )
+            if view["meta"]:
+                tk.Label(text, text=view["meta"], bg=PANEL, fg=MUTED, font=self.f_small).pack(
+                    anchor="w", pady=(2, 4)
+                )
+            tk.Label(
+                text, text="Mode: " + view["mode"], bg=PANEL, fg=ACCENT, font=self.f_small_bold,
+                justify="left", wraplength=560,
+            ).pack(anchor="w", pady=(0, 4))
+            if view["bits"]:
+                tk.Label(
+                    text, text="  ·  ".join(view["bits"]), bg=PANEL, fg=MUTED,
+                    font=self.f_small, justify="left", wraplength=560,
+                ).pack(anchor="w")
+            if view["specs"]:
+                tk.Label(
+                    text, text="Specs: " + view["specs"], bg=PANEL, fg=TEXT,
+                    font=self.f_small, justify="left", wraplength=560,
+                ).pack(anchor="w", pady=(4, 2))
+            if view["device"] is not None:
+                tk.Label(
+                    text, text="Method: " + view["badge"], bg=PANEL,
+                    fg=self._support_color(view["badge_kind"]), font=self.f_small_bold,
+                ).pack(anchor="w", pady=(2, 2))
+                tk.Label(
+                    text, text="Options available:", bg=PANEL, fg=MUTED, font=self.f_small_bold
+                ).pack(anchor="w", pady=(4, 0))
+                for option_id, option_name in view["options"]:
+                    row = tk.Frame(text, bg=PANEL)
+                    row.pack(fill="x", pady=1)
+                    tk.Label(
+                        row, text="• " + option_name, bg=PANEL, fg=TEXT,
+                        font=self.f_small, justify="left", wraplength=470,
+                    ).pack(side="left", anchor="w")
+                    self._small_button(
+                        row,
+                        "Use",
+                        lambda c=view["codename"], o=option_id: self._quick_start(c, o),
+                        "ghost",
+                        tip="Select this device and option, then continue.",
+                    ).pack(side="right")
+                self._small_button(
+                    text,
+                    "Choose device",
+                    lambda c=view["codename"]: self._select_device_and_continue(c),
+                    "ghost",
+                    tip="Show this device and all its options on the next screen.",
+                ).pack(anchor="w", pady=(8, 0))
+            elif view["hint"]:
+                tk.Label(
+                    text, text=view["hint"], bg=PANEL, fg=MUTED, font=self.f_small,
+                    justify="left", wraplength=560,
+                ).pack(anchor="w", pady=(4, 0))
+
+    def _select_device_and_continue(self, codename: str) -> None:
+        self._select_device(codename)
+        if self.device is not None:
+            self.show_target()
+
+    def _quick_start(self, codename: str, option_id: str) -> None:
+        self._select_device(codename)
+        if self.device is None:
+            return
+        option = self.device.option(option_id)
+        if option is None:
+            return
+        self.option = option
+        self.show_ready()
+
+    def _ordered_devices(self) -> List[Device]:
+        """Catalogue devices with the detected ones first, in catalogue order."""
+        devices = all_devices()
+        found = [device for device in devices if device.codename in self.detected]
+        rest = [device for device in devices if device.codename not in self.detected]
+        return found + rest
 
     def _welcome_continue(self) -> None:
         if self.device is None:
             return
         self.show_target()
 
-    def _update_detection_ui(self) -> None:
-        if getattr(self, "_chips", None):
-            for codename, chip in list(self._chips.items()):
-                try:
-                    if not chip.winfo_exists():
-                        continue
-                    if codename in self.detected:
-                        chip.configure(text="On USB", bg="#1b352c", fg=OK)
-                    else:
-                        chip.configure(text="Not on USB", bg=PANEL_2, fg=MUTED)
-                except tk.TclError:
-                    continue
+    def _refresh_scan_label(self) -> None:
+        """Update only the small USB status line, without rebuilding the page."""
         if self.scan_label is not None and self.screen == "welcome":
             try:
                 if self.scanning:
@@ -1276,36 +1775,57 @@ class RebirthApp:
                 elif self.detected:
                     names = [
                         device.name
-                        for device in all_devices()
+                        for device in self._ordered_devices()
                         if device.codename in self.detected
                     ]
-                    self.scan_label.configure(
-                        text="Found: " + ", ".join(names), fg=OK
-                    )
+                    self.scan_label.configure(text="Found: " + ", ".join(names), fg=OK)
                 else:
                     self.scan_label.configure(
-                        text="No supported device detected. Plug one in and rescan.",
-                        fg=MUTED,
+                        text="No supported device detected. Plug one in and rescan.", fg=MUTED
                     )
             except tk.TclError:
                 pass
+
+    def _update_detection_ui(self) -> None:
+        if self.screen == "welcome":
+            if self.detected:
+                preferred = self.device.codename if self.device is not None else None
+                if preferred not in self.detected:
+                    for device in self._ordered_devices():
+                        if device.codename in self.detected:
+                            self._select_device(device.codename)
+                            break
+            self._render_detected_panel()
+            self._apply_wiki_filter()
+        self._refresh_scan_label()
         if getattr(self, "_detection_note", None) is not None and self.screen == "welcome":
             try:
-                if self.detected:
+                if self.detected_items:
+                    modes = []
+                    for item in self.detected_items:
+                        mode = item.get("mode") if isinstance(item, dict) else getattr(item, "mode", "")
+                        if mode and mode not in modes:
+                            modes.append(mode)
                     self._detection_note.configure(
-                        text="The device is on USB. Select it and continue.", fg=OK
+                        text=(
+                            "Detected mode: %s. The device is at the top of the list "
+                            "and its available options are shown above."
+                            % (", ".join(modes) or "unknown")
+                        ),
+                        fg=OK,
                     )
                 else:
                     self._detection_note.configure(
                         text=(
-                            "Use a data cable, power the Echo from its own adapter, "
-                            "and leave it connected. A Kindle is picked by hand and "
-                            "does not need to show up here."
+                            "Use a data cable and keep the device connected. A device "
+                            "in fastboot, recovery, BootROM or MTP is identified by its "
+                            "USB mode. A Kindle is picked by hand after it mounts as a drive."
                         ),
                         fg=MUTED,
                     )
             except tk.TclError:
                 pass
+        self._render_mode_bar()
 
     # ------------------------------------------------------------------ queue
     def show_queue(self) -> None:
@@ -2362,7 +2882,7 @@ class RebirthApp:
 
         if self.slots:
             self._subhead(
-                body, "Files", "Rebirth fetches what it can; anything else can be picked here"
+                body, "Files", "Rebirth downloads and checks each file before use"
             )
             panel = self._panel(body)
             for slot in self.slots:
@@ -2401,16 +2921,9 @@ class RebirthApp:
                         "primary",
                     )
                     fetch.pack(side="right", anchor="n")
-                if slot.page:
-                    open_page = self._small_button(
-                        row,
-                        "Open page",
-                        lambda url=slot.page: downloads.open_page(url),
-                    )
-                    open_page.pack(side="right", anchor="n", padx=(0, 6))
                 choose = self._small_button(
                     row,
-                    "Replace" if found else "Have it already?",
+                    "Use another file" if found else "Use a local file",
                     lambda item=slot: self._pick_file(item),
                 )
                 choose.pack(side="right", anchor="n", padx=(0, 6))
@@ -2418,10 +2931,9 @@ class RebirthApp:
             auto_note = tk.Label(
                 panel,
                 text=(
-                    "AUTO DOWNLOAD means Rebirth fetches the file for you, checks it "
-                    "and keeps it in the workspace. Press Download now to do it here, "
-                    "or let the step download it when it runs. Nothing has to be "
-                    "copied by hand."
+                    "AUTO DOWNLOAD means Rebirth downloads the file, checks it and "
+                    "keeps it in the workspace. Press Download now to fetch it here, "
+                    "or let the step fetch it when it runs."
                 ),
                 bg=PANEL,
                 fg=MUTED,
@@ -2622,7 +3134,6 @@ class RebirthApp:
         try:
             process = subprocess.Popen(
                 command,
-                shell=True,
                 creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
             )
         except OSError as error:
@@ -2816,12 +3327,19 @@ class RebirthApp:
             pass
         try:
             jump_note = self._fastboot_jump(self.session)
+            rewind_note = rewind_stale_fastbrick(self.session)
         except Stop as error:
             messagebox.showerror("Rebirth", error.message, parent=self.root)
             return
         self.index = self.session.first_pending()
         self.show_steps()
-        if jump_note:
+        if rewind_note:
+            self._log_line(rewind_note, "warn")
+            if self.status_label is not None:
+                self.status_label.configure(
+                    text="Stock fastboot detected: moved back to fastbrick.", fg=WARN
+                )
+        elif jump_note:
             self._log_line(jump_note, "ok")
             if self.status_label is not None:
                 self.status_label.configure(
@@ -3162,6 +3680,16 @@ class RebirthApp:
         divider.grid(row=5, column=0, sticky="ew", padx=44, pady=(10, 0))
         footer = tk.Frame(outer, bg=BG)
         footer.grid(row=6, column=0, sticky="ew", padx=44, pady=(12, 18))
+        # Pack the primary button first so long labels or the extra Run again
+        # button can never push Next or Run step off the right edge.
+        self.primary = self._button(
+            footer,
+            "Run step",
+            self._on_primary,
+            "primary",
+            tip="Start this step. While a download runs it cancels instead.",
+        )
+        self.primary.pack(side="right")
         self.back_btn = self._button(
             footer,
             "Back",
@@ -3240,14 +3768,6 @@ class RebirthApp:
             footer, text="", bg=BG, fg=MUTED, font=self.f_body
         )
         self.status_label.pack(side="left", padx=14)
-        self.primary = self._button(
-            footer,
-            "Run step",
-            self._on_primary,
-            "primary",
-            tip="Start this step. While a download runs it cancels instead.",
-        )
-        self.primary.pack(side="right")
 
         self._render_step()
 
@@ -3269,6 +3789,7 @@ class RebirthApp:
         self.probe_token += 1
         token = self.probe_token
         step = self.session.steps[self.index]
+        self.launched_step = None
         done = self.session.is_done(step)
 
         self.step_pill.configure(
@@ -3308,7 +3829,9 @@ class RebirthApp:
         self.back_btn.configure(state="normal" if self.index > 0 else "disabled")
         self.rerun_btn.pack_forget()
         if self.skip_btn is not None:
-            self.skip_btn.configure(state="disabled" if done else "normal")
+            # Keep Skip usable even on a completed step: backwards navigation
+            # must never trap the person on an earlier page.
+            self.skip_btn.configure(state="normal")
         self._sync_jump_box()
         if self.jump_box is not None:
             self.jump_box.configure(state="readonly")
@@ -3481,21 +4004,50 @@ class RebirthApp:
         For the unlock-only target, the unlock step itself is marked done and
         the run stops at the TWRP check, which needs TWRP rather than fastboot.
         """
-        if self.device is None or self.device.codename != "trona":
+        if self.device is None:
+            return ""
+        codename = self.device.codename
+        from .methods import fire_unlock
+
+        fire_unlock_device = codename in fire_unlock.PROFILES
+        if codename != "trona" and not fire_unlock_device:
             return ""
         if not session.ctx.journal.identified:
             # Without the serial there is no trusted journal to update. The
             # Skip step button still lets the person move past a blocked step.
             return ""
         try:
-            in_fastboot = bool(detect.fastboot_serials("trona"))
+            in_fastboot = bool(detect.fastboot_serials(codename))
         except Exception:  # noqa: BLE001 - a USB probe must not stop the run
             in_fastboot = False
-        if not in_fastboot:
-            return ""
         option_id = session.option.id
         ids = [step.id for step in session.steps]
+        if fire_unlock_device and not in_fastboot:
+            # A TWRP recovery means the unlock already ran too. Mark the adb
+            # and exploit steps done and land on the TWRP step, which passes
+            # its gate immediately and moves to the backup.
+            try:
+                in_twrp = any(
+                    item.kind == "adb" and item.mode == "TWRP recovery (adb)"
+                    for item in detect.adb_devices()
+                )
+            except Exception:  # noqa: BLE001
+                in_twrp = False
+            if in_twrp and "twrp" in ids:
+                target = ids.index("twrp")
+                for step in session.steps[:target]:
+                    if not session.is_done(step):
+                        session.mark_done(step)
+                return (
+                    "Device is in TWRP, so the unlock already happened. Rebirth "
+                    "marked the earlier steps complete and continues at the "
+                    "TWRP check."
+                )
+        if not in_fastboot:
+            return ""
         if option_id == "lineageos" and "flash-recovery" in ids:
+            # Seeing fastboot means adb-only steps (unlock and downloads) are
+            # already behind this run. Start at flashing LineageOS recovery.
             target = ids.index("flash-recovery")
             for step in session.steps[:target]:
                 if not session.is_done(step):
@@ -3511,6 +4063,26 @@ class RebirthApp:
                 "were already done, so Rebirth marked them complete and "
                 "starts at step %d: %s." % (target + 1, target_step.title)
             )
+        if fire_unlock_device:
+            # These plans unlock from normal Fire OS. Seeing fastboot means the
+            # unlock already ran, so mark the adb-only steps done and stop at
+            # the TWRP check instead of failing through each gate again.
+            if "unlock" in ids:
+                target = ids.index("unlock")
+                for step in session.steps[: target + 1]:
+                    if not session.is_done(step):
+                        session.mark_done(step)
+                next_step = session.steps[target + 1] if target + 1 < len(session.steps) else None
+                return (
+                    "Device is in fastboot, so the unlock already happened. "
+                    "Rebirth marked the earlier steps complete%s."
+                    % (
+                        " and starts at: " + next_step.title
+                        if next_step is not None
+                        else ""
+                    )
+                )
+            return ""
         if option_id == "root" and "root-magisk" in ids:
             target = ids.index("root-magisk")
             for step in session.steps[:target]:
@@ -3548,6 +4120,16 @@ class RebirthApp:
         step = self.session.steps[self.index]
         self._hide_attention()
         if self.session.is_done(step):
+            self._advance()
+            return
+        if self.launched_step == step.id:
+            # The console was started and is still open. Next moves on to the
+            # step that verifies it; it does not run the launcher again.
+            self.launched_step = None
+            if self._resume_auto:
+                self._resume_auto = False
+                self.auto_run = True
+                self._update_auto_buttons()
             self._advance()
             return
         if not self._step_needs_run(step):
@@ -3601,10 +4183,9 @@ class RebirthApp:
         self.busy = True
         self.cancel_event.clear()
         # In automatic mode the person already chose the whole plan, so step
-        # confirmations are answered by that choice. A gate that needs a real
-        # answer still asks through the normal prompt.
-        if self.session is not None:
-            self.session.ctx.assume_yes = bool(self.auto_run)
+        # confirmations are answered by that choice. Gates and method prompts
+        # still ask through the normal dialog.
+        self._set_confirm_steps(bool(self.auto_run or self._resume_auto))
         self._hide_error()
         self._hide_attention()
         self.complete_box.grid_remove()
@@ -3641,7 +4222,10 @@ class RebirthApp:
 
         try:
             advance = session.run_step(step, emit)
-            self.queue.put(("step_done", advance, "\n".join(warnings)))
+            if step.detached and not session.is_done(step):
+                self.queue.put(("step_started", step.id))
+            else:
+                self.queue.put(("step_done", advance, "\n".join(warnings)))
         except downloads.Cancelled as error:
             self.queue.put(("download_cancelled", error.message, error.hint))
         except Stop as error:
@@ -3697,6 +4281,16 @@ class RebirthApp:
 
         self._advance_job = self.root.after(delay, go)
 
+    def _set_confirm_steps(self, value: bool) -> None:
+        """Tell the session whether Step.confirm needs a dialog.
+
+        Automatic mode answers only step confirmations. Gates and method
+        prompts keep asking, because they protect real decisions: the Fire OS
+        build, driver installation, admin rights and tool installs.
+        """
+        if self.session is not None:
+            self.session.ctx.confirm_steps = value
+
     def _update_auto_buttons(self) -> None:
         if self.runall_btn is not None:
             try:
@@ -3725,8 +4319,7 @@ class RebirthApp:
     def _pause_auto(self, note: str = "") -> None:
         self.auto_run = False
         self._resume_auto = False
-        if self.session is not None:
-            self.session.ctx.assume_yes = False
+        self._set_confirm_steps(False)
         self._cancel_job("_auto_job")
         self._update_auto_buttons()
         if note and self.status_label is not None:
@@ -3762,7 +4355,7 @@ class RebirthApp:
         elif action == "manual":
             self._needs_you(
                 "This step needs something done on the device itself. Do it, "
-                "then press Run step to continue automatically."
+                "then press the button below to continue automatically."
             )
         else:
             self._start_step(step)
@@ -3772,8 +4365,7 @@ class RebirthApp:
         # to carry on by itself once that person has done the thing.
         self._resume_auto = bool(self.auto_run)
         self.auto_run = False
-        if self.session is not None:
-            self.session.ctx.assume_yes = False
+        self._set_confirm_steps(False)
         self._cancel_job("_auto_job")
         self._update_auto_buttons()
         self._spinner_stop()
@@ -3873,11 +4465,29 @@ class RebirthApp:
             except tk.TclError:
                 pass
 
+    def _finish_launch(self, step_id: str) -> None:
+        """A detached console opened: pause here until the next step verifies it."""
+        self._spinner_stop()
+        self.launched_step = step_id
+        if self.auto_run or self._resume_auto:
+            self._resume_auto = True
+            self.auto_run = False
+            self._update_auto_buttons()
+        self._mark_complete(
+            "The console is open. Finish the exploit there and wait for its root "
+            "prompt, then press Next. This step stays open until the next step "
+            "confirms root, so a failed exploit can be run again.",
+            "CONSOLE OPENED",
+        )
+        if self.step_chip is not None:
+            self.step_chip.configure(text="  IN PROGRESS  ", bg="#332a20", fg=WARN)
+
     def _finish_step(self, advance: bool = True, warning: str = "") -> None:
         self._spinner_stop()
         if warning:
             self.auto_run = False
             self._resume_auto = False
+            self._set_confirm_steps(False)
             self._update_auto_buttons()
             self._mark_complete(
                 "The step reported a warning. Read the output above, then press Next.",
@@ -3907,7 +4517,7 @@ class RebirthApp:
         self._hide_attention()
         self.busy = False
         if self.skip_btn is not None:
-            self.skip_btn.configure(state="disabled")
+            self.skip_btn.configure(state="normal")
         # The back button was disabled when the step started. A finished step
         # with auto-advance off (or a rerun of an old step) must give it back.
         if self.back_btn is not None:
@@ -3921,7 +4531,9 @@ class RebirthApp:
         if self.step_chip is not None:
             self.step_chip.configure(text="  COMPLETED  ", bg="#1b352c", fg=OK)
         if self.status_label is not None:
-            self.status_label.configure(text=note, fg=OK, font=self.f_medium_bold)
+            # The complete box already shows the full note. Keep the footer
+            # label empty so it cannot be clipped between the buttons.
+            self.status_label.configure(text="", fg=OK, font=self.f_body)
         self._set_primary("Next", self._on_primary, True)
         if self.primary is not None:
             self.primary.configure(
@@ -3933,10 +4545,9 @@ class RebirthApp:
         # Remember that automatic mode was on. When the person fixes the cause
         # (puts the device in the right mode, connects the cable) and presses
         # Retry, the run carries on by itself after that step succeeds.
-        self._resume_auto = bool(self.auto_run)
+        self._resume_auto = bool(self.auto_run or self._resume_auto)
         self.auto_run = False
-        if self.session is not None:
-            self.session.ctx.assume_yes = False
+        self._set_confirm_steps(False)
         self._update_auto_buttons()
         self.busy = False
         if self.queue_mode:
@@ -3959,7 +4570,7 @@ class RebirthApp:
         for slot in slots:
             button = self._small_button(
                 self.error_actions,
-                "Add " + slot.label,
+                "Use local " + slot.label,
                 lambda item=slot: self._pick_file(item),
             )
             button.pack(side="left", padx=(6, 0))
@@ -3986,6 +4597,46 @@ class RebirthApp:
         self.status_label.configure(text="Stopped - nothing later ran.", fg=BAD, font=self.f_bold)
         if self.step_chip is not None:
             self.step_chip.configure(text="  STOPPED  ", bg="#3a2226", fg="#ff9a9a")
+
+    def _step_failed(self, message: str, hint: str) -> None:
+        """Use a failed TWRP gate to move to the step that is really needed.
+
+        In stock fastboot the unlock has not run. Instead of showing an error
+        that tells the person to go back, clear the stale fastbrick mark and
+        move the page to fastbrick now.
+        """
+        if (
+            self.session is not None
+            and self.device is not None
+            and self.device.codename == "checkers"
+            and 0 <= self.index < len(self.session.steps)
+            and self.session.steps[self.index].id == "twrp-verify"
+            and "stock fastboot" in (message or "").lower()
+        ):
+            try:
+                note = rewind_stale_fastbrick(self.session)
+            except Stop:
+                note = ""
+            if note:
+                self._spinner_stop()
+                self._hide_error()
+                self._hide_attention()
+                self.busy = False
+                self.auto_run = False
+                self._resume_auto = False
+                self._set_confirm_steps(False)
+                self._update_auto_buttons()
+                self.index = self.session.first_pending()
+                self._render_step()
+                if self.status_label is not None:
+                    self.status_label.configure(
+                        text="Stock fastboot: moved back to fastbrick.",
+                        fg=WARN,
+                        font=self.f_body,
+                    )
+                self._log_line(note, "warn")
+                return
+        self._show_error(message, hint)
 
     def _hide_error(self) -> None:
         try:
@@ -4064,6 +4715,7 @@ class RebirthApp:
             try:
                 self._spinner_stop()
                 self.auto_run = False
+                self._set_confirm_steps(False)
                 self._update_auto_buttons()
                 self._hide_attention()
                 self._queue_record_current(True, "Target reached.")
@@ -4073,6 +4725,7 @@ class RebirthApp:
             return
         self._spinner_stop()
         self.auto_run = False
+        self._set_confirm_steps(False)
         self._update_auto_buttons()
         self._hide_attention()
         self.screen = "done"
@@ -4614,9 +5267,37 @@ class RebirthApp:
         text.configure(state="disabled")
 
     # ------------------------------------------------------------------ async I/O
-    def _scan(self) -> None:
+    def _auto_scan(self) -> None:
+        """Poll USB on every screen so the mode bar stays current.
+
+        The scan runs in a worker thread, so it does not block the window.
+        It pauses while a step is using adb or fastboot, then updates the mode
+        bar as soon as the command finishes.
+        """
+        try:
+            if self.root.winfo_exists():
+                if not self.scanning and not self.closing and not self.busy:
+                    # Run in the background without redrawing the page first.
+                    # The result handler redraws only when the USB data changes.
+                    self._scan(silent=True)
+        except tk.TclError:
+            return
+        try:
+            if self.root.winfo_exists():
+                self.root.after(4000, self._auto_scan)
+        except tk.TclError:
+            pass
+
+    def _scan(self, silent: bool = False) -> None:
+        """Scan USB in a worker thread.
+
+        A manual scan updates the status line at once. A silent background
+        poll leaves every widget alone until the result differs from the
+        current USB state, so the welcome list does not blink every 4 seconds.
+        """
         self.scanning = True
-        self._update_detection_ui()
+        if not silent:
+            self._refresh_scan_label()
 
         def work():
             try:
@@ -4625,20 +5306,34 @@ class RebirthApp:
                 found = []
             names = set()
             serials: Dict[str, List[str]] = {}
+            infos: List[dict] = []
             for item in found:
-                if item.device is None:
-                    continue
-                codename = item.device.codename
-                names.add(codename)
-                if item.kind not in ("adb", "fastboot"):
-                    continue
-                text = (item.serial or "").strip()
-                if not text:
-                    continue
-                bucket = serials.setdefault(codename, [])
-                if text.upper() not in {value.upper() for value in bucket}:
-                    bucket.append(text)
-            self.queue.put(("detected", names, serials))
+                device = item.device
+                codename = device.codename if device is not None else ""
+                if codename:
+                    names.add(codename)
+                if device is not None and item.kind in ("adb", "fastboot"):
+                    text = (item.serial or "").strip()
+                    if text:
+                        bucket = serials.setdefault(codename, [])
+                        if text.upper() not in {value.upper() for value in bucket}:
+                            bucket.append(text)
+                infos.append({
+                    "codename": codename,
+                    "device": codename,
+                    "name": device.name if device is not None else (item.name or item.label()),
+                    "kind": item.kind,
+                    "mode": item.mode or item.kind,
+                    "serial": item.serial,
+                    "model": item.model,
+                    "build": item.build,
+                    "fire_os": item.fire_os,
+                    "vid_pid": item.vid_pid,
+                    "detail": item.detail,
+                    "state": item.state,
+                    "recovery_name": item.recovery_name,
+                })
+            self.queue.put(("detected", names, serials, infos, silent))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -4666,10 +5361,21 @@ class RebirthApp:
             self._log_line(message[1])
         elif kind == "detected":
             self.scanning = False
-            self.detected = message[1]
-            self.serials = message[2] if len(message) > 2 else {}
-            self._update_detection_ui()
-            if self.screen == "ready":
+            names = message[1]
+            serials = message[2] if len(message) > 2 else {}
+            infos = message[3] if len(message) > 3 else []
+            silent = bool(message[4]) if len(message) > 4 else False
+            changed = (
+                names != self.detected
+                or serials != self.serials
+                or infos != self.detected_items
+            )
+            self.detected = names
+            self.serials = serials
+            self.detected_items = infos
+            if changed or not silent:
+                self._update_detection_ui()
+            if self.screen == "ready" and (changed or not silent):
                 self._update_identity()
                 self._refresh_begin()
         elif kind == "build":
@@ -4712,6 +5418,8 @@ class RebirthApp:
                             text="Downloaded %s. The step will verify it again." % name,
                             fg=OK,
                         )
+        elif kind == "step_started":
+            self._finish_launch(message[1])
         elif kind == "step_done":
             self._finish_step(
                 bool(message[1]) if len(message) > 1 else True,
@@ -4721,7 +5429,7 @@ class RebirthApp:
             _, token, note = message
             self._step_already(token, note)
         elif kind == "step_failed":
-            self._show_error(message[1], message[2])
+            self._step_failed(message[1], message[2])
         elif kind == "diagnostics":
             self._diagnostics_ready(message[1], message[2])
         elif kind == "recovery":
@@ -4729,6 +5437,7 @@ class RebirthApp:
         elif kind == "download_cancelled":
             self._spinner_stop()
             self.auto_run = False
+            self._set_confirm_steps(False)
             self._update_auto_buttons()
             self.busy = False
             self._log_line(

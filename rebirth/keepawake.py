@@ -1,8 +1,9 @@
-"""Keep Windows awake while a console or flash step is running.
+"""Keep the PC awake while a console or flash step is running.
 
-``SetThreadExecutionState`` is thread-affine: it has to be called on the thread
-that runs the child and stays alive for the whole command. That is why both
-command paths own one of these guards rather than a background daemon.
+On Windows, ``SetThreadExecutionState`` is thread-affine: it has to be called
+on the thread that runs the child and stays alive for the whole command. That
+is why both command paths own one of these guards rather than a background
+daemon. On macOS, ``caffeinate`` runs for the same lifetime.
 
 The request is released in ``finally``, including on errors and Ctrl-C, and
 Windows drops it automatically if the process exits. It does not stop the
@@ -14,10 +15,13 @@ from __future__ import annotations
 
 import ctypes
 import os
+import subprocess
+import sys
 from dataclasses import dataclass
 from typing import Callable, Optional
 
 IS_WINDOWS = os.name == "nt"
+IS_MACOS = sys.platform == "darwin"
 
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
@@ -125,6 +129,7 @@ class KeepAwake:
         self.active = active
         self.warn = warn
         self.acquired = False
+        self._proc = None
 
     def _say(self, message: str) -> None:
         if self.warn is None:
@@ -135,17 +140,36 @@ class KeepAwake:
             pass
 
     def __enter__(self):
-        if not self.active or not IS_WINDOWS:
+        if not self.active:
             return self
-        warning = battery_warning(_read_power_status())
-        if warning:
-            self._say(warning)
-        self.acquired = _set_execution_state(KEEP_AWAKE_FLAGS)
-        if not self.acquired:
-            self._say(
-                "Could not ask Windows to stay awake. Set sleep to Never for "
-                "this run; the flash may be interrupted if the PC sleeps."
-            )
+        if IS_WINDOWS:
+            warning = battery_warning(_read_power_status())
+            if warning:
+                self._say(warning)
+            self.acquired = _set_execution_state(KEEP_AWAKE_FLAGS)
+            if not self.acquired:
+                self._say(
+                    "Could not ask Windows to stay awake. Set sleep to Never for "
+                    "this run; the flash may be interrupted if the PC sleeps."
+                )
+            return self
+        if IS_MACOS:
+            # caffeinate with -d display, -i idle, -m disk, -s system and -u
+            # user-active stays alive until this process terminates it.
+            try:
+                self._proc = subprocess.Popen(
+                    ["caffeinate", "-dimsu"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                self.acquired = True
+            except OSError:
+                self._say(
+                    "Could not start caffeinate. Set sleep to Never in System "
+                    "Settings for this run; a sleep can interrupt the flash."
+                )
+            return self
         return self
 
     def __exit__(self, exc_type, exc, traceback) -> bool:
@@ -153,6 +177,19 @@ class KeepAwake:
         return False
 
     def release(self) -> None:
+        if self._proc is not None:
+            proc = self._proc
+            self._proc = None
+            self.acquired = False
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            return
         if not self.acquired:
             return
         self.acquired = False
@@ -163,5 +200,5 @@ def keep_awake(
     active: bool = False,
     warn: Optional[Callable[[str], None]] = None,
 ) -> KeepAwake:
-    """A no-op on non-Windows hosts, a real sleep block on Windows."""
+    """A real sleep block on Windows and macOS; a no-op on other hosts."""
     return KeepAwake(active=active, warn=warn)

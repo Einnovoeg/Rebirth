@@ -206,7 +206,8 @@ The route, as the `postmarketos` target implements it:
    8888 with TWRP 3.7.0, erased. Then TWRP is reached with **VOLUME UP** while
    plugging in (MUTE only on amonet v1, which the port does not support).
 1. Fire OS 6 must be on **both slots**. The installer reads the firmware it keeps
-   for a restore from there.
+   for a restore from there. Rebirth downloads the newest biscuit Fire OS 6
+   update from FTVDB, checks its MD5, and flashes it once per slot.
 2. The release's `amazon-biscuit-backup.zip` is unpacked to the computer, then the
    Dot's own firmware, speaker curve, sounds and ring animations are copied into
    the `biscuit-backup` folder and marked COPIED. Nothing proceeds until it is.
@@ -305,7 +306,29 @@ known issue, not something the installer can change.
 
 ---
 
-## 7. Kindle e-readers: routing by firmware
+## 7. Fire HD 8 (10th gen): onyx
+
+The Fire HD 8 10th gen (onyx) also uses a Windows unlock flow: mali_jit_jm gives
+a temporary root shell, then amonet-onyx's `unlock.bat` installs TWRP and hacked
+fastboot.
+
+For onyx, the LineageOS 24.0 target runs the same unlock steps, then follows
+the onyx install thread: update amonet-onyx in TWRP, fetch the newest
+`lineage-24-onyx` ROM, recovery image and MindTheGapps 17 arm64 from
+`amazon-oss/releases` and `MindTheGapps/17.0.0-arm64`, boot hacked fastboot,
+flash LineageOS recovery, format data, sideload the ROM and GApps, and reboot.
+It then roots LineageOS with Magisk v31.1: Rebirth patches `boot.img` from the
+ROM ZIP, flashes `boot` in hacked fastboot and installs the Magisk app over adb.
+
+There is also an onyx `root` target for a tablet that already runs LineageOS
+24.0. It fetches the LineageOS ZIP and Magisk v31.1, then runs the same two
+root steps. It never checks for Fire OS, TWRP or the unlock package. The Fire OS
+`unlock` target stops with a message pointing to this root target if it finds
+LineageOS on the tablet instead of Fire OS.
+
+---
+
+## 8. Kindle e-readers: routing by firmware
 
 Kindle jailbreaks are software: the bootloader stays locked and the exploit runs
 inside the reader. Which one works depends on the exact firmware first and the
@@ -337,12 +360,15 @@ copied.
 Delivery differs per method but the shape is the same: get the release, put it
 where the exploit expects it, then let the Kindle's own browser, Store, book or
 Settings page run it. Rebirth automates the file work; it never runs the
-exploit. SpringBreak's PC binary and AdBreak's `.assets` patch are the two
-exceptions that need a host-side step, and both keep a copy of what they change.
+exploit. For Véra it downloads both books, picks the book for the mounted
+firmware after the model code is confirmed, and copies them to `documents/`.
+For Shadow it downloads the release and launches the Shadow tool for this PC.
+SpringBreak's PC binary and AdBreak's `.assets` patch are the two host-side
+exceptions, and both keep a copy of what they change.
 
 ---
 
-## 8. Fire TV Stick 4K (2nd gen): GhostLock, then `unlock.bat`
+## 9. Fire TV Stick 4K (2nd gen): GhostLock, then `unlock.bat`
 
 The 2023 4K family is the second Amazon device with a Windows-native bootloader
 route, and it is built the same way as trona:
@@ -394,20 +420,22 @@ Fire OS 8.1.8.6 patches GhostLock, so the firmware gate is not cosmetic: a stick
 on that build cannot be unlocked at all, and the plan refuses before copying
 anything.
 
-The only Linux-only part is unbricking. amonet's `bootrom-step.sh` and
-`fastboot-step.sh` need a Linux host, so Rebirth documents the path and does not
-pretend to automate it.
+The BootROM stage runs in WSL 2 with usbipd-win on Windows where the model has a
+standard `bootrom-step.sh` package, or natively on Linux. A FireISO Linux live
+USB remains the fallback because the default WSL kernel lacks the FireISO patch.
+Unbricking still needs a manual Linux or WSL run; Rebirth does not automate it.
 
 ---
 
-## 9. Why this tool delegates
+## 10. Why this tool delegates
 
 Rebirth does not embed amonet or firebreak. It:
 
 * identifies the device,
 * refuses impossible firmware,
-* points at the published ZIP (XDA blocks scripted downloads; you save it from a
-  browser into the path Rebirth prints),
+* downloads the published ZIP or release itself (XDA attachment first, then a
+  pinned Internet Archive copy, FTVDB record or project release, with checksum
+  and layout checks),
 * runs the vendor's own script,
 * explains each state and verifies the result.
 

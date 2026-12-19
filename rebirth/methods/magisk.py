@@ -29,7 +29,6 @@ MAGISK_SHA256 = "89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e
 MAGISK_ASSET = downloads.Asset(
     filename="Magisk-v31.1.apk",
     label="Magisk v31.1",
-    page=MAGISK_PAGE,
     sources=[
         downloads.Source(
             "https://github.com/topjohnwu/Magisk/releases/download/v31.1/"
@@ -60,12 +59,7 @@ def _matches_device(ctx: Context, product: str) -> bool:
     if not value:
         # Some recovery builds do not report a product; do not block on that.
         return True
-    codename = ctx.device.codename.lower()
-    if codename == "donut":
-        return value.startswith("donut")
-    if codename == "radar":
-        return value.startswith("radar")
-    return value.startswith(codename)
+    return value.startswith(ctx.device.codename.lower())
 
 
 def _getprop(ctx: Context, name: str, states=("device", "recovery")) -> str:
@@ -166,9 +160,7 @@ def gate_booted(ctx: Context) -> Optional[str]:
 
 def gate_root(ctx: Context) -> Optional[str]:
     """Check Magisk's su after the reboot: `su -c id` must print uid=0."""
-    problem = gate_booted(ctx)
-    if problem:
-        return problem
+    gate_booted(ctx)
     code, out, _err = detect.run(
         _adb_command(ctx, "shell", "su", "-c", "id"), timeout=25
     )
@@ -178,28 +170,50 @@ def gate_root(ctx: Context) -> Optional[str]:
         return None
     raise Stop(
         "The device booted, but `su -c id` did not return uid 0.",
-        "Open Magisk > Superuser, find Shell, and give it root access. If "
-        "Magisk is not installed, boot TWRP and run the Magisk step again.",
+        "Open Magisk > Superuser, turn on Show system apps, find Shell and allow "
+        "it. If Magisk is not installed, boot TWRP and run the Magisk step again.",
     )
 
 
 # ----------------------------------------------------------------------- prepare
+def _verify_local_apk(path: str, ctx: Context) -> None:
+    """Refuse a local APK that is not the pinned official v31.1 file.
+
+    Downloads check the pinned SHA-256 already. A file picked by hand or found
+    in Downloads must pass the same check before it is pushed to the device and
+    flashed as root. Dry runs only print the plan, so they skip the hash read.
+    """
+    if ctx.dry_run:
+        return
+    actual = downloads.sha256(path)
+    if actual == MAGISK_SHA256:
+        return
+    raise Stop(
+        "Magisk APK at %s is not the official v31.1 file." % path,
+        "Its SHA-256 is %s. Magisk v31.1 must be %s. Delete or replace it with "
+        "the official Magisk-v31.1.apk from %s, then run this step again."
+        % (actual, MAGISK_SHA256, MAGISK_PAGE),
+    )
+
+
 def find_magisk(ctx: Context) -> str:
     """Return the local Magisk v31.1 APK, downloading the pinned release."""
     explicit = ctx.extra.get("magisk")
     if explicit:
         path = os.path.abspath(os.path.expanduser(explicit))
         if os.path.isfile(path):
+            _verify_local_apk(path, ctx)
             return path
         raise Stop(
             "Magisk APK not found: %s" % path,
-            "Download Magisk v31.1 from %s and save it in %s, or pick it in the "
-            "Magisk file slot." % (MAGISK_PAGE, ctx.workdir),
+            "Remove that path from the Magisk file slot, then run this step again. "
+            "Rebirth downloads the pinned Magisk v31.1 APK itself.",
         )
     roots = [ctx.workdir, os.path.join(os.path.expanduser("~"), "Downloads")]
     for root in roots:
         matches = sorted(glob.glob(os.path.join(root, MAGISK_PATTERN)))
         if matches:
+            _verify_local_apk(matches[0], ctx)
             ctx.extra["magisk"] = matches[0]
             ui.ok("Magisk v31.1 is already here: %s" % os.path.basename(matches[0]))
             return matches[0]

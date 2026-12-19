@@ -140,8 +140,8 @@ JAILBREAKS: Tuple[Jailbreak, ...] = (
         models=("PW5", "KT5", "KT6", "PW6", "CS", "KS", "KS2"),
         rules=(Rule("5.17.1", "5.20.3"),),
         risk=(
-            "Low. The two books are downloaded from the page and only act when "
-            "opened with the font settings the guide asks for."
+            "Low. Rebirth downloads both books and copies them to the Kindle; "
+            "they only act when opened with the font settings the guide asks for."
         ),
         note="No files are copied over USB; both books are downloaded on the Kindle.",
     ),
@@ -256,6 +256,23 @@ JAILBREAKS: Tuple[Jailbreak, ...] = (
             "the patched copy and keeps the original in the workspace."
         ),
         note="This is the only method that needs ads on the lock screen.",
+    ),
+    Jailbreak(
+        id="shadow",
+        name="Shadow",
+        page="https://kindlemodding.org/jailbreaking/Shadow",
+        computer=True,
+        models=("KS", "KS2", "CS", "PW6", "KT6"),
+        rules=(Rule("5.19.4", "5.19.6"),),
+        repo="KindleModding/Shadow",
+        asset="shadow.zip",
+        archive="zip",
+        destination="workspace",
+        risk=(
+            "Low to medium. Shadow uses a USB/MTP bug chain; keep the Kindle "
+            "connected until the downloaded Shadow tool finishes."
+        ),
+        note="Released October 2026 by Ava; no registration and no storage fill.",
     ),
 )
 
@@ -444,15 +461,15 @@ def ensure_winterbreak(ctx: Context) -> None:
         )
         if source is None:
             raise Stop(
-                "The WinterBreak release could not be looked up.",
-                "Open %s and download WinterBreak.tar.gz by hand." % WINTERBREAK_PAGE,
+                "The WinterBreak release could not be downloaded.",
+                "Check the internet connection, then run this step again. "
+                "Rebirth downloads the archive itself.",
             )
         archive_path = downloads.download(
             downloads.Asset(
                 filename="WinterBreak.tar.gz",
                 label="WinterBreak",
                 sources=[source],
-                page=WINTERBREAK_PAGE,
                 magic="",  # a gzip stream, not a ZIP
             ),
             ctx.path("WinterBreak.tar.gz"),
@@ -533,14 +550,13 @@ def fetch_release(ctx: Context, jb: Jailbreak) -> str:
     if not sources:
         raise Stop(
             "%s has no download link in this build." % jb.name,
-            "Open %s and follow it by hand." % jb.page,
+            "Check for a Rebirth update, then run this step again.",
         )
     return downloads.download(
         downloads.Asset(
             filename=jb.asset,
             label=jb.name,
             sources=sources,
-            page=jb.page,
             magic=jb.magic,
         ),
         archive,
@@ -576,7 +592,10 @@ def unpack_release(ctx: Context, jb: Jailbreak) -> str:
             "Delete %s and run this step again." % archive,
         )
     if not os.listdir(destination):
-        raise Stop("The %s archive was empty." % jb.name, "Download it again from %s." % jb.page)
+        raise Stop(
+            "The %s archive was empty." % jb.name,
+            "Delete it and run this step again so Rebirth downloads it fresh.",
+        )
     ui.ok("%s is unpacked and ready to copy." % jb.name)
     return destination
 
@@ -704,7 +723,7 @@ def _book_files_step(jb: Jailbreak) -> Step:
     return Step(
         id="kindle-files",
         title="Download the %s book" % jb.name,
-        what="Fetch %s from its download page." % jb.asset,
+        what="Fetch %s from the project's release." % jb.asset,
         why=(
             "The book is the exploit's carrier. Rebirth downloads the same file "
             "the guide links, then the next step copies it into the Kindle's "
@@ -906,47 +925,180 @@ def _spidercat_steps(jb: Jailbreak, firmware: str) -> List[Step]:
     ]
 
 
+# Véra's page serves two .azw3 books. The device book name is
+# `<model>-<firmware>-jb.azw3` (lower-case), and this table is the model and
+# firmware list from https://kindlemodding.org/vera.
+VERA_MODELS = {
+    "KT5": (
+        "5.19.2.0.1", "5.19.2", "5.18.6", "5.18.5.0.1", "5.18.5",
+        "5.18.4.0.1", "5.18.4", "5.18.3", "5.18.2", "5.18.1",
+        "5.17.1.0.3", "5.17.1",
+    ),
+    "KT6": (
+        "5.20.3", "5.20.2.0.1", "5.20.2", "5.20.1.0.2", "5.20.1",
+        "5.19.6", "5.19.5", "5.19.4.0.1", "5.19.3.0.2", "5.19.3.0.1",
+        "5.19.2", "5.18.6", "5.18.5.0.1", "5.18.5", "5.18.4.0.1",
+        "5.18.4", "5.18.3", "5.18.1.5", "5.18.1", "5.17.1.0.4",
+        "5.17.1.0.2",
+    ),
+    "PW5": (
+        "5.19.2", "5.18.6", "5.18.5.0.1", "5.18.5", "5.18.4.0.1",
+        "5.18.4", "5.18.3", "5.18.2", "5.18.1", "5.17.1.0.3",
+        "5.17.1",
+    ),
+    "PW6": (
+        "5.20.3", "5.20.2.0.1", "5.20.2", "5.20.1.0.2", "5.20.1",
+        "5.19.6", "5.19.5", "5.19.4.0.1", "5.19.4", "5.19.3.0.1",
+        "5.19.2", "5.18.6", "5.18.5.0.1", "5.18.5", "5.18.4.0.1",
+        "5.18.4", "5.18.3", "5.18.2", "5.18.1", "5.17.1.0.4",
+        "5.17.1.0.2",
+    ),
+    "CS": (
+        "5.20.3", "5.20.2.0.1", "5.20.2", "5.20.1.0.2", "5.20.1",
+        "5.19.6", "5.19.5", "5.19.4.0.1", "5.19.4", "5.19.3.0.1",
+        "5.19.2", "5.18.6", "5.18.5.0.1", "5.18.5", "5.18.4.0.1",
+        "5.18.4", "5.18.3", "5.18.2", "5.18.1",
+    ),
+    "KS": (
+        "5.20.3", "5.20.2.0.1", "5.20.2", "5.20.1.0.2", "5.20.1",
+        "5.19.6", "5.19.5", "5.19.4.0.1", "5.19.4", "5.19.3.0.1",
+        "5.19.2", "5.18.6", "5.18.5.0.1", "5.18.5", "5.18.4.0.1",
+        "5.18.4", "5.18.3", "5.18.2", "5.18.1", "5.17.3", "5.17.2",
+        "5.17.1.0.1",
+    ),
+    "KS2": (
+        "5.20.3", "5.20.2.0.1", "5.20.2", "5.20.1.0.2", "5.20.1",
+        "5.19.6", "5.19.5", "5.19.4.0.1", "5.19.3.0.1", "5.19.2",
+        "5.18.6", "5.18.5.0.1", "5.18.5", "5.18.4.0.1", "5.18.4",
+        "5.18.3", "5.18.2", "5.18.1", "5.17.3",
+    ),
+}
+
+
+def _version_key(version: str) -> Tuple[int, ...]:
+    return tuple(int(part) if part.isdigit() else 0 for part in version.split("."))
+
+
+def _vera_book_firmware(model: str, firmware: str) -> str:
+    """Exact Véra firmware, or the numerically nearest listed fallback."""
+    options = VERA_MODELS[model]
+    if firmware in options:
+        return firmware
+    if not firmware:
+        return options[0]
+    target = _version_key(firmware)
+    width = max(len(target), max(len(_version_key(item)) for item in options))
+    padded = target + (0,) * (width - len(target))
+
+    def distance(value: str) -> int:
+        key = _version_key(value) + (0,) * (width - len(_version_key(value)))
+        return sum(
+            abs(a - b) * (10 ** (2 * (width - 1 - index)))
+            for index, (a, b) in enumerate(zip(padded, key))
+        )
+
+    return min(options, key=distance)
+
+
+def prepare_vera_books(ctx: Context, jb: Jailbreak, firmware: str) -> str:
+    """Download both Véra books and copy them into the Kindle's documents."""
+    volume = find_kindle()
+    if volume is None:
+        raise Stop(
+            "The Kindle is not mounted as a drive.",
+            "Plug the Kindle into this computer with a data cable, unlock it, and "
+            "wait for a drive with `documents` and `system` folders to appear. "
+            "Then run this step again.",
+        )
+    firmware = firmware or read_firmware(volume) or ""
+    if not firmware:
+        answer = ui.ask(
+            "Kindle firmware from Settings > Device Options > Device Info "
+            "(for example 5.19.2)"
+        )
+        firmware = parse_firmware(answer) or (answer or "").strip()
+    model = (ctx.extra.get("kindle_model") or "").strip().upper()
+    if model not in VERA_MODELS:
+        answer = ui.ask(
+            "Kindle model code (%s). Settings > Device Options > Device Info "
+            "shows the model." % ", ".join(VERA_MODELS),
+            "",
+        )
+        model = (answer or "").strip().upper().split()[0] if (answer or "").strip() else ""
+    if model not in VERA_MODELS:
+        raise Stop(
+            "%r is not a Véra model code." % model,
+            "Use one of: %s." % ", ".join(VERA_MODELS),
+        )
+    ctx.extra["kindle_model"] = model
+    chosen = _vera_book_firmware(model, firmware)
+    if firmware and chosen != firmware:
+        ui.warning(
+            "Firmware %s has no Véra book; using the nearest listed book "
+            "(%s - %s). It is the documented fallback, but not guaranteed."
+            % (firmware, model, chosen)
+        )
+    font_name = "fontcal.azw3"
+    book_name = "%s-%s-jb.azw3" % (model, chosen)
+    books = []
+    for name in (font_name, book_name):
+        url = "https://kindlemodding.org/vera/books/" + name.lower()
+        destination = ctx.path(name.lower())
+        downloads.download(
+            downloads.Asset(
+                filename=name.lower(),
+                label=name.lower(),
+                sources=[downloads.Source(url, "Véra download")],
+                magic="",  # .azw3 is not a ZIP
+            ),
+            destination,
+            cancel=ctx.cancel,
+        )
+        books.append(destination)
+    documents = os.path.join(volume, "documents")
+    if not os.path.isdir(documents):
+        raise Stop(
+            "The Kindle has no documents folder.",
+            "Unlock the Kindle and plug it in again, then run this step again.",
+        )
+    for book in books:
+        try:
+            shutil.copy2(book, os.path.join(documents, os.path.basename(book)))
+        except OSError as error:
+            raise Stop(
+                "Could not copy %s to the Kindle: %s"
+                % (os.path.basename(book), error),
+                "Check that the Kindle is unlocked and still mounted, then run "
+                "this step again.",
+            )
+    ui.ok("Copied %s and %s to %s" % (font_name, book_name, documents))
+    ctx.extra["kindle_volume"] = volume
+    return documents
+
+
 def _vera_steps(jb: Jailbreak, firmware: str) -> List[Step]:
     return [
         _check_step(jb, firmware),
         Step(
-            id="kindle-browser",
-            title="Choose the model and firmware on the Véra page",
-            what="The page hands out two books: a font-calibration book and a Véra book.",
-            why=(
-                "The exploit is delivered as books because the reader opens them "
-                "with the web engine. The page needs the exact model and firmware "
-                "to serve the right book."
-            ),
-            do=(
-                "Eject the Kindle, turn Wi-Fi on, open the Web Browser (three dots "
-                "> Web Browser) and go to https://kindlemodding.org/vera. Choose "
-                "your model, then your firmware. If your firmware is not listed, "
-                "the nearest one above or below is the documented fallback, but it "
-                "is not guaranteed."
-            ),
-            expect="Both download links appear.",
-            risk="None yet. Nothing is installed.",
-            source=jb.page,
-            manual=True,
-        ),
-        Step(
             id="kindle-books",
-            title="Download both books and close the browser",
-            what="Download the Font Calibration book and the model-specific Véra book.",
+            title="Copy both Véra books to the Kindle",
+            what=(
+                "Download fontcal.azw3 and the model-specific Véra book " + "and copy both to documents/."
+            ),
             why=(
                 "Both are needed: the font book carries the payload the Véra book "
-                "triggers. Downloads are confirmed with an Ok dialog, one at a time."
+                "triggers. Rebirth selects the book for the Kindle's model and "
+                "firmware so no browser download is needed."
             ),
             do=(
-                "Click the Font Calibration link and confirm Ok, then the Véra link "
-                "and confirm Ok. Wait a few seconds before closing the browser with "
-                "the X so the right book is tapped next. Leave Wi-Fi on."
+                "Nothing. If Rebirth asks for the model, enter the code shown in "
+                "Settings > Device Options > Device Info (for example PW5). The "
+                "rest is downloaded and copied to the Kindle automatically."
             ),
-            expect="Both books are in the library.",
+            expect="Both .azw3 books are in the Kindle's documents folder.",
             risk="None. The books are inert until opened.",
             source=jb.page,
-            manual=True,
+            prepare=lambda ctx: prepare_vera_books(ctx, jb, firmware),
         ),
         Step(
             id="kindle-fonts",
@@ -1554,6 +1706,84 @@ def _apply_assets(ctx: Context) -> None:
     ui.ok("Replaced the Kindle's .assets folder; the original is in %s." % backup)
 
 
+def _shadow_tool(ctx: Context) -> str:
+    """Find the downloaded Shadow executable for this PC, or stop."""
+    root = ctx.path("shadow")
+    if os.name == "nt":
+        name = "shadow-windows.exe"
+    elif sys.platform == "darwin":
+        name = "shadow-darwin"
+    else:
+        name = "shadow-linux"
+    direct = os.path.join(root, name)
+    if os.path.isfile(direct):
+        return direct
+    for base, _dirs, files in os.walk(root):
+        if name in files:
+            return os.path.join(base, name)
+    raise Stop(
+        "The Shadow release does not contain %s." % name,
+        "Delete %s and run the download step again." % ctx.path("shadow.zip"),
+    )
+
+
+def _shadow_command(ctx: Context) -> str:
+    """Run the official Shadow tool from its unpacked release folder."""
+    tool = _shadow_tool(ctx)
+    folder = os.path.dirname(tool)
+    name = os.path.basename(tool)
+    if os.name == "nt":
+        # The Windows executable requests Administrator rights itself; Windows
+        # shows the UAC prompt. cmd /d keeps AutoRun out of the command.
+        return 'cd /d "%s" && "%s"' % (folder, name)
+    try:
+        os.chmod(tool, 0o755)
+    except OSError:
+        pass
+    # Linux and macOS need root for USB access, so run the tool under sudo.
+    return 'cd "%s" && sudo "./%s"' % (folder, name)
+
+
+def _shadow_steps(jb: Jailbreak, firmware: str) -> List[Step]:
+    """Shadow is downloaded from its release and run from this PC."""
+    return [
+        _check_step(jb, firmware),
+        _files_step(jb),
+        Step(
+            id="kindle-shadow",
+            title="Run the Shadow jailbreak (USB/MTP)",
+            what=(
+                "Run the downloaded Shadow tool on this PC while the Kindle is "
+                "connected by USB."
+            ),
+            why=(
+                "Shadow is a USB/MTP bug chain released in October 2026. It "
+                "covers firmware 5.19.4 to 5.19.6 on the Scribe, Scribe 2024, "
+                "Colorsoft, Paperwhite 6 and Kindle 12th gen. Rebirth downloads "
+                "the official release and runs its tool unchanged."
+            ),
+            do=(
+                "Keep the Kindle connected and unlocked. Press Run step and "
+                "follow the steps in the Shadow console. On Windows, approve the "
+                "Administrator prompt if one appears. When it finishes, continue "
+                "to the post-jailbreak hotfix/KUAL guide at %s." % NEXT
+            ),
+            expect="Shadow reports success and the Kindle still boots normally.",
+            risk=jb.risk,
+            source=jb.page,
+            confirm="Run Shadow now? Keep the Kindle connected.",
+            prepare=lambda ctx: unpack_release(ctx, jb),
+            command=_shadow_command,
+            console=True,
+            note=(
+                "Mounted firmware: %s. Supported range: %s."
+                % (firmware or "not read", jb.covers)
+            ),
+        ),
+        _verify_step(jb),
+    ]
+
+
 # --------------------------------------------------------------------- dispatch
 
 def _plan(jb: Jailbreak, firmware: str) -> List[Step]:
@@ -1573,6 +1803,8 @@ def _plan(jb: Jailbreak, firmware: str) -> List[Step]:
         return _springbreak_steps(jb, firmware)
     if jb.id == "adbreak":
         return _adbreak_steps(jb, firmware)
+    if jb.id == "shadow":
+        return _shadow_steps(jb, firmware)
     raise ValueError("No Kindle plan for %s" % jb.id)
 
 

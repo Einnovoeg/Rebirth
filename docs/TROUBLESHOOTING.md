@@ -167,9 +167,10 @@ causes:
 * **XDA answered 403.** That is normal: XDA only serves browsers. Rebirth falls
   back to the Internet Archive snapshot of the same attachment, which is why the
   step normally still succeeds.
-* **A SHA-256 mismatch.** The file was truncated or substituted, so it was
-deleted. Run the step again; if it repeats, download it from the release page the
-  error names and pick it in the app.
+* **A SHA-256 or MD5 mismatch.** The file was truncated or substituted, so it
+  was deleted. Run the step again; if it repeats, check the connection and the
+  source URL in the error. A valid local copy can still be used from the ready
+  check.
 * **A full disk.** The workspace needs about 3 GB for the Show 5 LineageOS route
   and 250 MB for postmarketOS.
 
@@ -189,10 +190,32 @@ headroom in the workspace.
 
 ### It says a file is needed, but I do not have it
 
-The file list on the ready-check screen shows **AUTO** for anything Rebirth
-fetches itself during the step. **NEEDED** only appears for things it cannot get
-for you, such as the Amazon OTA. Every entry with a page has an **Open page**
-button, and files picked by hand are used as-is.
+The file list on the ready-check screen shows **AUTO DOWNLOAD** for files
+Rebirth fetches itself, and **READY** when a checked copy is already in the
+workspace or Downloads. **NEEDED** appears only when a slot has no known
+automatic source. The local-file button accepts a valid copy as a fallback.
+
+### A stock OTA or guide ROM will not download
+
+Stock OTAs come from FTVDB's public JSON database: Rebirth picks the newest live
+record whose file name matches the device and checks it against FTVDB's MD5.
+Legacy guide ROMs come from the `amazon-oss/releases` GitHub API (all pages, not
+just the first), from `sonseh/fire7-mustang-lineage` for mustang, or from pinned
+Google Drive links for ford, austin, suez, thor and apollo. Some legacy guide
+models have no fixed ROM release source; their plan says so and still installs
+TWRP. Run the step again after checking the connection, and do not substitute a
+ROM with another model's name.
+
+### Shadow or Véra did not finish
+
+Shadow is downloaded from `KindleModding/Shadow` (`shadow.zip`) and unpacked into
+the workspace. Windows runs `shadow-windows.exe` (approve the Administrator
+prompt if one appears); Linux and macOS run `shadow-linux` or `shadow-darwin`
+with `sudo`. If the tool is missing, delete the workspace's `shadow` folder and
+run the download step again. For Véra, Rebirth asks for the model code from
+Settings > Device Options > Device Info, chooses the book for the mounted
+firmware (nearest listed fallback with a warning) and copies both books to
+`documents/`. Plug the Kindle in mounted and unlocked before that step.
 
 ---
 
@@ -279,8 +302,8 @@ or `adb reboot recovery` from Fire OS, then continue with the TWRP steps.
 ### TWRP does not respond to the remote
 
 A Stick has no touchscreen. Use an OTG mouse and keyboard, or the `twrp`
-command over adb: `adb shell twrp install /tmp/magisk.zip`, `adb shell twrp
-reboot`.
+command over adb: `adb shell twrp install /sdcard/Download/magisk.zip`,
+`adb shell twrp reboot`.
 
 ### `su -c id` still says uid=2000 after Magisk
 
@@ -302,9 +325,9 @@ images has the `adb push` and `dd` commands.
 
 ### The Stick will not boot at all
 
-Unbricking needs Linux: amonet's `bootrom-step.sh`, then `fastboot-step.sh`.
-Windows cannot do that part, and writing LK, TEE or preloader by hand makes it
-worse.
+Unbricking needs a manual Linux or WSL run: amonet's `bootrom-step.sh`, then
+`fastboot-step.sh`. Rebirth has no automatic unbrick target for this Stick, and
+writing LK, TEE or preloader by hand makes it worse.
 
 ---
 
@@ -473,6 +496,11 @@ on the PC before it wipes anything. `rebirth restore-point` lists the points,
   Amazon OTA for `checkers` in TWRP instead.
 * **The restore stopped halfway** - TWRP is still installed. Hold **VOLUME UP**
   while applying power to get back into it, then restore again.
+* **The Show does not have room for LineageOS** - the verified backup is on
+  the PC, but its copy stays on the Show. Run the backup step again and choose
+  to delete the device copy, or delete the `lineage-preflash*` folder under
+  `/sdcard/TWRP/BACKUPS/<serial>/` in TWRP's File Manager. The PC copy is not
+  affected.
 
 ---
 
@@ -569,11 +597,10 @@ On Windows, install the Kindle Fire driver if the tablet still does not appear
 Rebirth downloads `ghostlock-trona-v1.0.1.zip` itself: it tries the XDA
 attachment first, then the Internet Archive copy of that attachment with its
 SHA-256 pinned. XDA blocks scripts with a browser challenge, so the archive
-copy is the one that normally works. If both fail (no network, or the archive
-is down), download the ZIP from the temporary-root thread and save it in the
-workspace or Downloads. A browser-kept XDA name such as
-`ghostlock-trona-v1-0-1-zip.6404099` is accepted. Windows Defender may flag the
-ZIP: allow that file only, then run the step again.
+copy is the one that normally works. If both fail, check the internet connection
+and run the step again. A copy already in the workspace or Downloads with a
+name such as `ghostlock-trona-v1-0-1-zip.6404099` is accepted. Windows Defender
+may flag the ZIP: allow that file only, then run the step again.
 
 ### The plan refuses the firmware build
 
@@ -603,24 +630,29 @@ prints `profile rejected`, that build is not in GhostLock's table yet.
 
 Rebirth downloads `amonet-trona-v1.2.0.zip` itself: it tries the XDA attachment
 first, then the Internet Archive copy of that attachment with its SHA-256
-pinned. If both fail (no network, or the archive is down), download the ZIP
-from the unlock thread and save it in the workspace or Downloads. A
-browser-kept name such as `amonet-trona-v1-2-0-zip.6408899` is accepted.
+pinned. If both fail, check the internet connection and run the step again. A
+copy already in the workspace or Downloads with a name such as
+`amonet-trona-v1-2-0-zip.6408899` is accepted.
 Rebirth checks that `unlock.bat` is inside before it runs anything.
 
 ### `fastboot devices` lists nothing
 
 After the unlock, hold **VOLUME DOWN only** while connecting power, then plug
-USB in. On Windows the hacked fastboot interface (`1949:05e0`) needs a WinUSB
-driver with the Android interface GUID. Install the driver from this folder:
+USB in. On Windows the unlocked fastboot interface (`1949:05e0` on trona,
+`1949:0580` on onyx) needs a WinUSB driver with the Android interface GUID.
+`rebirth doctor drivers --install` (or the **fire-drivers** step in the unlock
+plan) builds that driver, trusts its local signing certificate and installs it.
+If makecat or signtool is missing, that setup downloads only Microsoft's
+Windows SDK signing tools first. The idea comes from this WinUSB fastboot
+build:
 <https://github.com/wjdob/firehd11g-unlock-public/tree/main/stage3-recovery/host/winusb-fastboot>
 
 In the step itself, Rebirth now checks the Windows PnP status of the fastboot
 interface. If Windows sees the interface but no usable driver is bound to it,
-the step returns at once with the missing-driver message and the folder above,
-instead of waiting for the full timeout. If a driver is bound but `fastboot`
-still cannot see the tablet, the message says the driver likely lacks Android's
-interface GUID. When `fastboot devices` lists the tablet, run the step again.
+the step returns at once with the missing-driver message, instead of waiting
+for the full timeout. If a driver is bound but `fastboot` still cannot see the
+tablet, the message says the driver likely lacks Android's interface GUID.
+When `fastboot devices` lists the tablet, run the step again.
 
 ### The app starts again while the tablet is in fastboot
 

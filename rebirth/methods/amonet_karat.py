@@ -24,15 +24,20 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
-import zipfile
-from dataclasses import dataclass
 from typing import Dict, List, Optional, Set, Tuple
 
 from .. import detect, downloads, karatbackup, ui
 from ..catalog import Device, FirmwareOption
 from ..runner import Context, Step, Stop
 from .fireos import OTA_TV
+from .packages import (
+    MAX_UNPACKED as MAX_UNPACKED_LIMIT,
+    Package,
+    find_file as _find_file,
+    is_zip as _is_zip,
+    prepare_package as _prepare_package,
+    script_command as _script_command,
+)
 
 UNLOCK_THREAD = (
     "https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-tv-stick-4k-2nd-gen-"
@@ -399,129 +404,31 @@ def gate_root(ctx: Context) -> Optional[str]:
 
 
 # ------------------------------------------------------------------------ files
-def _safe_unzip(archive: zipfile.ZipFile, destination: str) -> None:
-    root = os.path.abspath(destination)
-    total = 0
-    for member in archive.infolist():
-        target = os.path.abspath(os.path.join(destination, member.filename))
-        if target != root and not target.startswith(root + os.sep):
-            raise Stop("The archive contains an unsafe path: %s" % member.filename)
-        total += member.file_size
-        if total > MAX_UNPACKED:
-            raise Stop(
-                "The archive unpacks to more than %d MB." % (MAX_UNPACKED // 1048576),
-                "That is not one of the packages this plan expects. Download it "
-                "again from the thread instead.",
-            )
-    archive.extractall(destination)
-
-
-def _find_file(root: str, name: str) -> str:
-    for base, _dirs, files in os.walk(root):
-        if name in files:
-            return os.path.join(base, name)
-    return ""
-
-
-def _is_zip(path: str) -> bool:
-    """True when the file starts with a ZIP header, whatever its name."""
-    try:
-        with open(path, "rb") as handle:
-            return handle.read(4) == b"PK\x03\x04"
-    except OSError:
-        return False
-
-
-def _local_archive(ctx: Context, needles: Tuple[str, ...]) -> str:
-    """Find the user's ZIP by name, with or without a .zip suffix.
-
-    XDA attachment downloads keep the attachment URL as the file name, for
-    example ``ghostlock-karat-v1-0-4-zip.6386789``: no .zip suffix, hyphens
-    instead of dots, a number after a final dot. A name match is not enough, so
-    every candidate must also start with a ZIP header; the archive contents are
-    checked again after unpacking.
-    """
-    roots = [ctx.workdir, os.path.join(os.path.expanduser("~"), "Downloads")]
-    found: List[Tuple[int, str]] = []
-    for root in roots:
-        try:
-            names = os.listdir(root)
-        except OSError:
-            continue
-        for name in names:
-            lower = name.lower()
-            if not all(needle in lower for needle in needles):
-                continue
-            path = os.path.join(root, name)
-            if not os.path.isfile(path) or not _is_zip(path):
-                continue
-            # A real .zip name wins over an extension-less attachment.
-            found.append((0 if lower.endswith(".zip") else 1, path))
-    if not found:
-        return ""
-    found.sort()
-    return found[0][1]
-
-
-@dataclass(frozen=True)
-class Package:
-    """One user-supplied ZIP: how to find it, where to unpack it, how to check it."""
-
-    label: str
-    folder: str
-    needles: Tuple[str, ...]
-    marker: str
-    page: str
-
-
 GHOSTLOCK = Package(
-    "GhostLock", "ghostlock", ("ghostlock", "karat"), GHOSTLOCK_MARKER, TEMP_ROOT_THREAD
+    "GhostLock",
+    "ghostlock",
+    ("ghostlock", "karat"),
+    GHOSTLOCK_MARKER,
+    filename="ghostlock-karat-v1.0.4.zip",
+    urls=("https://xdaforums.com/attachments/ghostlock-karat-v1-0-4-zip.6386789/",),
+    sha256="b1df5a99c9ca9266be90a02eee62ba717f2cdc8850adf8b7a14fadf091c6532e",
 )
 AMONET = Package(
-    "amonet-karat", "amonet-karat", ("amonet", "karat"), AMONET_MARKER, UNLOCK_THREAD
+    "amonet-karat",
+    "amonet-karat",
+    ("amonet", "karat"),
+    AMONET_MARKER,
+    filename="amonet-karat-v1.4.0.zip",
+    urls=("https://xdaforums.com/attachments/amonet-karat-v1-4-0-zip.6410145/",),
+    sha256="4172ed4de20555272b807bd3578f86d1f91f417c9aeb48f2640987bff24d49e0",
 )
+# Kept on this module so existing callers and tests can patch the size cap.
+MAX_UNPACKED = MAX_UNPACKED_LIMIT
 
 
 def prepare_package(ctx: Context, package: Package) -> str:
-    """Reuse an unpacked folder, or unpack the user's archive and check it."""
-    destination = ctx.path(package.folder)
-    if _find_file(destination, os.path.basename(package.marker)):
-        ui.ok("%s is already unpacked." % package.label)
-        return destination
-    archive = _local_archive(ctx, package.needles)
-    if not archive:
-        raise Stop(
-            "The %s ZIP is not in the workspace or Downloads." % package.label,
-            "Download it from the thread:\n  %s\nPut the file in %s (or your "
-            "Downloads folder) and run this step again. The file name must "
-            "contain %s. A browser download keeps the XDA attachment name, "
-            "like %s-zip.6386789, and that is accepted too."
-            % (
-                package.page,
-                ctx.workdir,
-                " and ".join(package.needles),
-                package.needles[0],
-            ),
-        )
-    if os.path.isdir(destination):
-        shutil.rmtree(destination, ignore_errors=True)
-    os.makedirs(destination, exist_ok=True)
-    try:
-        with zipfile.ZipFile(archive) as opened:
-            _safe_unzip(opened, destination)
-    except (OSError, zipfile.BadZipFile) as error:
-        raise Stop(
-            "Could not unpack %s: %s" % (os.path.basename(archive), error),
-            "Download it again from %s." % package.page,
-        )
-    if not _find_file(destination, os.path.basename(package.marker)):
-        raise Stop(
-            "The %s archive does not contain %s." % (package.label, package.marker),
-            "That is not the release this plan expects. Download it from:\n  %s"
-            % package.page,
-        )
-    ui.ok("%s is unpacked." % package.label)
-    return destination
+    """Unpack with the module's size cap (a test patches it here)."""
+    return _prepare_package(ctx, package, limit=MAX_UNPACKED)
 
 
 def _prepare_ghostlock(ctx: Context) -> str:
@@ -530,28 +437,6 @@ def _prepare_ghostlock(ctx: Context) -> str:
 
 def _prepare_amonet(ctx: Context) -> str:
     return prepare_package(ctx, AMONET)
-
-
-def _script_command(folder: str, names: Tuple[str, ...]) -> str:
-    script = ""
-    for name in names:
-        script = _find_file(folder, name)
-        if script:
-            break
-    if not script:
-        raise Stop(
-            "The package does not contain %s." % " or ".join(names),
-            "Delete the unpacked folder and run the package step again so the "
-            "ZIP is checked and extracted clean.",
-        )
-    directory = os.path.dirname(script)
-    if os.name == "nt":
-        return 'cd /d "%s" && %s' % (directory, os.path.basename(script))
-    try:
-        os.chmod(script, 0o755)
-    except OSError:
-        pass
-    return 'cd "%s" && ./%s' % (directory, os.path.basename(script))
 
 
 def _ghostlock_command(ctx: Context) -> str:
@@ -578,22 +463,25 @@ def prepare_magisk(ctx: Context) -> None:
         if source is None:
             raise Stop(
                 "The Magisk release could not be looked up.",
-                "Download the newest Magisk APK from %s and put it in %s as "
-                "Magisk.apk, then run this step again." % (MAGISK_PAGE, ctx.workdir),
+                "Check the internet connection, then run this step again. "
+                "Rebirth downloads Magisk itself.",
             )
         archive = downloads.download(
             downloads.Asset(
                 filename="Magisk.apk",
                 label="Magisk",
                 sources=[source],
-                page=MAGISK_PAGE,
                 magic="PK",
             ),
             archive,
             cancel=ctx.cancel,
         )
+    # The post-unlock thread reports `twrp install /tmp/magisk.zip` returning
+    # code 255 on one build, while the same bytes in /sdcard/Download work.
+    # Use the shared Download folder so the install never needs a manual retry.
+    _run(_serial_args(ctx) + ["shell", "mkdir", "-p", "/sdcard/Download"], timeout=30)
     code, out, err = _run(
-        _serial_args(ctx) + ["push", archive, "/tmp/magisk.zip"], timeout=180
+        _serial_args(ctx) + ["push", archive, "/sdcard/Download/magisk.zip"], timeout=180
     )
     if code != 0:
         raise Stop(
@@ -602,11 +490,15 @@ def prepare_magisk(ctx: Context) -> None:
             "Check that the stick is still in TWRP and the cable is connected, "
             "then run this step again.",
         )
-    ui.ok("Magisk is on the stick at /tmp/magisk.zip.")
+    ui.ok("Magisk is on the stick at /sdcard/Download/magisk.zip.")
 
 
 def _magisk_install(ctx: Context) -> List[str]:
-    return [_adb()] + _serial_args(ctx) + ["shell", "twrp", "install", "/tmp/magisk.zip"]
+    return [
+        _adb()
+    ] + _serial_args(ctx) + [
+        "shell", "twrp", "install", "/sdcard/Download/magisk.zip"
+    ]
 
 
 def _twrp_reboot(ctx: Context) -> List[str]:
@@ -750,6 +642,8 @@ def _temp_root_step() -> Step:
         expect="`uid=0` on the stick, with no reboot since GhostLock finished.",
         risk="None. This step only reads.",
         source=TEMP_ROOT_THREAD,
+        # Confirm the detached GhostLock step only after this gate finds root.
+        confirms=("karat-ghostlock",),
         gate=gate_temp_root,
     )
 
@@ -760,13 +654,13 @@ def _package_step() -> Step:
         title="Get and extract amonet-karat",
         what="Unpack the amonet-karat release so unlock.bat can be run.",
         why=(
-            "The ZIP is an XDA attachment with no published hash, so Rebirth "
-            "checks its name and contents instead: unlock.bat, bin/twrp.img and "
-            "the fastboot payloads."
+            "Rebirth downloads the release ZIP and checks its SHA-256 and its "
+            "contents before unlock.bat is allowed to run: unlock.bat, "
+            "bin/twrp.img and the fastboot payloads."
         ),
         do=(
-            "Download amonet-karat-v1.4.0.zip from the unlock thread and put it "
-            "in the workspace, or in Downloads. Then run this step."
+            "Nothing. Rebirth downloads and unpacks amonet-karat, then checks "
+            "that unlock.bat and bin/ are present."
         ),
         expect="`unlock.bat` and `bin/` are in the workspace.",
         risk="None. Nothing is run yet.",
@@ -879,7 +773,8 @@ def _magisk_step() -> Step:
         ),
         do=(
             "Nothing beyond keeping the stick in TWRP. Rebirth downloads the "
-            "newest Magisk and runs `twrp install /tmp/magisk.zip`."
+            "newest Magisk, pushes it to `/sdcard/Download/magisk.zip`, and runs "
+            "`twrp install /sdcard/Download/magisk.zip`."
         ),
         expect="TWRP reports the Magisk install finished without an error.",
         risk=(

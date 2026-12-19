@@ -16,9 +16,10 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from . import ui
 from .catalog import Device, FirmwareOption
@@ -42,6 +43,10 @@ class Context:
     serial: str = ""
     dry_run: bool = False
     assume_yes: bool = False
+    # Answer Step.confirm for the person without a dialog. The desktop app's
+    # automatic mode sets this. Unlike assume_yes, it does not skip gates,
+    # driver installs, firmware prompts or admin questions.
+    confirm_steps: bool = False
     restart: bool = False
     extra: Dict[str, str] = field(default_factory=dict)
     cancel: Optional[Callable[[], bool]] = None
@@ -63,7 +68,7 @@ class Context:
         return os.path.join(self.workdir, *parts)
 
     def confirm(self, message: str, default: bool = False) -> bool:
-        if self.assume_yes:
+        if self.assume_yes or self.confirm_steps:
             return True
         if self.dry_run:
             return True
@@ -100,6 +105,9 @@ class Step:
     # instead of waiting for the window to close. The step after it checks the
     # result over adb.
     detached: bool = False
+    # IDs of detached launcher steps this check step proves complete. A
+    # detached step only opens a console; it is not done until this gate passes.
+    confirms: Tuple[str, ...] = ()
     destructive: bool = False      # writes flash/partitions; keep the PC awake
     gate: Optional[Callable[[Context], Optional[str]]] = None
     prepare: Optional[Callable[[Context], None]] = None
@@ -158,6 +166,10 @@ def _spawn_detached(command, cwd: Optional[str] = None) -> int:
             subprocess.Popen(
                 console_command_line(command), cwd=cwd, creationflags=flags
             )
+        elif sys.platform == "darwin":
+            from . import macterminal
+
+            macterminal.open_terminal(command, cwd=cwd, wait=False)
         elif isinstance(command, str):
             subprocess.Popen(
                 command, cwd=cwd, shell=True, start_new_session=True
@@ -266,10 +278,12 @@ class Runner:
         return step.id in self.ctx.journal.done(self.ctx.option.id)
 
     def _mark(self, step: Step) -> None:
+        """Journal one completed step and any detached steps it confirms."""
         if self.ctx.dry_run:
             return
         try:
-            self.ctx.journal.mark(self.ctx.option.id, step.id)
+            for step_id in (step.id,) + step.confirms:
+                self.ctx.journal.mark(self.ctx.option.id, step_id)
         except JournalError as error:
             raise Stop(error.message, error.hint)
         warning = self.ctx.state.take_warning()
@@ -373,6 +387,19 @@ class Runner:
         warning = command_failure(step, code)
         if warning:
             ui.warning(warning)
+        if step.detached:
+            # The console keeps running on its own. Do not journal this step as
+            # done here: the next step's gate proves whether it worked. That
+            # keeps a failed exploit retryable on the next run instead of
+            # silently skipping the step forever.
+            ui.info(
+                "Console opened. Finish the exploit there; this step stays open "
+                "until the next step confirms it."
+            )
+            if not ctx.assume_yes:
+                ui.blank()
+                ui.pause("when the console shows the expected prompt")
+            return
         self._mark(step)
         if not ctx.assume_yes:
             ui.blank()

@@ -29,6 +29,7 @@ echo Building dist\Rebirth.exe...
 ".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --windowed --noupx ^
     --icon "%~dp0rebirth\assets\icon.ico" ^
     --add-data "%~dp0rebirth\assets\icon.png;rebirth/assets" ^
+    --add-data "%~dp0rebirth\assets\devices;rebirth/assets/devices" ^
     --name Rebirth --distpath dist --specpath build\spec --paths . Rebirth.pyw
 if errorlevel 1 goto :fail
 

@@ -1,0 +1,138 @@
+# Changelog
+
+All notable changes to Rebirth are listed here. The project follows
+[Semantic Versioning](https://semver.org/) and stays at **1.0.0** for the first
+public release.
+
+## 1.0.0 - 19 December 2026
+
+Rebirth 1.0 brings the Windows unlock and restore toolkit together with a
+Tkinter desktop wizard, a matching CLI and the first prepared macOS build path.
+
+### Highlights
+
+- **Persistent device mode bar in the desktop app.** Every screen shows the
+  current USB mode of the connected device in real time and, for an Echo Dot,
+  the matching ring light. A panel below it always shows the buttons or ring
+  gestures for every mode of the selected device: normal boot, recovery, TWRP,
+  fastboot, bootrom or preloader. The USB scan pauses while a step is running,
+  then refreshes the mode line when the step finishes.
+- **Mode guide for every catalogue device.** Echo devices, Fire tablets, Fire
+  TV, Kindle and older or generic catalogue entries all get button, light or
+  screen instructions. A Kindle explains that it has no bootloader mode to
+  reach. Echo Dot ring codes are shown next to each mode: white for TWRP,
+  off for bootrom, solid green for stock fastboot and rotating rainbow for
+  amonet's hacked fastboot.
+- **Fire HD 8 10th gen (`onyx`) LineageOS 24.0 and Magisk root.** The
+  LineageOS target unlocks the tablet, flashes LineageOS recovery, sideloads
+  LineageOS 24.0 and MindTheGapps 17 arm64, then patches `boot.img` from the
+  ROM ZIP with Magisk v31.1, flashes it in hacked fastboot and installs the
+  Magisk app over adb. The patch includes the `skip_initramfs` to
+  `skip_initramfz` rename that amonet's LK needs.
+- **Root LineageOS 24.0 only target for `onyx`.** For a tablet that already
+  runs LineageOS 24.0, this target has only `root-files`, `root-magisk` and
+  `magisk-app`. It never asks for or checks Fire OS, TWRP or the unlock
+  package. The Fire OS target now stops with a clear message when it finds
+  LineageOS and points to this root-only target.
+- **Correct device targeting.** Echo Dot adb commands and onyx fastboot
+  commands now name the detected serial, so another connected device cannot
+  answer or receive a ZIP by mistake.
+
+### Devices and plans
+
+- **Echo Show 5 (1st gen, `checkers`):** unlock, TWRP, rooted stock and
+  LineageOS 18.1 with Magisk 31.1 root support. The verified restore point and
+  restore command are included.
+- **Echo Show 8 (1st gen, `crown`) and Echo Show 5 (2nd gen, `cronos`):**
+  GhostLock and amonet unlock, TWRP, LineageOS 18.1 with MindTheGapps 11 ARM,
+  Magisk 31.1 root, root-only target and stock restore.
+- **Echo Dot 2 (`biscuit`), Echo 2 (`radar`), Echo Dot 3 (`donut`):**
+  `firebreak` paths, rooted Fire OS, postmarketOS for Dot 2, EchoMuse, stock
+  restore, Magisk root where supported and per-device mode instructions.
+- **Kindle e-readers:** eight software jailbreaks routed by exact firmware
+  range, from 5.6.1.1 to 5.20.3. 2026 models with dm-verity are refused.
+- **Fire tablets and Fire TV:** Google Play with certification, install and
+  update test, debloat and restore over adb; OTA blocking where root exists.
+- **Fire HD 10 / HD 10 Plus 11th gen (`trona`):** GhostLock and amonet-trona
+  unlock, LineageOS 24.0 with MindTheGapps 17 arm64, Magisk 31.1 root,
+  root-only target, patched recovery ADB for each PC and sideload guidance.
+- **Fire HD 8 10th gen (`onyx`):** mali_jit_jm temporary root, amonet-onyx
+  unlock, TWRP, Fire OS update handling for PS7331/4460, LineageOS 24.0 with
+  MindTheGapps 17 arm64, Magisk 31.1 root and the root-only target.
+- **Fire HD 8 12th gen (`raspite`):** GhostLock and amonet-raspite unlock,
+  TWRP, Magisk and OTA blocking.
+- **Fire TV Stick 4K 2nd gen family (`karat`, `mantra`, `mantra_plus`):**
+  GhostLock, amonet-karat unlock, TWRP, restore point, Magisk and OTA blocking.
+- **Guided Linux / WSL paths:** sheldon, mantis, tank, ford, austin, mustang
+  and legacy Fire entries use the Windows GhostLock prep where available and
+  BootROM scripts in WSL 2 with usbipd-win or a FireISO Linux live USB.
+- **Diagnostics and recovery:** `doctor`, `detect`, `recover`, `restore-point`
+  and a diagnostics bundle that records device and USB state.
+
+### Added and improved
+
+- One-click automatic running with Pause all, Auto-advance, spinner, elapsed
+  time and taskbar attention only when the device needs a person.
+- Desktop wizard with searchable device wiki, device images, option cards,
+  Home, Skip step, Go to step, Back, Go to steps and Start over.
+- Fastboot detection that skips finished adb-only steps when the tablet starts
+  in fastboot.
+- Tooltips on every desktop control.
+- macOS preparation: `build-macos.sh`, `rebirth/macterminal.py`,
+  `caffeinate` keep-awake, `system_profiler` USB detection, Homebrew doctor
+  hints and a macOS GitHub Actions build job. The macOS GUI and hardware paths
+  remain untested on a real Mac.
+- Queue mode for several devices in one run with serial-keyed journals.
+- README, device dossiers, method notes, troubleshooting, Windows notes,
+  restore-point notes, source credits and this changelog.
+
+### Fixed
+
+- Trona LineageOS boot loop: Magisk now gets `PREINITDEVICE=metadata` from the
+  boot image fstab, and the trona `skip_initramfs` rename is applied inside
+  `magiskinit`.
+- Trona LineageOS recovery sideload: each PC patches a local recovery copy to
+  turn off broken recovery ADB authorization and add its own ADB public key.
+- GApps signature prompt instructions now tell you to press Volume Down once
+  for Yes, then Power. Power on No causes Error 21.
+- Wrong-device operations when two devices are connected: Echo Dot adb
+  commands and onyx fastboot commands now pass `-s <serial>`.
+- Onyx Fire OS target now reports LineageOS clearly instead of failing with a
+  generic Fire OS version error.
+- Desktop controls: Back works after a finished or failed step; Skip step needs
+  no confirmation; Go to step works in both directions; comboboxes follow the
+  dark theme; long links copy as one clean URL.
+- Duplicate macOS packaging note removed from the README.
+
+### Security and privacy
+
+- No personal information is published except the optional
+  <https://buymeacoffee.com/einnovoeg> support link.
+- No telemetry, credentials, PC keys or device serials are stored in the
+  repository. ADB keys used for recovery patching are generated and kept on
+  the PC that flashes the device.
+- Upstream files are checked by SHA-256, MD5 or ZIP content before use.
+- Rebirth bundles no exploit code or Amazon firmware. Every upstream author is
+  credited in the README and `docs/SOURCES.md`.
+- Rebirth's own code, documentation and artwork use the MIT License. Upstream
+  tools keep their own licenses.
+- Test files, local session notes and `AGENTS.md` stay out of the repository.
+- The Windows installer helper calls winget with an argument list instead of a
+  shell string.
+
+### Known gaps and how to help
+
+See [README.md](README.md#what-does-not-work-yet--known-gaps) for the complete
+list. The main gaps are:
+
+- No part of the macOS build has run on a real Mac or real hardware yet.
+- The onyx and raspite unlock plans, the onyx LineageOS and root steps, the
+  Echo Magisk root targets and the Karat restore point still need real-hardware
+  verification.
+- Windows and macOS executables are unsigned.
+- Some upstream downloads depend on XDA attachments and their archive mirrors.
+- Unbricking remains a manual Linux or FireISO task.
+
+Please help fix these gaps. Open an issue or pull request with the model,
+firmware build, exact step and output. Read the diagnostics bundle first
+because it contains device serials and your local user name.

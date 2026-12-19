@@ -13,20 +13,17 @@ from __future__ import annotations
 import glob
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
 from . import downloads
+from . import macterminal
 from .catalog import Device, FirmwareOption
 from .keepawake import keep_awake as keep_awake_guard
 from .methods import build_steps
-from .methods.checkers import (
-    AMONET_PATTERN,
-    FIRMWARE_PAGE,
-    GAPPS_PAGE,
-    LINEAGE_PAGE,
-    XDA_THREAD,
-)
+from .methods import magisk as magisk_method
+from .methods.checkers import AMONET_PATTERN
 from .methods.show_amonet import profile_for
 from .runner import (
     Context,
@@ -44,6 +41,8 @@ from .winfocus import console_title, focus_console
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 CREATE_NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+IS_WINDOWS = os.name == "nt"
+IS_MACOS = sys.platform == "darwin"
 
 
 def default_assets() -> str:
@@ -90,9 +89,39 @@ def _run_command(
     title: str,
     detached: bool = False,
 ) -> int:
+    if console and IS_MACOS:
+        # A .app has no terminal of its own. Terminal.app runs the interactive
+        # script in a visible window; the waiting step polls its exit status.
+        try:
+            code = macterminal.open_terminal(
+                command, cwd=cwd, wait=not detached, title=title
+            )
+        except macterminal.TerminalWaitError as error:
+            raise Stop(
+                "The Terminal step did not finish: %s" % error,
+                "Check the Terminal window. If it is closed or stuck, close it "
+                "and run this step again.",
+            )
+        except OSError as error:
+            raise Stop(
+                "Could not open Terminal.app: %s" % error,
+                "Install the step's tool, then try this step again.",
+            )
+        if detached:
+            emit(
+                "A Terminal window has opened for this step and stays open for "
+                "you. Follow it there; this window does not wait for it to close."
+            )
+            return 0
+        emit(
+            'Terminal.app is running "%s". Follow it there; this window '
+            "carries on as soon as that script ends." % console_title(title)
+        )
+        return code
+
     if console:
         try:
-            if os.name == "nt":
+            if IS_WINDOWS:
                 # Never shell=True here: it sets SW_HIDE and the new console
                 # window opens invisible while unlock.bat waits at its prompt.
                 child = subprocess.Popen(
@@ -196,11 +225,19 @@ class Session:
         return step.id in self.done
 
     def mark_done(self, step: Step) -> None:
-        self.done.add(step.id)
+        """Journal one completed step and any detached steps it confirms."""
+        ids = (step.id,) + step.confirms
+        marked = []
         try:
-            self.ctx.journal.mark(self.option.id, step.id)
+            for step_id in ids:
+                if step_id in self.done:
+                    continue
+                self.ctx.journal.mark(self.option.id, step_id)
+                self.done.add(step_id)
+                marked.append(step_id)
         except JournalError as error:
-            self.done.discard(step.id)
+            for step_id in marked:
+                self.done.discard(step_id)
             raise Stop(error.message, error.hint)
         warning = self.state.take_warning()
         if warning:
@@ -270,13 +307,22 @@ class Session:
         warning = command_failure(step, code)
         if warning:
             emit("[!] " + warning)
+        if step.detached:
+            # Launching a console is not proof that the exploit worked. Keep
+            # this step pending; the next step's gate confirms it and journals
+            # both steps together. A failed exploit is therefore retryable.
+            emit(
+                "[..] Console opened. Finish the exploit there; this step stays "
+                "open until the next step confirms it."
+            )
+            return False
         self.mark_done(step)
         return False
 
 
 # --------------------------------------------------------------------------- files
-# What the user may have to supply locally, per target. The desktop app offers a
-# file picker for each of these so nothing has to be copied by hand.
+# The file each target needs. Rebirth downloads automatic slots itself; the
+# desktop app also accepts a local copy as a fallback.
 
 @dataclass(frozen=True)
 class FileSlot:
@@ -287,14 +333,11 @@ class FileSlot:
     copy_name: str = ""       # chosen file is copied into the workspace under this name
     filter_name: str = "ZIP archive"
     filter_pattern: str = "*.zip"
-    page: str = ""            # "Open page" target, and the fallback when a download fails
     auto: bool = False        # Rebirth downloads it in the step that needs it
 
 
 def _magisk_slot() -> FileSlot:
     """The one file a Magisk root target needs: the pinned v31.1 APK."""
-    from .methods import magisk as magisk_method
-
     return FileSlot(
         key="magisk",
         label="Magisk v31.1 APK",
@@ -302,7 +345,6 @@ def _magisk_slot() -> FileSlot:
         pattern=magisk_method.MAGISK_PATTERN,
         filter_name="Android package",
         filter_pattern="*.apk",
-        page=magisk_method.MAGISK_PAGE,
         auto=True,
     )
 
@@ -316,6 +358,13 @@ def file_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
         return _show_slots(device, option)
     if device.codename == "trona":
         return _trona_slots(option)
+    from .methods import fire_guide as _fire_guide_mod
+    from .methods import fire_unlock as _fire_unlock_mod
+
+    if device.codename in _fire_unlock_mod.PROFILES:
+        return _fire_unlock_slots(device, option)
+    if device.codename in _fire_guide_mod.PROFILES:
+        return _fire_guide_slots(device, option)
     if device.codename != "checkers":
         return []
     if option.id == "root":
@@ -327,7 +376,6 @@ def file_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
             label="amonet-checkers ZIP",
             hint="The exploit package. Rebirth downloads it and checks its SHA-256.",
             pattern=AMONET_PATTERN,
-            page=XDA_THREAD,
             auto=True,
         )
     ]
@@ -338,7 +386,6 @@ def file_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
                 label="boot-root.zip",
                 hint="The rooted boot image. Rebirth downloads it and checks its SHA-256.",
                 pattern="boot-root*.zip",
-                page=XDA_THREAD,
                 auto=True,
             )
         )
@@ -349,7 +396,6 @@ def file_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
                 label="LineageOS 18.1 for checkers",
                 hint="Newest checkers build, fetched from amazon-oss/releases.",
                 pattern="lineage-*-checkers*.zip",
-                page=LINEAGE_PAGE,
                 auto=True,
             )
         )
@@ -359,7 +405,6 @@ def file_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
                 label="MindTheGapps 11 (ARM)",
                 hint="MindTheGapps-11.0.0-arm-*.zip, the ARM package, not ARM64.",
                 pattern="MindTheGapps-11*.zip",
-                page=GAPPS_PAGE,
                 auto=True,
             )
         )
@@ -369,16 +414,19 @@ def file_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
             FileSlot(
                 key="stock",
                 label="Stock checkers OTA",
-                hint="update-kindle-checkers-*.bin renamed to .zip, from FTVDB.",
+                hint=(
+                    "Newest checkers OTA from FTVDB, saved as .zip; Rebirth "
+                    "downloads it and checks its MD5."
+                ),
                 pattern="update-kindle-checkers-*.zip",
-                page=FIRMWARE_PAGE,
+                auto=True,
             )
         )
     return slots
 
 
 def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
-    """The 11th gen HD 10: the amonet ZIP is local, the rest is fetched."""
+    """The 11th gen HD 10: every file is fetched from its release."""
     if option.id not in ("unlock", "lineageos", "root"):
         return []
     from .methods import amonet_trona as trona_method
@@ -391,19 +439,9 @@ def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
             "from amazon-oss/releases when missing."
         ),
         pattern=trona_method.ROM_PATTERN,
-        page=trona_method.LINEAGE_PAGE,
         auto=True,
     )
-    magisk_slot = FileSlot(
-        key="magisk",
-        label="Magisk v31.1 APK",
-        hint="Magisk-v31.1.apk from the official GitHub release; it roots LineageOS 24.0.",
-        pattern=trona_method.MAGISK_PATTERN,
-        filter_name="Android package",
-        filter_pattern="*.apk",
-        page=trona_method.MAGISK_PAGE,
-        auto=True,
-    )
+    magisk_slot = _magisk_slot()
     if option.id == "root":
         return [rom_slot, magisk_slot]
 
@@ -412,21 +450,21 @@ def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
             key="ghostlock",
             label="GhostLock trona ZIP",
             hint=(
-                "ghostlock-trona-v1.0.1.zip from the temporary-root thread. Save "
-                "it here or in Downloads; Rebirth checks and extracts it."
+                "ghostlock-trona-v1.0.1.zip; Rebirth downloads it from the "
+                "temporary-root thread and checks its SHA-256."
             ),
             pattern=trona_method.GHOSTLOCK_PATTERN,
-            page=trona_method.TEMP_ROOT_PAGE,
+            auto=True,
         ),
         FileSlot(
             key="amonet",
             label="amonet-trona ZIP",
             hint=(
-                "amonet-trona-v1.2.0.zip from the unlock thread. Save it here or in "
-                "Downloads; Rebirth checks and extracts it."
+                "amonet-trona-v1.2.0.zip; Rebirth downloads it from the unlock "
+                "thread and checks its SHA-256."
             ),
             pattern=trona_method.AMONET_PATTERN,
-            page=trona_method.UNLOCK_PAGE,
+            auto=True,
         ),
     ]
     if option.id != "lineageos":
@@ -440,7 +478,6 @@ def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
             pattern=trona_method.RECOVERY_PATTERN,
             filter_name="Disk image",
             filter_pattern="*.img",
-            page=trona_method.LINEAGE_PAGE,
             auto=True,
         ),
         FileSlot(
@@ -448,7 +485,6 @@ def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
             label="MindTheGapps 17 (arm64)",
             hint="MindTheGapps-17.0.0-arm64-*.zip, the arm64 package for Android 17.",
             pattern=trona_method.GAPPS_PATTERN,
-            page=trona_method.GAPPS_PAGE,
             auto=True,
         ),
         magisk_slot,
@@ -456,8 +492,128 @@ def _trona_slots(option: FirmwareOption) -> List[FileSlot]:
     return slots
 
 
+def _fire_unlock_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
+    """Fire HD 8 family: unlock ZIPs, plus LineageOS files for onyx."""
+    if option.id == "root":
+        if device.codename != "onyx":
+            return []
+        from .methods import onyx_lineage
+
+        return [
+            FileSlot(
+                key="rom",
+                label="LineageOS 24.0 for onyx",
+                hint=(
+                    "Use the same lineage-24-onyx build that is installed. "
+                    "Fetched from amazon-oss/releases when missing."
+                ),
+                pattern=onyx_lineage.ROM_PATTERN,
+                auto=True,
+            ),
+            _magisk_slot(),
+        ]
+    if option.id not in ("unlock", "lineageos"):
+        return []
+    from .methods import fire_unlock
+
+    if option.id == "lineageos" and device.codename != "onyx":
+        return []
+    profile = fire_unlock.profile_for(device.codename)
+    slots: List[FileSlot] = []
+    if profile.ghostlock_pattern and option.id == "unlock":
+        slots.append(
+            FileSlot(
+                key="ghostlock",
+                label="GhostLock %s ZIP" % device.codename,
+                hint=(
+                    "%s; Rebirth downloads it and checks its SHA-256."
+                    % profile.ghostlock_pattern
+                ),
+                pattern=profile.ghostlock_pattern,
+                auto=bool(profile.ghostlock_url),
+            )
+        )
+    slots.append(
+        FileSlot(
+            key="amonet",
+            label="amonet-%s ZIP" % device.codename,
+            hint=(
+                "%s; Rebirth downloads it and checks its SHA-256."
+                % profile.unlock_pattern
+            ),
+            pattern=profile.unlock_pattern,
+            auto=bool(profile.unlock_url),
+        )
+    )
+    if option.id == "lineageos":
+        from .methods import onyx_lineage
+
+        slots.extend(
+            [
+                FileSlot(
+                    key="rom",
+                    label="LineageOS 24.0 for onyx",
+                    hint=(
+                        "Newest onyx build, fetched from amazon-oss/releases."
+                    ),
+                    pattern=onyx_lineage.ROM_PATTERN,
+                    auto=True,
+                ),
+                FileSlot(
+                    key="recovery",
+                    label="onyx recovery.img",
+                    hint=(
+                        "LineageOS recovery for onyx, from the same release "
+                        "as the ROM."
+                    ),
+                    pattern=onyx_lineage.RECOVERY_PATTERN,
+                    filter_name="Disk image",
+                    filter_pattern="*.img",
+                    auto=True,
+                ),
+                FileSlot(
+                    key="gapps",
+                    label="MindTheGapps 17 (arm64)",
+                    hint=(
+                        "MindTheGapps-17.0.0-arm64-*.zip, the arm64 package "
+                        "for Android 17."
+                    ),
+                    pattern=onyx_lineage.GAPPS_PATTERN,
+                    auto=True,
+                ),
+                _magisk_slot(),
+            ]
+        )
+        return slots
+    slots.append(_magisk_slot())
+    return slots
+
+
+def _fire_guide_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
+    """Linux-guided Sticks that have a Windows GhostLock prep package."""
+    if option.id != "linux-unlock":
+        return []
+    from .methods import fire_guide
+
+    profile = fire_guide.profile_for(device.codename)
+    if not profile.ghostlock_pattern:
+        return []
+    return [
+        FileSlot(
+            key="ghostlock",
+            label="GhostLock %s ZIP" % device.codename,
+            hint=(
+                "%s; Rebirth downloads it from the temporary-root thread and "
+                "checks its SHA-256." % profile.ghostlock_pattern
+            ),
+            pattern=profile.ghostlock_pattern,
+            auto=bool(profile.ghostlock_url),
+        )
+    ]
+
+
 def _show_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
-    """crown and cronos: the amonet ZIP is local, the rest is fetched."""
+    """crown and cronos: every file is downloaded and checked."""
     if option.id == "root":
         # Root-only on an existing LineageOS install needs only Magisk.
         return [_magisk_slot()]
@@ -467,11 +623,11 @@ def _show_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
             key="amonet",
             label="%s ZIP" % profile.amonet,
             hint=(
-                "The exploit package, from the XDA thread. Save the ZIP here or in "
-                "Downloads; Rebirth checks, extracts and runs it."
+                "The exploit package; Rebirth downloads it from the XDA thread "
+                "and checks its SHA-256."
             ),
             pattern=profile.amonet_pattern,
-            page=profile.amonet_page,
+            auto=bool(profile.amonet_url),
         )
     ]
     if option.id == "lineageos":
@@ -482,7 +638,6 @@ def _show_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
                 hint="Newest %s build, fetched from amazon-oss/releases."
                 % profile.codename,
                 pattern=profile.lineage_pattern,
-                page=LINEAGE_PAGE,
                 auto=True,
             )
         )
@@ -492,7 +647,6 @@ def _show_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
                 label="MindTheGapps 11 (ARM)",
                 hint="MindTheGapps-11.0.0-arm-*.zip, the ARM package, not ARM64.",
                 pattern="MindTheGapps-11*.zip",
-                page=GAPPS_PAGE,
                 auto=True,
             )
         )
@@ -502,16 +656,15 @@ def _show_slots(device: Device, option: FirmwareOption) -> List[FileSlot]:
             FileSlot(
                 key="stock",
                 label="Stock %s OTA" % profile.codename,
-                hint="update-kindle-%s-*.bin renamed to .zip, from FTVDB."
-                % profile.codename,
+                hint=(
+                    "Newest %s OTA from FTVDB, saved as .zip; Rebirth downloads "
+                    "it and checks its MD5." % profile.codename
+                ),
                 pattern=profile.ota_pattern,
-                page=profile.firmware_page,
+                auto=True,
             )
         )
     return slots
-
-
-PMOS_PAGE = "https://github.com/liamtw22/pmaports-biscuit/releases"
 
 
 def _biscuit_slots(option: FirmwareOption) -> List[FileSlot]:
@@ -525,7 +678,6 @@ def _biscuit_slots(option: FirmwareOption) -> List[FileSlot]:
                 label="amazon-biscuit-backup.zip",
                 hint="Backup zip from the same postmarketOS release as the install zip.",
                 pattern="amazon-biscuit-backup.zip",
-                page=PMOS_PAGE,
                 auto=True,
             ),
             FileSlot(
@@ -533,17 +685,19 @@ def _biscuit_slots(option: FirmwareOption) -> List[FileSlot]:
                 label="pmos-amazon-biscuit ZIP",
                 hint="pmos-amazon-biscuit-vX.Y.zip from the port's releases.",
                 pattern="pmos-amazon-biscuit-*.zip",
-                page=PMOS_PAGE,
                 auto=True,
             ),
             FileSlot(
                 key="fireos",
                 label="Fire OS 6 update (.bin)",
-                hint="update-kindle-biscuit*.bin, only if it is not already on both slots.",
+                hint=(
+                    "Newest biscuit Fire OS 6 update from FTVDB; Rebirth "
+                    "downloads it and checks its MD5."
+                ),
                 pattern="update-kindle-biscuit*.bin",
                 filter_name="Fire OS update",
                 filter_pattern="*.bin",
-                page=FIRMWARE_PAGE,
+                auto=True,
             ),
         ]
     if option.id == "postmarketos-stock":
@@ -553,17 +707,19 @@ def _biscuit_slots(option: FirmwareOption) -> List[FileSlot]:
                 label="amazon-biscuit-stock-restore.zip",
                 hint="From the same release as the postmarketOS install zip.",
                 pattern="amazon-biscuit-stock-restore.zip",
-                page=PMOS_PAGE,
                 auto=True,
             ),
             FileSlot(
                 key="fireos",
                 label="Fire OS 6 update (.bin)",
-                hint="update-kindle-biscuit*.bin, flashed to both slots afterwards.",
+                hint=(
+                    "Newest biscuit Fire OS 6 update from FTVDB, flashed to both "
+                    "slots afterwards; Rebirth downloads it and checks its MD5."
+                ),
                 pattern="update-kindle-biscuit*.bin",
                 filter_name="Fire OS update",
                 filter_pattern="*.bin",
-                page=FIRMWARE_PAGE,
+                auto=True,
             ),
         ]
     return []
@@ -585,19 +741,40 @@ def slot_path(slot: FileSlot, workdir: str, chosen: Optional[Dict[str, str]] = N
     return None
 
 
+def _source_asset(
+    source: downloads.Source,
+    label: str,
+    filename: str = "",
+    magic: str = "PK",
+) -> downloads.Asset:
+    """Build one download Asset from an already resolved source."""
+    return downloads.Asset(
+        filename=filename or os.path.basename(source.url.split("?", 1)[0]),
+        label=label,
+        sources=[source],
+        magic=magic,
+    )
+
+
+def _url_asset(
+    url: str,
+    sha256: str,
+    label: str,
+    filename: str = "",
+    magic: str = "PK",
+) -> downloads.Asset:
+    """Build an Asset for a pinned release URL (XDA attachment)."""
+    return _source_asset(
+        downloads.Source(url, "XDA", sha256), label, filename, magic
+    )
+
+
 def _github_asset(
-    repo: str, pattern: str, tag_prefix: str, label: str, page: str
+    repo: str, pattern: str, tag_prefix: str, label: str
 ) -> Optional[downloads.Asset]:
     """Wrap a GitHub release asset in the downloader's Asset type."""
     source = downloads.github_source(repo, pattern, tag_prefix, label)
-    if source is None:
-        return None
-    return downloads.Asset(
-        filename=os.path.basename(source.url),
-        label=label,
-        sources=[source],
-        page=page,
-    )
+    return _source_asset(source, label) if source is not None else None
 
 
 def fetch_slot(
@@ -615,8 +792,7 @@ def fetch_slot(
     """
     if not slot.auto:
         return None
-    from .methods import biscuit as biscuit_method, checkers as checkers_method
-    from .methods import magisk as magisk_method
+    from .methods import checkers as checkers_method
 
     asset: Optional[downloads.Asset] = None
     if slot.key == "magisk":
@@ -626,13 +802,14 @@ def fetch_slot(
             asset = checkers_method.AMONET_ASSET
         elif slot.key == "bootroot":
             asset = checkers_method.BOOTROOT_ASSET
+        elif slot.key == "stock":
+            asset = checkers_method.stock_ota_asset()
         elif slot.key == "rom":
             asset = _github_asset(
                 "amazon-oss/releases",
                 "lineage-*-checkers.zip",
                 "lineage-18.1-checkers-",
                 "LineageOS 18.1 for checkers",
-                LINEAGE_PAGE,
             )
         elif slot.key == "gapps":
             asset = _github_asset(
@@ -640,17 +817,26 @@ def fetch_slot(
                 "MindTheGapps-11.0.0-arm-*.zip",
                 "",
                 "MindTheGapps 11 (ARM)",
-                GAPPS_PAGE,
             )
     elif device.codename in ("crown", "cronos"):
         profile = profile_for(device.codename)
-        if slot.key == "rom":
+        if slot.key == "amonet" and profile.amonet_url:
+            asset = _url_asset(
+                profile.amonet_url,
+                profile.amonet_sha256,
+                profile.amonet,
+                profile.amonet_filename or (profile.amonet + ".zip"),
+            )
+        elif slot.key == "stock":
+            from .methods import show_amonet as show_method
+
+            asset = show_method.stock_ota_asset(profile)
+        elif slot.key == "rom":
             asset = _github_asset(
                 "amazon-oss/releases",
                 profile.lineage_asset,
                 profile.lineage_tag,
                 profile.lineage_label,
-                LINEAGE_PAGE,
             )
         elif slot.key == "gapps":
             asset = _github_asset(
@@ -658,18 +844,87 @@ def fetch_slot(
                 "MindTheGapps-11.0.0-arm-*.zip",
                 "",
                 "MindTheGapps 11 (ARM)",
-                GAPPS_PAGE,
+            )
+    elif device.codename in (
+        "onyx", "raspite", "quartz", "maverick", "sunstone", "tungsten", "kara",
+    ):
+        from .methods import fire_unlock as unlock_method
+
+        profile = unlock_method.profile_for(device.codename)
+        if slot.key == "ghostlock" and profile.ghostlock_url:
+            asset = _url_asset(
+                profile.ghostlock_url,
+                profile.ghostlock_sha256,
+                "GhostLock %s" % device.codename,
+                profile.ghostlock_filename or slot.pattern.replace("*", ""),
+            )
+        elif slot.key == "amonet" and profile.unlock_url:
+            asset = _url_asset(
+                profile.unlock_url,
+                profile.unlock_sha256,
+                "amonet-%s" % device.codename,
+                profile.unlock_filename or slot.pattern.replace("*", ""),
+            )
+        elif device.codename == "onyx" and slot.key in ("rom", "recovery", "gapps"):
+            from .methods import onyx_lineage as onyx_method
+
+            if slot.key == "rom":
+                asset = _github_asset(
+                    "amazon-oss/releases",
+                    onyx_method.ROM_ASSET,
+                    onyx_method.ROM_TAG,
+                    "LineageOS 24.0 for onyx",
+                )
+            elif slot.key == "recovery":
+                source = downloads.github_source(
+                    "amazon-oss/releases",
+                    onyx_method.RECOVERY_ASSET,
+                    onyx_method.ROM_TAG,
+                    "LineageOS recovery for onyx",
+                )
+                if source is not None:
+                    asset = _source_asset(
+                        source,
+                        "LineageOS recovery for onyx",
+                        filename=onyx_method.RECOVERY_FILENAME,
+                        magic="",
+                    )
+            else:
+                asset = _github_asset(
+                    "MindTheGapps/17.0.0-arm64",
+                    onyx_method.GAPPS_PATTERN,
+                    "",
+                    "MindTheGapps 17 (arm64)",
+                )
+    elif device.codename in (
+        "sheldon", "mantis", "tank", "ford", "austin", "mustang", "ariel",
+        "aston", "memphis", "thebes", "giza", "douglas", "suez", "karnak",
+        "athena", "cupcake", "brownie", "cannoli", "laser", "bueller",
+        "sloane", "needle", "stark", "raven", "gazelle", "thor", "apollo",
+    ):
+        from .methods import fire_guide as guide_method
+
+        profile = guide_method.profile_for(device.codename)
+        if slot.key == "ghostlock" and profile.ghostlock_url:
+            asset = _url_asset(
+                profile.ghostlock_url,
+                profile.ghostlock_sha256,
+                "GhostLock %s" % device.codename,
+                profile.ghostlock_filename or slot.pattern.replace("*", ""),
             )
     elif device.codename == "trona":
         from .methods import amonet_trona as trona_method
 
-        if slot.key == "rom":
+        if slot.key == "ghostlock":
+            asset = trona_method.GHOSTLOCK_ASSET
+        elif slot.key == "amonet":
+            asset = trona_method.AMONET_ASSET
+        elif slot.key == "rom":
             asset = _github_asset(
                 "amazon-oss/releases",
                 trona_method.ROM_ASSET,
                 trona_method.ROM_TAG,
                 "LineageOS 24.0 for trona",
-                trona_method.LINEAGE_PAGE,
             )
         elif slot.key == "recovery":
             source = downloads.github_source(
@@ -679,12 +934,8 @@ def fetch_slot(
                 "LineageOS recovery for trona",
             )
             if source is not None:
-                asset = downloads.Asset(
-                    filename=os.path.basename(source.url),
-                    label="LineageOS recovery for trona",
-                    sources=[source],
-                    page=trona_method.LINEAGE_PAGE,
-                    magic="",
+                asset = _source_asset(
+                    source, "LineageOS recovery for trona", magic=""
                 )
         elif slot.key == "gapps":
             asset = _github_asset(
@@ -692,18 +943,18 @@ def fetch_slot(
                 trona_method.GAPPS_PATTERN,
                 "",
                 "MindTheGapps 17 (arm64)",
-                trona_method.GAPPS_PAGE,
             )
-        elif slot.key == "magisk":
-            asset = trona_method.MAGISK_ASSET
     elif device.codename == "biscuit":
-        if slot.key == "pmos_backup":
+        from .methods import biscuit as biscuit_method
+
+        if slot.key == "fireos":
+            asset = biscuit_method.fireos_ota_asset()
+        elif slot.key == "pmos_backup":
             asset = _github_asset(
                 "liamtw22/pmaports-biscuit",
                 "amazon-biscuit-backup.zip",
                 "v",
                 "amazon-biscuit-backup",
-                PMOS_PAGE,
             )
         elif slot.key == "pmos":
             asset = _github_asset(
@@ -711,7 +962,6 @@ def fetch_slot(
                 "pmos-amazon-biscuit-*.zip",
                 "v",
                 "pmos-amazon-biscuit",
-                PMOS_PAGE,
             )
         elif slot.key == "pmos_stock":
             asset = _github_asset(
@@ -719,13 +969,12 @@ def fetch_slot(
                 "amazon-biscuit-stock-restore.zip",
                 "v",
                 "amazon-biscuit-stock-restore",
-                PMOS_PAGE,
             )
 
     if asset is None:
         raise Stop(
             "Rebirth could not work out where to download %s." % slot.label,
-            "Open %s and pick the file by hand." % (slot.page or "the project page"),
+            "Check the internet connection, then press Download again.",
         )
     os.makedirs(workdir, exist_ok=True)
     return downloads.download(

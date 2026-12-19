@@ -9,7 +9,7 @@ prints it, both plans embed it as a step, and the docs quote it.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from .catalog import Device
 
@@ -100,6 +100,23 @@ CHECKERS_MODES: Tuple[BootMode, ...] = (
 # crown and cronos reach their bootloaders the same way the Show 5 does: the
 # microphone-mute button plus both volume keys, held while power goes in.
 SHOW_FASTBOOT_MODES: Tuple[BootMode, ...] = CHECKERS_MODES
+
+KINDLE_MODES: Tuple[BootMode, ...] = (
+    BootMode(
+        id="normal",
+        name="Kindle (mass storage)",
+        stage="jailbreak",
+        keys="Plug the micro-USB or USB-C cable in. There is no button gesture.",
+        screen="The Kindle shows the USB drive prompt or mounts as a drive.",
+        usb="1949:* storage only; no adb, fastboot or recovery",
+        used_for="Copying the jailbreak files to the mounted Kindle drive.",
+        note=(
+            "A Kindle has no bootloader mode to reach. The jailbreak runs from "
+            "the Kindle Store after its files are copied to the drive."
+        ),
+    ),
+)
+
 
 BISCUIT_MODES: Tuple[BootMode, ...] = (
     BootMode(
@@ -269,7 +286,8 @@ KARAT_MODES: Tuple[BootMode, ...] = (
         used_for="Flashing Magisk, stock firmware and the post-OTA package.",
         note=(
             "The Stick has no touchscreen: use an OTG mouse and keyboard, or "
-            "TWRP's own commands (`twrp install /tmp/magisk.zip`, `twrp reboot`)."
+            "TWRP's own commands (`twrp install /sdcard/Download/magisk.zip`, "
+            "`twrp reboot`)."
         ),
     ),
     BootMode(
@@ -297,6 +315,93 @@ KARAT_MODES: Tuple[BootMode, ...] = (
     ),
 )
 
+FIRE_TABLET_MODES: Tuple[BootMode, ...] = (
+    BootMode(
+        id="normal",
+        name="Fire OS (normal boot, ADB debugging on)",
+        stage="before and after the unlock",
+        keys="Nothing special: turn on Developer Options and USB debugging.",
+        screen="The Fire OS home screen.",
+        usb="adb: 1949:0007 or a generic adb device",
+        used_for="Firmware check, temporary root, and the Windows unlock scripts.",
+    ),
+    BootMode(
+        id="recovery",
+        name="Stock recovery",
+        stage="before the unlock",
+        keys="Power off, hold VOLUME UP and POWER, then choose Recovery.",
+        screen="Android recovery text menu.",
+        usb="adb in recovery or sideload",
+        used_for="A factory reset; not part of the unlock.",
+    ),
+    BootMode(
+        id="twrp",
+        name="TWRP recovery",
+        stage="after the unlock",
+        keys="Power off, hold VOLUME UP while connecting USB, or `adb reboot recovery` when rooted.",
+        screen="The TWRP recovery screen.",
+        usb="adb in recovery",
+        used_for="Magisk, backups, stock firmware and custom ROMs.",
+    ),
+    BootMode(
+        id="fastboot",
+        name="Hacked fastboot",
+        stage="after the unlock",
+        keys="Power off, hold VOLUME DOWN while connecting USB.",
+        screen="The bootloader screen.",
+        usb="0bb4:0c01",
+        used_for="Flashing recovery or boot images after the unlock.",
+    ),
+    BootMode(
+        id="bootrom",
+        name="MediaTek BootROM / preloader",
+        stage="recovery / Linux stage only",
+        keys="Linux only: run bootrom-step.sh, then connect USB as the thread shows.",
+        screen="Nothing; the screen stays dark.",
+        usb="0e8d:0003 or 0e8d:2000",
+        used_for="amonet bootrom-step.sh and unbricking. Rebirth can run it in WSL when WSL 2 and usbipd-win are installed.",
+    ),
+)
+
+TV_MODES: Tuple[BootMode, ...] = (
+    BootMode(
+        id="normal",
+        name="Fire OS (normal boot, ADB debugging on)",
+        stage="before and after the unlock",
+        keys="Nothing special: enable ADB debugging in Developer Options.",
+        screen="The Fire TV home screen.",
+        usb="adb over USB or Wi-Fi (port 5555)",
+        used_for="Firmware check, temporary root, and debloat.",
+    ),
+    BootMode(
+        id="twrp",
+        name="TWRP recovery",
+        stage="after the unlock",
+        keys="Usually `adb reboot recovery`; some models use a boot menu or OTG keyboard.",
+        screen="The TWRP screen on the TV.",
+        usb="adb in recovery",
+        used_for="Magisk, stock firmware and custom ROMs.",
+    ),
+    BootMode(
+        id="fastboot",
+        name="Fastboot / bootloader",
+        stage="after the unlock on most models",
+        keys="`adb reboot bootloader`, or the model's boot menu.",
+        screen="The bootloader or a blank TV screen.",
+        usb="0bb4:0c01 or 18d1:*",
+        used_for="Flashing recovery or boot; checking the unlocked state.",
+    ),
+    BootMode(
+        id="bootrom",
+        name="MediaTek BootROM / ADNL",
+        stage="recovery / Linux stage only",
+        keys="Linux only: run the thread's bootrom-step.sh or ADNL tool, then connect USB.",
+        screen="Nothing; the TV shows no signal.",
+        usb="0e8d:0003",
+        used_for="amonet/kamakiri bootrom-step.sh and unbricking.",
+    ),
+)
+
 _MODES = {
     "checkers": CHECKERS_MODES,
     "crown": SHOW_FASTBOOT_MODES,
@@ -304,14 +409,86 @@ _MODES = {
     "biscuit": BISCUIT_MODES,
     "radar": ECHO_AMONET_MODES,
     "donut": ECHO_AMONET_MODES,
-    "kindle": (),
+    "rook": ECHO_AMONET_MODES,
+    "kindle": KINDLE_MODES,
     "trona": TRONA_MODES,
     "karat": KARAT_MODES,
 }
 
+for _codename in (
+    "onyx", "raspite", "quartz", "maverick", "sunstone", "tungsten",
+    "ariel", "aston", "memphis", "thebes", "giza", "douglas", "suez",
+    "karnak", "thor", "apollo",
+):
+    _MODES[_codename] = FIRE_TABLET_MODES
+for _codename in (
+    "sheldon", "mantis", "tank", "kara", "bueller", "sloane", "needle",
+    "stark", "raven", "gazelle", "montoya", "callie", "calypso",
+):
+    _MODES[_codename] = TV_MODES
+for _codename in (
+    "athena", "cupcake", "brownie", "cannoli", "laser", "crumpet", "churro",
+    "ganache", "cheesecake", "croissant", "octave", "hypnos", "rhodes",
+    "theia", "hoya", "baklava", "knight", "bishop", "sonar", "lidar",
+    "madeleine", "macaroon",
+):
+    _MODES[_codename] = ECHO_AMONET_MODES
+
 
 def modes_for(device: Device) -> Tuple[BootMode, ...]:
-    return _MODES.get(device.codename, ())
+    found = _MODES.get(device.codename)
+    if found is not None:
+        return found
+    # Older and generic catalogue entries share a family guide, so every
+    # device still shows buttons in the desktop mode panel.
+    category = device.category
+    if category == "fire-tablet":
+        return FIRE_TABLET_MODES
+    if category == "fire-tv":
+        return TV_MODES
+    if category == "kindle":
+        return KINDLE_MODES
+    return ()
+
+
+def guide(device: Device) -> List[Tuple[str, str, str]]:
+    """Rows for the persistent desktop mode panel: name, keys, look."""
+    return [
+        (mode.name, mode.keys.replace("`", ""), mode.screen)
+        for mode in modes_for(device)
+    ]
+
+
+def match_mode(
+    device: Device, kind: str, state: str = "", recovery_name: str = ""
+) -> Optional[BootMode]:
+    """Return the BootMode row for a live detection result, or None."""
+    wanted: Tuple[str, ...] = ()
+    if kind == "adb":
+        if state == "device":
+            wanted = ("normal",)
+        elif state == "recovery":
+            wanted = (
+                ("twrp",)
+                if recovery_name == "twrp"
+                else ("recovery", "twrp")
+            )
+        elif state == "sideload":
+            wanted = ("twrp", "recovery")
+    elif kind == "fastboot":
+        wanted = ("fastboot", "hacked-fastboot")
+    elif kind == "bootrom":
+        wanted = ("bootrom", "usbdl", "preloader")
+    elif kind == "preloader":
+        wanted = ("preloader", "usbdl", "bootrom")
+    elif kind == "mtp":
+        wanted = ("normal",)
+    if not wanted:
+        return None
+    for mode in modes_for(device):
+        if mode.id in wanted:
+            return mode
+    return None
 
 
 def table(device: Device) -> List[List[str]]:
@@ -339,7 +516,7 @@ def card(device: Device) -> str:
      Y-cable at boot       ->  five-second boot menu: recovery or OS
 
    TWRP has no touch on a Stick: OTG mouse, or `twrp install` / `twrp reboot`.
-   Unbricking needs Linux (bootrom-step.sh); it is not part of this build.
+   Unbricking needs a manual Linux or WSL run (bootrom-step.sh); it is not part of this build.
 """
     if device.codename == "trona":
         return """

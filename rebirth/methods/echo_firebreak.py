@@ -16,7 +16,7 @@ from typing import List, Optional
 from .. import detect, drivers, guides, modes
 from ..catalog import Device, FirmwareOption
 from ..runner import Context, Step, Stop
-from . import biscuit, magisk
+from . import biscuit
 
 FIREBREAK = biscuit.FIREBREAK
 
@@ -26,6 +26,8 @@ def target_for(option: FirmwareOption) -> str:
         return "stock"
     if option.id == "factory-reset":
         return "unlock fireos6 --factory-reset"
+    if option.id == "fireos5":
+        return "unlock fireos5"
     return "unlock"
 
 
@@ -233,5 +235,6 @@ def steps(device: Device, option: FirmwareOption, ctx: Context) -> List[Step]:
             ),
         )
     if option.id == "magisk":
-        sequence.extend(biscuit._magisk_steps())
+        label = "Echo Dot" if device.codename == "donut" else "Echo"
+        sequence.extend(biscuit.magisk_steps(label))
     return sequence

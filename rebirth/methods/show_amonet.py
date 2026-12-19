@@ -16,11 +16,10 @@ So each board gets a ShowProfile here, and every file this module looks for is
 named after the board it belongs to.
 
 The exploit is R0rt1z2's amonet, published on XDA. Rebirth runs the vendor's
-fastbrick script unchanged and repackages nothing. Unlike the Show 5 (1st gen)
-package, the crown and cronos releases are published only as forum attachments
-with no published SHA-256, so this module does not download them: it finds the
-ZIP you saved, checks that its name and layout are this board's, extracts it and
-runs it.
+fastbrick script unchanged and repackages nothing. The crown and cronos releases
+are XDA attachments; Rebirth downloads the pinned archive itself, checks its
+SHA-256, name and layout, extracts it and runs it. Stock restore OTAs come from
+FTVDB's public firmware database and are checked against its MD5.
 """
 
 from __future__ import annotations
@@ -40,7 +39,6 @@ from ..runner import Context, Step, Stop
 from . import magisk
 
 LINEAGE_PAGE = "https://github.com/amazon-oss/releases/releases"
-GAPPS_PAGE = "https://github.com/MindTheGapps/11.0.0-arm/releases"
 
 FASTBRICK_NAMES = ("fastbrick.bat", "fastbrick.ps1", "fastbrick.sh")
 FASTBOOT_WAIT_SECONDS = 20
@@ -65,6 +63,11 @@ class ShowProfile:
     # Amazon's OTA for the restore target, once the .bin is renamed.
     ota_pattern: str
     firmware_page: str
+    # FTVDB device ID used to look up the newest stock OTA automatically.
+    firmware_id: str = ""
+    amonet_filename: str = ""
+    amonet_url: str = ""
+    amonet_sha256: str = ""
 
 
 CROWN = ShowProfile(
@@ -76,6 +79,9 @@ CROWN = ShowProfile(
     amonet_page=(
         "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-8-1st-gen-2019-crown.4766687/"
     ),
+    amonet_filename="amonet-crown-v2.0.2.zip",
+    amonet_url="https://xdaforums.com/attachments/amonet-crown-v2-0-2-zip.6404630/",
+    amonet_sha256="45dd602d5ace0cbf477b3a955f4e74bdf471fb792476ad482b7640fee250742a",
     lineage_pattern="lineage-*-crown*.zip",
     lineage_asset="lineage-*-crown.zip",
     lineage_tag="lineage-18.1-crown-",
@@ -85,6 +91,7 @@ CROWN = ShowProfile(
     ),
     ota_pattern="update-kindle-crown-*.zip",
     firmware_page="https://ftvdb.com/echo/firmware/com.amazon.crown.android.os/",
+    firmware_id="com.amazon.crown.android.os",
 )
 
 CRONOS = ShowProfile(
@@ -96,6 +103,9 @@ CRONOS = ShowProfile(
     amonet_page=(
         "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-5-2nd-gen-2021-cronos.4772596/"
     ),
+    amonet_filename="amonet-cronos-v2.0.2.zip",
+    amonet_url="https://xdaforums.com/attachments/amonet-cronos-v2-0-2-zip.6404643/",
+    amonet_sha256="7d0139c3122f926e4c9cee62013077570aa8d6e1bb00fbd93721810a1a72972d",
     lineage_pattern="lineage-*-cronos*.zip",
     lineage_asset="lineage-*-cronos.zip",
     lineage_tag="lineage-18.1-cronos-",
@@ -105,6 +115,7 @@ CRONOS = ShowProfile(
     ),
     ota_pattern="update-kindle-cronos-*.zip",
     firmware_page="https://ftvdb.com/echo/firmware/com.amazon.cronos.android.os/",
+    firmware_id="com.amazon.cronos.android.os",
 )
 
 PROFILES = {profile.codename: profile for profile in (CROWN, CRONOS)}
@@ -159,17 +170,36 @@ def ensure_amonet(ctx: Context) -> None:
         return
 
     archive_path = _existing_archive(ctx, profile)
+    if not archive_path and profile.amonet_url:
+        archive_target = ctx.path(profile.amonet_filename or (profile.amonet + ".zip"))
+        try:
+            archive_path = downloads.download(
+                downloads.Asset(
+                    filename=os.path.basename(archive_target),
+                    label=profile.amonet,
+                    sources=[
+                        downloads.Source(
+                            profile.amonet_url,
+                            "Release file",
+                            profile.amonet_sha256,
+                        )
+                    ],
+                ),
+                archive_target,
+                cancel=ctx.cancel,
+            )
+        except Stop as error:
+            raise Stop(
+                "The %s package could not be downloaded." % profile.amonet,
+                "Check the internet connection, then run this step again. "
+                "Rebirth downloads the release ZIP itself and checks its SHA-256. "
+                "(%s)" % error.message,
+            )
     if not archive_path:
         raise Stop(
-            "The %s package is not on this PC." % profile.amonet,
-            "Download %s (the thread's current release is v2.0.2) from\n"
-            "  %s\n"
-            "and save it in:\n  %s\n"
-            "or in your Downloads folder, then run this step again.\n\n"
-            "Rebirth does not fetch this one for you: it is published only as a "
-            "forum attachment, and there is no published SHA-256 to pin it to. "
-            "The Show 5 (1st gen) package is hash-pinned and is downloaded; this "
-            "is a different file." % (profile.amonet, profile.amonet_page, ctx.workdir),
+            "The %s package could not be downloaded." % profile.amonet,
+            "Check the internet connection, then run this step again. Rebirth "
+            "downloads the release ZIP itself and checks its SHA-256.",
         )
     ui.info("Using %s" % os.path.basename(archive_path))
 
@@ -191,15 +221,15 @@ def ensure_amonet(ctx: Context) -> None:
     except (zipfile.BadZipFile, OSError) as error:
         raise Stop(
             "Could not extract the amonet ZIP: %s" % error,
-            "Delete %s and download it again from %s."
-            % (archive_path, profile.amonet_page),
+            "Delete %s and run this step again so Rebirth downloads a fresh copy."
+            % archive_path,
         )
     found = _find(destination, FASTBRICK_NAMES)
     if not found:
         raise Stop(
             "The ZIP does not contain fastbrick.",
-            "That is not the %s package. Download %s from %s and save it in:\n  %s"
-            % (profile.label, profile.amonet, profile.amonet_page, ctx.workdir),
+            "That is not the %s package. Delete it and run this step again so "
+            "Rebirth downloads the right release." % profile.label,
         )
     ctx.extra["amonet_root"] = os.path.dirname(found)
     ui.ok("Extracted to %s" % ctx.extra["amonet_root"])
@@ -235,8 +265,8 @@ def _find_rom(ctx: Context, key: str, pattern: str, label: str, hint: str) -> st
     if not matches:
         raise Stop(
             "%s is not in the workspace." % label,
-            "%s\n\nSave it in:\n  %s\nor pass its path with the matching flag."
-            % (hint, ctx.workdir),
+            "%s\n\nRun this step again so Rebirth downloads it, or pass its path "
+            "with the matching flag." % hint,
         )
     ctx.extra[key] = matches[0]
     return matches[0]
@@ -250,7 +280,6 @@ def _fetch_github(
     tag_prefix: str,
     local_pattern: str,
     label: str,
-    page: str,
 ) -> str:
     """Use a file that is already here, or download it from its GitHub release."""
     existing = ctx.extra.get(key)
@@ -267,15 +296,13 @@ def _fetch_github(
     if source is None:
         raise Stop(
             "%s is not here and its release could not be looked up." % label,
-            "That is usually a network or GitHub API problem. Open %s and download "
-            "the ZIP, or pass it on the command line; Rebirth finds it in the "
-            "workspace or your Downloads folder." % page,
+            "That is usually a network or GitHub API problem. Check the internet "
+            "connection, then run this step again.",
         )
     asset = downloads.Asset(
         filename=os.path.basename(source.url),
         label=label,
         sources=[source],
-        page=page,
     )
     return downloads.download(asset, ctx.path(asset.filename), cancel=ctx.cancel)
 
@@ -290,7 +317,6 @@ def ensure_rom_files(ctx: Context) -> None:
         profile.lineage_tag,
         profile.lineage_pattern,
         profile.lineage_label,
-        LINEAGE_PAGE,
     )
     _fetch_github(
         ctx,
@@ -300,8 +326,44 @@ def ensure_rom_files(ctx: Context) -> None:
         "",
         "MindTheGapps-11*.zip",
         "MindTheGapps 11 (ARM)",
-        GAPPS_PAGE,
     )
+
+
+def stock_ota_asset(profile: ShowProfile) -> Optional[downloads.Asset]:
+    """Newest live OTA for this Show from FTVDB, saved as .zip for TWRP."""
+    return downloads.ftvdb_asset(
+        profile.firmware_id,
+        "update-kindle-%s-*.bin" % profile.codename,
+        "Stock %s OTA" % profile.codename,
+        as_zip=True,
+    )
+
+
+def ensure_stock_ota(ctx: Context) -> str:
+    """Fetch the stock OTA automatically, or reuse a copy already on disk."""
+    profile = profile_for(ctx.device.codename)
+    explicit = ctx.extra.get("stock")
+    if explicit:
+        path = os.path.abspath(os.path.expanduser(explicit))
+        if os.path.isfile(path):
+            return path
+        raise Stop("The stock OTA was not found: %s" % path, "Pass the path again.")
+    for root in (ctx.workdir, os.path.join(os.path.expanduser("~"), "Downloads")):
+        matches = sorted(glob.glob(os.path.join(root, profile.ota_pattern)))
+        if matches:
+            ctx.extra["stock"] = matches[0]
+            ui.ok("The stock OTA is already here: %s" % os.path.basename(matches[0]))
+            return matches[0]
+    asset = stock_ota_asset(profile)
+    if asset is None:
+        raise Stop(
+            "The stock %s OTA could not be found on FTVDB." % profile.codename,
+            "Check the internet connection, then run this step again. Rebirth "
+            "fetches the newest FTVDB record itself and checks its MD5.",
+        )
+    path = downloads.download(asset, ctx.path(asset.filename), cancel=ctx.cancel)
+    ctx.extra["stock"] = path
+    return path
 
 
 def _find_ota(ctx: Context) -> str:
@@ -311,8 +373,8 @@ def _find_ota(ctx: Context) -> str:
         "stock",
         profile.ota_pattern,
         "The stock OTA",
-        "Download update-kindle-%s-*.bin from %s, rename it to .zip, and put it "
-        "in the workspace folder Rebirth prints." % (profile.codename, profile.firmware_page),
+        "Rebirth downloads update-kindle-%s-*.bin from FTVDB and saves it as a "
+        ".zip. Run this step again to retry the download." % profile.codename,
     )
 
 
@@ -440,10 +502,12 @@ def _kaeru_marker(ctx: Context) -> Optional[str]:
         if not _fastboot_saw(out):
             continue
         _code, out, err = detect.run([tool, "getvar", "kaeru-version"], timeout=8)
-        match = re.search(r"kaeru-version:\s*(\S+)", (out or "") + (err or ""))
-        if match:
+        marker = detect.getvar_value(
+            (out or "") + "\n" + (err or ""), "kaeru-version"
+        )
+        if marker:
             ctx.extra["fastboot"] = tool
-            return match.group(1)
+            return marker
     return None
 
 
@@ -660,15 +724,14 @@ def steps(device, option: FirmwareOption, ctx: Context) -> List[Step]:
             why=(
                 "This is R0rt1z2's exploit package for this board: a bootrom "
                 "payload, a preloader payload, a patched LK, TWRP and the fastbrick "
-                "driver script. Rebirth does not modify it; it runs the vendor's own "
-                "script. The release lives only in the XDA thread as an attachment, "
-                "so it is the one file you download by hand."
+                "driver script. Rebirth does not modify it; it downloads the "
+                "release ZIP, checks its SHA-256 and name, and runs the vendor's "
+                "own script."
             ),
             do=(
-                "Download %s from the thread and save the ZIP in:\n  %s\n"
-                "or in your Downloads folder. Rebirth finds it, checks that the name "
-                "is this board's and that fastbrick is inside, and extracts it."
-                % (profile.amonet, ctx.workdir)
+                "Nothing. Rebirth downloads %s, checks that the name is this "
+                "board's and that fastbrick is inside, and extracts it."
+                % profile.amonet
             ),
             expect="fastbrick.bat, fastbrick.ps1 or fastbrick.sh exists in the extracted folder.",
             risk=(
@@ -905,8 +968,8 @@ def steps(device, option: FirmwareOption, ctx: Context) -> List[Step]:
         )
 
     elif option.id == "root":
-        # Root-only target for a Show that already runs LineageOS 18.1. TWRP is
-        # in recovery from the unlock, so only Magisk is flashed.
+        # Root-only target for a Show that already runs LineageOS 18.1. Boot it
+        # into TWRP (VOLUME UP while applying power), then flash only Magisk.
         return [
             magisk.magisk_flash_step("LineageOS 18.1"),
             magisk.magisk_reboot_step(),
@@ -919,25 +982,27 @@ def steps(device, option: FirmwareOption, ctx: Context) -> List[Step]:
             [
                 Step(
                     id="stock-file",
-                    title="Locate a stock %s OTA" % profile.codename,
-                    what="Find the Amazon OTA package to flash.",
+                    title="Download a stock %s OTA" % profile.codename,
+                    what="Fetch the newest Amazon OTA package for this Show from FTVDB.",
                     why=(
                         "Amazon ships OTAs as .bin files that are ZIP archives. "
-                        "Renaming one to .zip lets TWRP install it. This is the "
-                        "supported way back to stock."
-                    ),
-                    do=(
-                        "Download update-kindle-%s-*.bin from FTVDB, rename it to "
-                        ".zip, and put it in the workspace folder Rebirth prints."
+                        "Rebirth saves the newest live %s OTA as a .zip so TWRP "
+                        "can install it, and checks it against FTVDB's MD5 and the "
+                        "ZIP signature. This is the supported way back to stock."
                         % profile.codename
                     ),
+                    do=(
+                        "Nothing. Rebirth reads FTVDB's public database, picks the "
+                        "newest live %s OTA, downloads it, verifies its MD5 and "
+                        "keeps it in the workspace as a .zip." % profile.codename
+                    ),
                     expect=(
-                        "The OTA ZIP is found and its name starts with "
+                        "The OTA ZIP is downloaded and its name starts with "
                         "update-kindle-%s-." % profile.codename
                     ),
                     risk="None until it is flashed.",
                     source=profile.firmware_page,
-                    prepare=lambda ctx: _find_ota(ctx),
+                    prepare=ensure_stock_ota,
                 ),
                 Step(
                     id="stock-install",
@@ -970,7 +1035,8 @@ def _fastbrick_command(ctx: Context):
                 'cd /d "%s" && powershell.exe -NoProfile -ExecutionPolicy Bypass '
                 "-File fastbrick.ps1" % root
             )
-        return 'cd "%s" && sudo ./fastbrick.sh' % root
+        # Run through sh: a ZIP unpacked by Python may not keep the execute bit.
+        return 'cd "%s" && sudo sh ./fastbrick.sh' % root
     raise Stop(
         "The amonet package has no fastbrick script.",
         "Re-run the 'Get the amonet package' step after deleting %s." % ctx.path("amonet"),
@@ -1012,4 +1078,13 @@ def _twrp_wipe_commands():
 def _twrp_install_command(ctx: Context, key: str):
     adb = detect.find_tool("adb") or "adb"
     path = _find_rom_for(ctx, key)
+    if key == "stock":
+        # Stock restore has no separate push step. Push the OTA to /sdcard
+        # before telling TWRP to install it.
+        return '&& '.join(
+            [
+                '"%s" push "%s" /sdcard/' % (adb, path),
+                '"%s" shell twrp install "/sdcard/%s"' % (adb, os.path.basename(path)),
+            ]
+        )
     return '"%s" shell twrp install "/sdcard/%s"' % (adb, os.path.basename(path))

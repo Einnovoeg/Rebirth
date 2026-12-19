@@ -90,6 +90,11 @@ OTA_TV = (
     "com.amazon.settings.systemupdates",
 )
 
+# Every Fire TV catalogue codename, including the Stick models whose unlock
+# needs Linux. They use the TV package lists and TV instructions; the Fire
+# tablets use the tablet ones.
+TV_CODENAMES = frozenset({"firetv", "karat", "sheldon", "mantis", "tank"})
+
 # Conservative lists: telemetry, ad IDs, promos. Home, Settings, the Appstore,
 # account/login, HDMI inputs and the OTA packages are deliberately not here.
 DEBLOAT_TABLET = (
@@ -230,11 +235,11 @@ def _set_package(ctx: Context, package: str, enabled: bool) -> bool:
 
 
 def _ota_packages(device: Device) -> tuple:
-    return OTA_TV if device.codename == "firetv" else OTA_TABLET
+    return OTA_TV if device.codename in TV_CODENAMES else OTA_TABLET
 
 
 def _debloat_packages(device: Device) -> tuple:
-    return DEBLOAT_TV if device.codename == "firetv" else DEBLOAT_TABLET
+    return DEBLOAT_TV if device.codename in TV_CODENAMES else DEBLOAT_TABLET
 
 
 def _device_workspace(ctx: Context) -> str:
@@ -690,7 +695,7 @@ def gate_fire(ctx: Context) -> Optional[str]:
             "It reports manufacturer %r. Unplug it and connect the Fire device, or "
             "pick a different device in Rebirth." % props.get("ro.product.manufacturer", ""),
         )
-    wants_tv = ctx.device.codename == "firetv"
+    wants_tv = ctx.device.codename in TV_CODENAMES
     if _is_tv(props) != wants_tv:
         if wants_tv:
             message = "That is a Fire tablet, not a Fire TV."
@@ -740,7 +745,7 @@ def prepare_connect(ctx: Context) -> None:
     if _serial(ctx):
         ui.ok("adb sees the device.")
         return
-    if ctx.device.codename != "firetv":
+    if ctx.device.codename not in TV_CODENAMES:
         raise Stop(
             "The tablet is not answering adb.",
             "Use a data cable, unlock the tablet, and accept the RSA prompt. Then "
@@ -920,14 +925,14 @@ def _fireos6_local(ctx: Context, patterns: Tuple[str, ...]) -> str:
 
 
 def _copy_verified(
-    source: str, destination: str, digest: str, label: str, page: str
+    source: str, destination: str, digest: str, label: str
 ) -> str:
     actual = downloads.sha256(source)
     if actual != digest:
         raise Stop(
             "%s is not the version this plan was tested with." % label,
-            "Expected SHA-256 %s, got %s.\nDownload the exact release from:\n  %s"
-            % (digest, actual, page),
+            "Expected SHA-256 %s, got %s. Delete that file and run this "
+            "step again so Rebirth downloads the tested release." % (digest, actual),
         )
     os.makedirs(os.path.dirname(destination), exist_ok=True)
     if os.path.abspath(source) != os.path.abspath(destination):
@@ -953,7 +958,7 @@ def _fireos6_apk(
     if found:
         if downloads.sha256(found) == digest:
             ui.ok("Using local %s: %s" % (label, found))
-            return _copy_verified(found, destination, digest, label, page)
+            return _copy_verified(found, destination, digest, label)
         ui.warning(
             "Local %s does not match the pinned release; ignoring it." % found
         )
@@ -964,28 +969,17 @@ def _fireos6_apk(
             filename=filename,
             label=label,
             sources=[source],
-            page=page,
             magic="PK",
         )
         return downloads.download(asset, destination, cancel=ctx.cancel)
     except downloads.Cancelled:
         raise
     except Stop as error:
-        ui.warning(error.message)
-
-    path = ui.ask(
-        "Path to %s, or leave blank to stop. Download page: %s" % (label, page),
-        "",
-    ).strip().strip('"')
-    path = os.path.expandvars(os.path.expanduser(path))
-    if not path or not os.path.isfile(path):
         raise Stop(
-            "Fire OS 6 needs %s, and it is not available locally." % label,
-            "Fire-Tools only carries the Android 9/11 framework. Download the "
-            "exact file from:\n  %s\nThen run this step again, or paste its "
-            "path when asked. Expected SHA-256: %s" % (page, digest),
+            "Fire OS 6 needs %s, and it could not be downloaded." % label,
+            "%s\nCheck the internet connection, then run this step again. "
+            "Expected SHA-256: %s" % (error.hint or error.message, digest),
         )
-    return _copy_verified(path, destination, digest, label, page)
 
 
 def _play_apk_order(
@@ -1099,15 +1093,14 @@ def _firetools_archive(ctx: Context) -> str:
     )
     if source is None:
         raise Stop(
-            "The Fire-Tools release could not be looked up.",
-            "Open %s and download Fire-Tools.zip, or put it in the workspace and "
-            "run this step again." % FIRETOOLS_PAGE,
+            "The Fire-Tools release could not be downloaded.",
+            "Check the internet connection, then run this step again. Rebirth "
+            "downloads the bundle itself.",
         )
     asset = downloads.Asset(
         filename="Fire-Tools.zip",
         label="Fire-Tools (Google APK bundle)",
         sources=[source],
-        page=FIRETOOLS_PAGE,
         magic="PK",
     )
     return downloads.download(
@@ -1140,8 +1133,8 @@ def _extract_gapps(archive_path: str, destination: str) -> List[str]:
     if not written:
         raise Stop(
             "The Fire-Tools bundle does not contain its Google APKs.",
-            "The release layout changed. Delete %s, download Fire-Tools.zip from "
-            "%s and run this step again." % (archive_path, FIRETOOLS_PAGE),
+            "The release layout changed. Delete %s and run this step again so "
+            "Rebirth downloads Fire-Tools.zip fresh." % archive_path,
         )
     return written
 
@@ -1447,7 +1440,7 @@ def _check_step(device: Device) -> Step:
 
 
 def _debug_step(device: Device) -> Step:
-    if device.codename == "firetv":
+    if device.codename in TV_CODENAMES:
         do = (
             "On the Fire TV: Settings > My Fire TV > About. Press OK on Device "
             "name seven times to unlock Developer Options. Go back, open Developer "
@@ -1480,7 +1473,7 @@ def _debug_step(device: Device) -> Step:
 
 
 def _connect_step(device: Device) -> Step:
-    if device.codename == "firetv":
+    if device.codename in TV_CODENAMES:
         return Step(
             id="fire-connect",
             title="Connect to the Fire TV",

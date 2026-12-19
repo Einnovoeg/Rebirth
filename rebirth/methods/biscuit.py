@@ -26,14 +26,49 @@ from ..catalog import BISCUIT, FirmwareOption
 from ..runner import Context, Step, Stop
 from . import magisk
 
-XDA_THREAD = (
-    "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/"
-)
 FIREBREAK = "https://github.com/bboe/firebreak"
 
 PMOS_REPO = "https://github.com/liamtw22/pmaports-biscuit"
 PMOS_RELEASES = PMOS_REPO + "/releases"
 PMOS_GUIDE = PMOS_REPO + "/blob/main/installer/INSTALL.md"
+FIRMWARE_ID = "com.amazon.biscuit.android.os"
+FIREOS_PATTERN = "update-kindle-biscuit*.bin"
+
+
+def fireos_ota_asset() -> Optional[downloads.Asset]:
+    """Newest live Fire OS 6 update for biscuit from FTVDB."""
+    return downloads.ftvdb_asset(
+        FIRMWARE_ID,
+        FIREOS_PATTERN,
+        "Fire OS 6 update for biscuit",
+        as_zip=False,
+    )
+
+
+def ensure_fireos_ota(ctx: Context) -> str:
+    """Download the Fire OS 6 update, or reuse a copy already on disk."""
+    explicit = ctx.extra.get("fireos")
+    if explicit:
+        path = os.path.abspath(os.path.expanduser(explicit))
+        if os.path.isfile(path):
+            return path
+        raise Stop("The Fire OS 6 update was not found: %s" % path, "Pass the path again.")
+    for root in (ctx.workdir, os.path.join(os.path.expanduser("~"), "Downloads")):
+        matches = sorted(glob.glob(os.path.join(root, FIREOS_PATTERN)))
+        if matches:
+            ctx.extra["fireos"] = matches[0]
+            ui.ok("The Fire OS 6 update is already here: %s" % os.path.basename(matches[0]))
+            return matches[0]
+    asset = fireos_ota_asset()
+    if asset is None:
+        raise Stop(
+            "FTVDB has no live Fire OS 6 update for biscuit.",
+            "Check the internet connection, then run this step again. Rebirth "
+            "reads FTVDB's database and checks the update against its MD5.",
+        )
+    path = downloads.download(asset, ctx.path(asset.filename), cancel=ctx.cancel)
+    ctx.extra["fireos"] = path
+    return path
 
 ECHOMUSE = "https://github.com/wilbowes/EchoMuse"
 ECHOMUSE_GUIDE = ECHOMUSE + "/blob/main/docs/quickstart.md"
@@ -132,7 +167,22 @@ def gate_admin(ctx: Context) -> Optional[str]:
     )
 
 
-def _dot_has_setup() -> bool:
+def _select(ctx: Optional[Context]) -> List[str]:
+    """adb target arguments for this run, so another device cannot answer."""
+    if ctx is not None and ctx.serial:
+        return ["-s", ctx.serial]
+    return []
+
+
+def _adb_prefix(ctx: Context, adb: Optional[str] = None) -> str:
+    """Quoted adb command prefix pinned to this run's serial."""
+    tool = adb or _adb()
+    if ctx.serial:
+        return '"%s" -s %s' % (tool, ctx.serial)
+    return '"%s"' % tool
+
+
+def _dot_has_setup(ctx: Optional[Context] = None) -> bool:
     """True when the Dot has a Fire OS setup that firebreak should keep.
 
     Fire OS 5.5.5.4 copies the Dot's Wi-Fi and Alexa setup for Fire OS 6 when
@@ -149,7 +199,8 @@ def _dot_has_setup() -> bool:
     values = []
     for key in ("device_provisioned", "user_setup_complete"):
         code, out, _ = detect.run(
-            [adb, "shell", "settings", "get", "global", key], timeout=10
+            [adb] + _select(ctx) + ["shell", "settings", "get", "global", key],
+            timeout=10,
         )
         if code != 0:
             return True
@@ -165,7 +216,7 @@ def run_firebreak_command(ctx: Context) -> Optional[List[str]]:
             "(py -3 -m pip install --user firebreak), then run again.",
         )
     target = target_for(ctx.option)
-    if ctx.option.id == "postmarketos" and not _dot_has_setup():
+    if ctx.option.id == "postmarketos" and not _dot_has_setup(ctx):
         # No setup to migrate: the default unlock would stop at the Fire OS 5
         # migration copy. Erase the empty Dot and install Fire OS 6 + TWRP.
         target = "unlock fireos6 --factory-reset"
@@ -182,7 +233,7 @@ def gate_root(ctx: Context) -> Optional[str]:
     adb = detect.find_tool("adb")
     if not adb:
         return "adb is not installed, so root cannot be verified. Install platform-tools and run again."
-    code, out, _ = detect.run([adb, "shell", "id", "-u"], timeout=10)
+    code, out, _ = detect.run([adb] + _select(ctx) + ["shell", "id", "-u"], timeout=10)
     value = (out or "").strip()
     if value == "0":
         ui.ok("Root shell confirmed (uid 0).")
@@ -297,9 +348,11 @@ def gate_unlocked(ctx: Context) -> Optional[str]:
     for line in (out or "").splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[1] == "recovery":
+            if ctx.serial and parts[0] != ctx.serial:
+                continue
             ui.ok("TWRP is answering adb, so the Dot is unlocked.")
             return None
-    code, out, _ = detect.run([adb, "shell", "id", "-u"], timeout=10)
+    code, out, _ = detect.run([adb] + _select(ctx) + ["shell", "id", "-u"], timeout=10)
     if (out or "").strip() == "0":
         ui.ok("Root adb answers, so the Dot is unlocked.")
         return None
@@ -399,8 +452,8 @@ def _locate(
         return None
     raise Stop(
         "%s is not here." % label,
-        "%s\n\nSave it in:\n  %s\nor pick it in the app / pass its path on the "
-        "command line." % (hint, ctx.workdir),
+        "%s\n\nRun this step again so Rebirth downloads it, or pass its path "
+        "on the command line." % hint,
     )
 
 
@@ -435,8 +488,8 @@ def _verify(path: str, sums: Dict[str, str], label: str) -> None:
     if digest != expected:
         raise Stop(
             "%s does not match its SHA-256." % label,
-            "The download is corrupt or the wrong file. Delete it, download it "
-            "again from the same release, and check it against SHA256SUMS.",
+            "The download is corrupt or the wrong file. Delete it and run this "
+            "step again so Rebirth downloads it fresh from the same release.",
         )
     ui.ok("%s matches SHA256SUMS." % label)
 
@@ -465,14 +518,13 @@ def _fetch(
     if source is None:
         raise Stop(
             "%s could not be downloaded." % label,
-            "The release page is %s . Download it there and run this step again."
-            % PMOS_RELEASES,
+            "Check the internet connection, then run this step again. Rebirth "
+            "reads the release at %s itself." % PMOS_RELEASES,
         )
     asset = downloads.Asset(
         filename=os.path.basename(source.url),
         label=label,
         sources=[source],
-        page=PMOS_RELEASES,
     )
     return downloads.download(asset, ctx.path(asset.filename), cancel=ctx.cancel)
 
@@ -491,7 +543,6 @@ def _ensure_sums(ctx: Context) -> Dict[str, str]:
                 label="SHA256SUMS",
                 sources=[source],
                 magic="",  # plain text: the first byte is a hex digit, not a signature
-                page=PMOS_RELEASES,
             ),
             ctx.path("SHA256SUMS"),
             cancel=ctx.cancel,
@@ -510,15 +561,7 @@ def prepare_pmos_files(ctx: Context) -> None:
         ctx, "pmos", "pmos-amazon-biscuit-*.zip", "pmos-amazon-biscuit-*.zip",
         "pmos-amazon-biscuit",
     ) or ""
-    _locate(
-        ctx,
-        "fireos",
-        "update-kindle-biscuit*.bin",
-        "The Fire OS 6 update",
-        "Amazon ships it as a .bin: %s"
-        % "https://ftvdb.com/echo/firmware/com.amazon.biscuit.android.os/",
-        required=False,
-    )
+    ensure_fireos_ota(ctx)
     sums = _ensure_sums(ctx)
     if not sums:
         ui.warning("SHA256SUMS could not be read, so the zips cannot be checked automatically.")
@@ -543,14 +586,7 @@ def prepare_pmos_undo(ctx: Context) -> None:
             "stock-restore zip refuses to run without it." % ctx.workdir,
         )
     ctx.extra["pmos_backup_dir"] = folder
-    _locate(
-        ctx,
-        "fireos",
-        "update-kindle-biscuit*.bin",
-        "The Fire OS 6 update",
-        "Amazon ships it as a .bin, from FTVDB.",
-        required=False,
-    )
+    ensure_fireos_ota(ctx)
 
 
 def _backup_dir(ctx: Context) -> Optional[str]:
@@ -565,13 +601,13 @@ def _adb() -> str:
     return detect.find_tool("adb") or "adb"
 
 
-def _push_and_install(path: str) -> str:
-    adb = _adb()
+def _push_and_install(ctx: Context, path: str) -> str:
+    prefix = _adb_prefix(ctx)
     name = os.path.basename(path)
     return " && ".join(
         [
-            '"%s" push "%s" /tmp/' % (adb, path),
-            '"%s" shell twrp install /tmp/%s' % (adb, name),
+            '%s push "%s" /tmp/' % (prefix, path),
+            "%s shell twrp install /tmp/%s" % (prefix, name),
         ]
     )
 
@@ -583,7 +619,7 @@ def _pmos_backup_command(ctx: Context) -> str:
             "The backup zip has not been located yet.",
             "The step before this one finds it; run the plan from there.",
         )
-    return _push_and_install(path)
+    return _push_and_install(ctx, path)
 
 
 def _pmos_install_command(ctx: Context) -> str:
@@ -593,13 +629,13 @@ def _pmos_install_command(ctx: Context) -> str:
             "The postmarketOS zip has not been located yet.",
             "The 'Get the postmarketOS zips' step finds it; run the plan from there.",
         )
-    return _push_and_install(path)
+    return _push_and_install(ctx, path)
 
 
 def _backup_pull_command(ctx: Context) -> str:
-    adb = _adb()
+    prefix = _adb_prefix(ctx)
     destination = ctx.path("biscuit-backup")
-    return '"%s" pull /sdcard/biscuit-backup "%s"' % (adb, destination)
+    return '%s pull /sdcard/biscuit-backup "%s"' % (prefix, destination)
 
 
 def _backup_remote_dirs(ctx: Context) -> List[str]:
@@ -611,7 +647,7 @@ def _backup_remote_dirs(ctx: Context) -> List[str]:
     """
     adb = _adb()
     code, out, _err = detect.run(
-        [adb, "shell", "ls", "/sdcard/biscuit-backup"], timeout=20
+        [adb] + _select(ctx) + ["shell", "ls", "/sdcard/biscuit-backup"], timeout=20
     )
     if code != 0:
         return []
@@ -635,37 +671,31 @@ def _backup_mark_command(ctx: Context) -> str:
             "Make sure TWRP still answers adb, then run the backup step again. "
             "The folder it creates is /sdcard/biscuit-backup/<serial>/.",
         )
-    adb = _adb()
+    prefix = _adb_prefix(ctx)
     return " && ".join(
-        '"%s" shell touch "/sdcard/biscuit-backup/%s/COPIED"' % (adb, name)
+        '%s shell touch "/sdcard/biscuit-backup/%s/COPIED"' % (prefix, name)
         for name in names
     )
 
 
 def _flash_fireos6(ctx: Context):
     """Flash Fire OS 6 to both slots, or return None when there is no file."""
-    path = ctx.extra.get("fireos") or _locate(
-        ctx,
-        "fireos",
-        "update-kindle-biscuit*.bin",
-        "The Fire OS 6 update",
-        "Amazon ships it as a .bin, from FTVDB.",
-        required=False,
-    )
-    if not path:
-        ui.warning(
-            "No Fire OS 6 update file was found, so this step only prints what to do."
+    path = ctx.extra.get("fireos")
+    if not path or not os.path.isfile(path):
+        raise Stop(
+            "The Fire OS 6 update has not been downloaded yet.",
+            "Run the files step again so Rebirth fetches the newest biscuit "
+            "update from FTVDB.",
         )
-        return None
-    adb = _adb()
-    push = '"%s" push "%s" /tmp/update.zip' % (adb, path)
-    install = '"%s" shell twrp install /tmp/update.zip' % adb
+    prefix = _adb_prefix(ctx)
+    push = '%s push "%s" /tmp/update.zip' % (prefix, path)
+    install = "%s shell twrp install /tmp/update.zip" % prefix
     return " && ".join(
         [
             push,
             install,
-            '"%s" reboot recovery' % adb,
-            '"%s" wait-for-recovery' % adb,
+            "%s reboot recovery" % prefix,
+            "%s wait-for-recovery" % prefix,
             push,
             install,
         ]
@@ -673,7 +703,7 @@ def _flash_fireos6(ctx: Context):
 
 
 def _pmos_stock_command(ctx: Context) -> str:
-    adb = _adb()
+    prefix = _adb_prefix(ctx)
     folder = ctx.extra.get("pmos_backup_dir")
     zip_path = ctx.extra.get("pmos_stock")
     if not folder or not zip_path:
@@ -683,9 +713,9 @@ def _pmos_stock_command(ctx: Context) -> str:
         )
     return " && ".join(
         [
-            '"%s" push "%s" /tmp/biscuit-backup/' % (adb, folder),
-            '"%s" push "%s" /tmp/' % (adb, zip_path),
-            '"%s" shell twrp install /tmp/%s' % (adb, os.path.basename(zip_path)),
+            '%s push "%s" /tmp/biscuit-backup/' % (prefix, folder),
+            '%s push "%s" /tmp/' % (prefix, zip_path),
+            "%s shell twrp install /tmp/%s" % (prefix, os.path.basename(zip_path)),
         ]
     )
 
@@ -699,7 +729,8 @@ def gate_pmos_installed(ctx: Context) -> Optional[str]:
             "Install Android platform-tools and read /tmp/biscuit-install.txt by hand.",
         )
     code, out, _ = detect.run(
-        [adb, "shell", "cat", "/tmp/biscuit-install.txt"], timeout=20
+        [adb] + _select(ctx) + ["shell", "cat", "/tmp/biscuit-install.txt"],
+        timeout=20,
     )
     text = out or ""
     if "postmarketOS is installed." not in text:
@@ -830,7 +861,7 @@ def _fireos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
     ]
 
     if option.id == "magisk":
-        sequence.extend(_magisk_steps())
+        sequence.extend(magisk_steps())
 
     if option.id == "stock":
         # The confirmation has to come before the write, not after it.
@@ -853,8 +884,12 @@ def _fireos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
     return sequence
 
 
-def _magisk_steps() -> List[Step]:
-    """Reboot to TWRP, flash Magisk, reboot, install the app, verify su."""
+def magisk_steps(label: str = "Dot") -> List[Step]:
+    """Reboot to TWRP, flash Magisk, reboot, install the app, verify su.
+
+    `label` is the short device name used in the messages: "Dot" for the
+    Echo Dot (2nd gen), and "Echo" or "Echo Dot" for the firebreak Echoes.
+    """
     def twrp_command(ctx: Context):
         command = _firebreak_command("twrp")
         if command is None:
@@ -864,19 +899,26 @@ def _magisk_steps() -> List[Step]:
     return [
         Step(
             id="magisk-twrp",
-            title="Boot the Dot into TWRP",
-            what="Restart the unlocked Dot into its recovery so Magisk can be flashed.",
+            title="Boot the %s into TWRP" % label,
+            what=(
+                "Restart the unlocked %s into its recovery so Magisk can be "
+                "flashed." % label
+            ),
             why=(
                 "Magisk installs by patching the boot image from recovery. The "
-                "Dot already has TWRP from the unlock; firebreak can boot it "
-                "without guessing the button."
+                "%s already has TWRP from the unlock; firebreak can boot it "
+                "without guessing the button." % label
             ),
             do=(
-                "Nothing. Rebirth asks firebreak to reboot the Dot into TWRP. If "
-                "firebreak is not installed, unplug the Dot, hold VOLUME UP, plug "
+                "Nothing. Rebirth asks firebreak to reboot the %s into TWRP. If "
+                "firebreak is not installed, unplug the %s, hold VOLUME UP, plug "
                 "the micro-USB cable back in and let go when the ring turns white."
+                % (label, label)
             ),
-            expect="`adb devices` lists the Dot as `recovery` and the ring is white.",
+            expect=(
+                "`adb devices` lists the %s as `recovery` and the ring is white."
+                % label
+            ),
             risk="None. This only reboots into recovery.",
             source=FIREBREAK,
             command=twrp_command,
@@ -966,21 +1008,29 @@ def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
         Step(
             id="pmos-files",
             title="Get the postmarketOS zips and check them",
-            what="Fetch amazon-biscuit-backup.zip and pmos-amazon-biscuit-*.zip and check them.",
+            what=(
+                "Fetch amazon-biscuit-backup.zip, pmos-amazon-biscuit-*.zip "
+                "and the Fire OS 6 update."
+            ),
             why=(
                 "The project publishes four zips per release. Each prints its own "
                 "version, and the SHA256SUMS file in the same release is the only "
                 "reliable way to know a download is intact. The backup zip collects "
                 "this unit's factory calibration and the Amazon firmware the Linux "
-                "install needs, so it has to be the same release as the install zip."
+                "install needs, so it has to be the same release as the install zip. "
+                "Fire OS 6 comes from FTVDB and is checked against its MD5."
             ),
             do=(
-                "Nothing. Rebirth downloads both zips and the SHA256SUMS file from "
-                "%s, verifies each hash and keeps them in its own workspace. A copy "
-                "already in the workspace or in Downloads is used instead of "
-                "downloading again." % PMOS_RELEASES
+                "Nothing. Rebirth downloads both zips, the SHA256SUMS file from "
+                "%s and the newest Fire OS 6 update from FTVDB, then verifies them "
+                "and keeps them in its own workspace. A copy already in the "
+                "workspace or in Downloads is used instead of downloading again."
+                % PMOS_RELEASES
             ),
-            expect="Both zips found; each one matches its SHA256SUMS line, or its hash is shown for you to compare.",
+            expect=(
+                "Both zips and the Fire OS 6 update found; each zip matches its "
+                "SHA256SUMS line, and the update matches FTVDB's MD5."
+            ),
             risk="None. Nothing is written to the Dot yet.",
             source=PMOS_GUIDE,
             prepare=prepare_pmos_files,
@@ -997,8 +1047,8 @@ def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
             ),
             do=(
                 "If you already flashed Fire OS 6 twice after unlocking, nothing: move "
-                "on. Otherwise put update-kindle-biscuit*.bin in the workspace (or "
-                "pass --fireos) and this step pushes and installs it twice."
+                "on. Otherwise Rebirth pushes the Fire OS 6 update downloaded earlier "
+                "and installs it twice."
             ),
             expect="Fire OS 6 present on both slots; the second install reports success.",
             risk="Erases both Fire OS data partitions. Nothing on the Dot is set up yet at this point.",
@@ -1223,15 +1273,24 @@ def _postmarketos_stock_steps(option: FirmwareOption, ctx: Context) -> List[Step
         _modes_step(),
         Step(
             id="pmos-undo-files",
-            title="Find the stock-restore zip and the backup folder",
-            what="Two things are needed: amazon-biscuit-stock-restore.zip and the biscuit-backup folder from the first install.",
+            title="Get the stock-restore zip, Fire OS 6 and the backup folder",
+            what=(
+                "Three things are needed: amazon-biscuit-stock-restore.zip, the "
+                "Fire OS 6 update and the biscuit-backup folder from the first "
+                "install."
+            ),
             why=(
                 "The stock-restore zip refuses to guess at a partition table. It uses "
                 "this unit's own tables and partitions from the backup, then clears the "
-                "space postmarketOS used."
+                "space postmarketOS used. Fire OS 6 is downloaded from FTVDB and "
+                "checked against its MD5."
             ),
-            do="Download the zip from the same release as the install, and point Rebirth at the backup folder if it is not in the workspace.",
-            expect="Both found; the backup has an info.txt.",
+            do=(
+                "Nothing. Rebirth downloads the stock-restore zip from the same "
+                "release as the install and the newest Fire OS 6 update from FTVDB. "
+                "Point Rebirth at the backup folder only if it is not in the workspace."
+            ),
+            expect="Everything found; the backup has an info.txt and the Fire OS 6 update matches FTVDB's MD5.",
             risk="None yet.",
             source=PMOS_GUIDE,
             prepare=prepare_pmos_undo,
@@ -1262,7 +1321,7 @@ def _postmarketos_stock_steps(option: FirmwareOption, ctx: Context) -> List[Step
                 "system slots. The update has to be installed once for each of them or "
                 "the second slot boots nothing."
             ),
-            do="Nothing if the update .bin is in the workspace or Downloads. Otherwise download it from FTVDB first.",
+            do="Nothing. Rebirth pushes the Fire OS 6 update downloaded earlier and installs it twice.",
             expect="Both installs report success, and the Dot boots Fire OS 6.",
             risk="Medium. Only use an update that names biscuit.",
             source=PMOS_GUIDE,

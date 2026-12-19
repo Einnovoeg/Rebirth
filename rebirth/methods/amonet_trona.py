@@ -37,6 +37,7 @@ from .. import detect, downloads, drivers, guides, ui
 from ..catalog import FirmwareOption, firmware_verdict
 from ..magisk_boot import patch_boot_image
 from ..runner import Context, Step, Stop
+from . import magisk
 
 UNLOCK_PAGE = (
     "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-fire-hd-10-hd-10-plus-11th-gen-2021-trona.4805805/"
@@ -48,7 +49,6 @@ LINEAGE_THREAD = (
     "https://xdaforums.com/t/rom-17-unofficial-lineageos-24-0-for-amazon-fire-hd-10-hd-10-plus-11th-gen-2021-trona.4808519/"
 )
 LINEAGE_PAGE = "https://github.com/amazon-oss/releases/releases"
-GAPPS_PAGE = "https://github.com/MindTheGapps/17.0.0-arm64/releases"
 WINDOWS_FASTBOOT = (
     "https://github.com/wjdob/firehd11g-unlock-public/tree/main/stage3-recovery/host/winusb-fastboot"
 )
@@ -71,9 +71,11 @@ RECOVERY_ASSET = "recovery.img"
 # later run would pick it up instead of the downloaded recovery.img.
 SIDELOAD_RECOVERY_NAME = "trona-recovery-sideload.img"
 GAPPS_PATTERN = "MindTheGapps-17.0.0-arm64-*.zip"
-MAGISK_PATTERN = "Magisk-v31.1.apk"
-MAGISK_PAGE = "https://github.com/topjohnwu/Magisk/releases/tag/v31.1"
-MAGISK_SHA256 = "89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7"
+# Keep these names on this module for the ready screen and existing callers;
+# the pinned values live in methods.magisk so trona and the Echoes share them.
+MAGISK_PATTERN = magisk.MAGISK_PATTERN
+MAGISK_PAGE = magisk.MAGISK_PAGE
+MAGISK_SHA256 = magisk.MAGISK_SHA256
 # The rooted boot image is written here before fastboot flashes it. It is not
 # a recovery*.img name, so the recovery downloader never mistakes it for stock.
 ROOT_BOOT_NAME = "trona-boot-magisk.img"
@@ -94,7 +96,6 @@ GHOSTLOCK_SHA256 = "96ca7071e288be7bce4e007e5d3aa0e3e83b48891862ab9ac179f89ea58f
 AMONET_ASSET = downloads.Asset(
     filename="amonet-trona-v1.2.0.zip",
     label="amonet-trona v1.2.0",
-    page=UNLOCK_PAGE,
     sources=[
         downloads.Source(
             "https://xdaforums.com/attachments/amonet-trona-v1-2-0-zip.6408899/"
@@ -111,24 +112,11 @@ AMONET_ASSET = downloads.Asset(
     ],
 )
 
-MAGISK_ASSET = downloads.Asset(
-    filename="Magisk-v31.1.apk",
-    label="Magisk v31.1",
-    page=MAGISK_PAGE,
-    sources=[
-        downloads.Source(
-            "https://github.com/topjohnwu/Magisk/releases/download/v31.1/"
-            "Magisk-v31.1.apk",
-            "GitHub release",
-            MAGISK_SHA256,
-        )
-    ],
-)
+MAGISK_ASSET = magisk.MAGISK_ASSET
 
 GHOSTLOCK_ASSET = downloads.Asset(
     filename="ghostlock-trona-v1.0.1.zip",
     label="ghostlock-trona v1.0.1",
-    page=TEMP_ROOT_PAGE,
     sources=[
         downloads.Source(
             "https://xdaforums.com/attachments/ghostlock-trona-v1-0-1-zip.6404099/"
@@ -388,8 +376,8 @@ def _find_rom(ctx: Context, key: str, pattern: str, label: str, hint: str) -> st
     if not matches:
         raise Stop(
             "%s is not in the workspace." % label,
-            "%s\n\nSave it in:\n  %s\nor pass its path with the matching flag."
-            % (hint, ctx.workdir),
+            "%s\n\nRun this step again so Rebirth downloads it, or pass its path "
+            "with the matching flag." % hint,
         )
     ctx.extra[key] = matches[0]
     return matches[0]
@@ -403,7 +391,6 @@ def _fetch_github(
     tag_prefix: str,
     local_pattern: str,
     label: str,
-    page: str,
     magic: str = "PK",
 ) -> str:
     existing = ctx.extra.get(key)
@@ -419,46 +406,23 @@ def _fetch_github(
     source = downloads.github_source(repo, asset_pattern, tag_prefix, label)
     if source is None:
         raise Stop(
-            "%s is not here and its release could not be looked up." % label,
-            "That is usually a network or GitHub API problem. Open %s and download "
-            "it by hand; Rebirth finds it in the workspace or your Downloads "
-            "folder." % page,
+            "%s could not be downloaded." % label,
+            "That is usually a network or GitHub API problem. Check the internet "
+            "connection, then run this step again. Rebirth downloads the file "
+            "itself.",
         )
     asset = downloads.Asset(
         filename=os.path.basename(source.url),
         label=label,
         sources=[source],
-        page=page,
         magic=magic,
     )
     return downloads.download(asset, ctx.path(asset.filename), cancel=ctx.cancel)
 
 
 def _find_magisk(ctx: Context) -> str:
-    """Return the local Magisk v31.1 APK, downloading the pinned release."""
-    explicit = ctx.extra.get("magisk")
-    if explicit:
-        path = os.path.abspath(os.path.expanduser(explicit))
-        if os.path.isfile(path):
-            return path
-        raise Stop(
-            "Magisk APK not found: %s" % path,
-            "Download Magisk v31.1 from %s and save it in %s, or pass it "
-            "through the Magisk file slot." % (MAGISK_PAGE, ctx.workdir),
-        )
-    for root in (ctx.workdir, os.path.join(os.path.expanduser("~"), "Downloads")):
-        matches = sorted(glob.glob(os.path.join(root, MAGISK_PATTERN)))
-        if matches:
-            ctx.extra["magisk"] = matches[0]
-            ui.ok("Magisk v31.1 is already here: %s" % os.path.basename(matches[0]))
-            return matches[0]
-    if ctx.dry_run:
-        return ctx.path(MAGISK_ASSET.filename)
-    path = downloads.download(
-        MAGISK_ASSET, ctx.path(MAGISK_ASSET.filename), cancel=ctx.cancel
-    )
-    ctx.extra["magisk"] = path
-    return path
+    """Return the pinned Magisk v31.1 APK, downloading it when missing."""
+    return magisk.find_magisk(ctx)
 
 
 def ensure_rom_files(ctx: Context) -> None:
@@ -470,7 +434,6 @@ def ensure_rom_files(ctx: Context) -> None:
         ROM_TAG,
         ROM_PATTERN,
         "LineageOS 24.0 for trona",
-        LINEAGE_PAGE,
     )
     _fetch_github(
         ctx,
@@ -480,7 +443,6 @@ def ensure_rom_files(ctx: Context) -> None:
         ROM_TAG,
         RECOVERY_PATTERN,
         "LineageOS recovery for trona",
-        LINEAGE_PAGE,
         magic="",
     )
     _fetch_github(
@@ -491,7 +453,6 @@ def ensure_rom_files(ctx: Context) -> None:
         "",
         GAPPS_PATTERN,
         "MindTheGapps 17 (arm64)",
-        GAPPS_PAGE,
     )
     _find_magisk(ctx)
 
@@ -510,7 +471,6 @@ def ensure_root_files(ctx: Context) -> None:
         ROM_TAG,
         ROM_PATTERN,
         "LineageOS 24.0 for trona",
-        LINEAGE_PAGE,
     )
     _find_magisk(ctx)
 
@@ -1552,6 +1512,8 @@ def _unlock_steps(device, ctx: Context) -> List[Step]:
             risk="None. This step only reads.",
             source=TEMP_ROOT_PAGE,
             manual=True,
+            # The GhostLock step is detached, so this gate is the proof it worked.
+            confirms=("ghostlock",),
             gate=_temp_root_ready,
             note="Build 4494 patches this exploit; the firmware step refuses that build before you get here.",
         ),
@@ -1892,8 +1854,8 @@ def _root_only_steps() -> List[Step]:
                 "Nothing. Rebirth uses the LineageOS ZIP in the workspace or "
                 "Downloads, or downloads the newest one, then gets "
                 "Magisk-v31.1.apk. If your installed LineageOS build is older "
-                "than the newest release, save that build's ZIP in the workspace "
-                "first."
+                "than the newest release, pick that build's ZIP at the ready "
+                "check or pass it with `--rom`."
             ),
             expect="The LineageOS ZIP and Magisk-v31.1.apk are in the workspace.",
             risk="None. Nothing is flashed yet.",

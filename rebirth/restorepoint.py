@@ -310,6 +310,119 @@ def _find_backup_folder(adb: str, serial: str, requested: str) -> str:
     return sorted(candidates)[-1]
 
 
+def _device_free_kb(adb: str, serial: str) -> Optional[int]:
+    """Free kilobytes on the Show's shared storage, or None."""
+    code, out, _err = detect.run(
+        [adb, "-s", serial, "shell", "df", "-k", "/sdcard"], timeout=20
+    )
+    values = parse_df(out) if code == 0 else None
+    return values[1] if values else None
+
+
+def _device_backup_size(adb: str, serial: str, folder: str) -> Optional[int]:
+    """Total bytes of one TWRP backup folder on the Show, or None."""
+    if folder not in _backup_folders(adb, serial):
+        return None
+    try:
+        sizes = _ls_sizes(adb, serial, device_dir(serial, folder))
+    except Stop:
+        return None
+    return sum(sizes.values())
+
+
+def _delete_device_folder(
+    adb: str,
+    serial: str,
+    remote: str,
+    local: str,
+    total: int,
+    emit: Callable[[str], None],
+) -> bool:
+    """Delete a verified backup folder from the Show and report the space freed."""
+    if not remote.startswith("/sdcard/TWRP/BACKUPS/"):
+        raise Stop("Refusing to remove an unexpected path: %s" % remote)
+    code, _out, _err = detect.run(
+        [adb, "-s", serial, "shell", "rm", "-rf", remote], timeout=120
+    )
+    if code == 0:
+        emit(
+            "[ok] Removed the device copy (%s freed). The restore point is this "
+            "verified folder on the PC: %s" % (human_size(total), local)
+        )
+        return True
+    emit(
+        "[!] The device copy could not be removed; the verified PC copy is "
+        "still at %s." % local
+    )
+    return False
+
+
+def _handle_device_copy(
+    ctx,
+    emit: Callable[[str], None],
+    adb: str,
+    serial: str,
+    folder: str,
+    total: int,
+    local: str,
+    keep_device: Optional[bool],
+) -> None:
+    """Ask whether to delete the device copy; keep it when the user says no."""
+    remote = device_dir(serial, folder)
+    if keep_device is True:
+        emit("[ok] The device copy stays on the Show at %s." % remote)
+        return
+
+    if keep_device is not False:
+        free = _device_free_kb(adb, serial)
+        size_text = human_size(total)
+        low_space = free is not None and free < ROM_HEADROOM_KB
+        if low_space:
+            question = (
+                "The Show has only %s free. Delete the backup copy on the Show to "
+                "free %s for LineageOS? The verified PC copy stays at %s."
+                % (human_size(free * 1024), size_text, local)
+            )
+        else:
+            question = "Delete the backup copy on the Show to free %s?" % size_text
+            if free is not None:
+                question += " The Show has %s free." % human_size(free * 1024)
+            question += " The verified PC copy stays at %s." % local
+        if not ctx.confirm(question, default=True):
+            if low_space:
+                raise Stop(
+                    "The backup copy stays on the Show, but the Show does not have "
+                    "room for LineageOS.",
+                    "The Show has %s free and needs about %s. Connect it in TWRP "
+                    "and delete %s yourself, or run this step again and choose to "
+                    "delete the device copy. The verified PC copy stays at %s."
+                    % (
+                        human_size(free * 1024),
+                        human_size(ROM_HEADROOM_KB * 1024),
+                        remote,
+                        local,
+                    ),
+                )
+            free_note = (
+                "; %s free" % human_size(free * 1024) if free is not None else ""
+            )
+            emit(
+                "[ok] The backup copy stays on the Show at %s (%s used%s). Delete "
+                "it in TWRP later if you need the space."
+                % (remote, size_text, free_note)
+            )
+            return
+    if not _delete_device_folder(adb, serial, remote, local, total, emit):
+        free = _device_free_kb(adb, serial)
+        if free is not None and free < ROM_HEADROOM_KB:
+            raise Stop(
+                "The device copy could not be removed, and the Show does not have "
+                "room for LineageOS.",
+                "Delete %s in TWRP's File Manager, then run this step again. "
+                "The verified PC copy is still at %s." % (remote, local),
+            )
+
+
 def _pending_device_point(
     adb: str, serial: str, parent: str
 ) -> Optional[Tuple[str, Dict[str, int]]]:
@@ -379,8 +492,19 @@ def load_manifest(path: str) -> Optional[Dict]:
     return value if isinstance(value, dict) else None
 
 
-def verify_point(path: str, deep: bool = True) -> List[str]:
-    """Every problem with a restore point; an empty list means it is intact."""
+def verify_point(
+    path: str,
+    deep: bool = True,
+    known_hashes: Optional[Dict[str, str]] = None,
+) -> List[str]:
+    """Every problem with a restore point; an empty list means it is intact.
+
+    With ``deep=True`` every file is read and hashed again. A caller that has
+    just hashed the same files in this run (``create``) can pass those hashes
+    as ``known_hashes``: the written manifest is then checked against them
+    instead of reading a 1-2 GB backup a second time. File presence and sizes
+    are still checked on disk. Other callers keep the full re-read.
+    """
     manifest = load_manifest(path)
     if not manifest:
         return ["manifest.json is missing or unreadable"]
@@ -418,7 +542,13 @@ def verify_point(path: str, deep: bool = True) -> List[str]:
             if not isinstance(digest, str) or len(digest) != 64:
                 problems.append("%s has no SHA-256 in manifest.json" % name)
                 continue
-            if file_sha256(target) != digest:
+            if known_hashes is not None:
+                if known_hashes.get(name) != digest:
+                    problems.append(
+                        "%s does not match the SHA-256 computed in this run" % name
+                    )
+                    continue
+            elif file_sha256(target) != digest:
                 problems.append("%s does not match its recorded SHA-256" % name)
                 continue
         seen[name] = size
@@ -611,6 +741,13 @@ def create(
             "Restore it with: rebirth restore-point --restore %s"
             % os.path.basename(existing)
         )
+        manifest = load_manifest(existing) or {}
+        folder = manifest.get("name") or os.path.basename(existing)
+        size = _device_backup_size(adb, serial, folder)
+        if size is not None:
+            _handle_device_copy(
+                ctx, emit, adb, serial, folder, size, existing, keep_device
+            )
         ctx.extra["restore_point"] = existing
         return existing
 
@@ -704,6 +841,10 @@ def create(
         for name in os.listdir(local)
         if os.path.isfile(os.path.join(local, name))
     }
+    emit(
+        "Pull finished. Checking every file with SHA-256; the Show's own "
+        "hash check can take a few minutes on its eMMC..."
+    )
     device_hashes = _device_hashes(adb, serial, remote, sorted(sizes))
     entries: List[Dict] = []
     hashed_on_device = 0
@@ -745,7 +886,11 @@ def create(
     _write_manifest(os.path.join(local, "manifest.json"), manifest)
     _write_text(os.path.join(local, "RESTORE.md"), _restore_markdown(manifest))
 
-    problems = verify_point(local, deep=True)
+    # Every file was hashed just above and the manifest was written from those
+    # digests. Check the written manifest, sizes and partitions against that
+    # result instead of reading the whole backup a second time.
+    known_hashes = {entry["name"]: entry["sha256"] for entry in entries}
+    problems = verify_point(local, deep=True, known_hashes=known_hashes)
     if problems:
         raise Stop(
             "The restore point failed its final check.",
@@ -762,35 +907,7 @@ def create(
             % (hashed_on_device, len(entries))
         )
 
-    if keep_device is True:
-        emit("[ok] A second copy is still on the Show at %s." % remote)
-    else:
-        code, out, _err = detect.run(
-            [adb, "-s", serial, "shell", "df", "-k", "/sdcard"], timeout=20
-        )
-        values = parse_df(out) if code == 0 else None
-        free = values[1] if values else None
-        if keep_device is None and free is not None and free >= ROM_HEADROOM_KB:
-            emit(
-                "[ok] The Show still has %s free, so a second copy stays at %s."
-                % (human_size(free * 1024), remote)
-            )
-        else:
-            if not remote.startswith("/sdcard/TWRP/BACKUPS/"):
-                raise Stop("Refusing to remove an unexpected path: %s" % remote)
-            code, _out, _err = detect.run(
-                [adb, "-s", serial, "shell", "rm", "-rf", remote], timeout=120
-            )
-            if code == 0:
-                emit(
-                    "[ok] Removed the device copy to make room for the ROM. The "
-                    "restore point is this verified folder on the PC: %s" % local
-                )
-            else:
-                emit(
-                    "[!] The device copy could not be removed; the verified PC "
-                    "copy is still at %s." % local
-                )
+    _handle_device_copy(ctx, emit, adb, serial, folder, total, local, keep_device)
 
     emit("[ok] Restore point: %s" % local)
     emit(

@@ -64,20 +64,24 @@ with empty user data.
    changed transfer is retried once.
 5. It hashes every file with SHA-256 and records it in `manifest.json`. When the
    TWRP build has `sha256sum`, the Show's own hashes must agree as well.
-6. It writes `manifest.json` and `RESTORE.md`, then verifies the finished folder
-   again from the manifest.
+6. It writes `manifest.json` and `RESTORE.md`, then checks the written manifest,
+   file sizes and partitions against the hashes from step 5 without reading the
+   whole backup a second time.
 
 This is a PC-side verification, not just "adb pull said OK". If the PC copy does
 not match, the step stops and says where the intact device copy is.
 
-After a successful verification, Rebirth looks at the free space left on the
-Show. If there is room for the ROM and GApps (about 1.5 GB), a second copy stays
-on the device. Otherwise Rebirth deletes the device copy, because the verified
-PC copy is the restore point and the flash needs the room.
+After a successful verification, Rebirth asks whether to delete the backup copy
+on the Show. The question shows how much space that frees and where the verified
+PC copy is kept. The PC copy is the restore point, so the device copy is not
+needed; deleting it frees about 1-2 GB on the Show. If you keep the device copy
+and the Show does not have room for the ROM and GApps (about 1.5 GB), the step
+stops before anything is wiped.
 
-If a point for this Show is already verified, the step reuses it. If an
-interrupted run left a complete `lineage-preflash*` backup on the Show, the next
-run pulls and verifies that instead of making a second backup.
+If a point for this Show is already verified, the step reuses it. When its copy
+is still on the Show, Rebirth asks whether to delete that copy and free the
+space. If an interrupted run left a complete `lineage-preflash*` backup on the
+Show, the next run pulls and verifies that instead of making a second backup.
 
 ## Listing and checking points
 

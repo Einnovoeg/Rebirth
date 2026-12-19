@@ -1,7 +1,9 @@
 # Device dossiers
 
-Four machines, all MediaTek MT8163, all with a data-capable micro-USB port and no
-need to open the case.
+The Echo dossiers cover four machines, all MediaTek MT8163, all with a
+data-capable micro-USB port and no need to open the case. The Fire dossiers
+below cover the Windows-unlock tablets and Sticks, and the Linux-assisted
+models.
 
 ---
 
@@ -162,13 +164,14 @@ is treated as unverified (a warning, not a refusal).
 | `twrp-only` | Unlock + TWRP, Fire OS untouched | no |
 | `restore-stock` | Amazon OTA through TWRP | system (and whatever the OTA carries) |
 
-### The amonet ZIP is yours to download
+### Downloads are automatic
 
-The crown release is published only as an XDA attachment, with no published
-SHA-256, so Rebirth does not fetch it. Save `amonet-crown-v2.0.2.zip` in
-`<assets>\crown\` or in Downloads; the plan checks the file name, checks that
-`fastbrick` is inside, extracts it and runs the vendor's script unchanged. The
-LineageOS and MindTheGapps ZIPs are downloaded from GitHub as usual.
+Rebirth downloads `amonet-crown-v2.0.2.zip` from the XDA attachment, or from the
+pinned Internet Archive copy when XDA blocks scripts. It checks the SHA-256,
+checks that the file name names the board, checks that `fastbrick` is inside,
+extracts it and runs the vendor's script unchanged. The LineageOS, MindTheGapps
+and stock OTA files are also downloaded automatically; the OTA comes from
+FTVDB's JSON database and is checked against its MD5.
 
 The `lineageos` plan does **not** make the automatic restore point that the Show
 5 (1st gen) plan makes. It stops at a manual TWRP backup of boot and system
@@ -225,8 +228,9 @@ unlock immediately.
 | `twrp-only` | Unlock + TWRP, Fire OS untouched | no |
 | `restore-stock` | Amazon OTA through TWRP | system (and whatever the OTA carries) |
 
-As on crown, save `amonet-cronos-v2.0.2.zip` yourself (XDA attachment, no
-published hash); the LineageOS ZIP is downloaded from `amazon-oss/releases`. The
+As on crown, Rebirth downloads `amonet-cronos-v2.0.2.zip` itself, checks its
+SHA-256 and contents, and extracts it. The LineageOS ZIP comes from
+`amazon-oss/releases`, and the stock OTA comes from FTVDB with an MD5 check. The
 `lineageos` plan asks for a manual TWRP backup before the wipe instead of making
 a restore point.
 
@@ -405,7 +409,7 @@ temporary root shell (`adb shell su -c id` must print uid=0;
 unlocking it or rebooting drops the shell. Rebirth downloads both ZIPs itself:
 the XDA attachment first, then the Internet Archive copy of the same
 attachment with its SHA-256 pinned. A copy already in the workspace or
-Downloads is used first, and browser-kept names like
+Downloads is used first, and existing XDA attachment names like
 `ghostlock-trona-v1-0-1-zip.6404099` are accepted.
 
 ### Firmware
@@ -454,15 +458,16 @@ LineageOS 24.0 for trona installs through **LineageOS recovery**, not TWRP:
 7. Root with **Magisk v31.1**: power off, hold **VOLUME DOWN**, connect USB to
    reach hacked fastboot, then run **Root LineageOS 24.0 with Magisk 31.1**.
    Rebirth extracts `boot.img` from the LineageOS ZIP, patches it with Magisk
-   and the trona fix (`skip_initramfs` -> `skip_initramfz` inside `magiskinit`),
-   flashes `boot`, and reboots. If LineageOS does not start, flash the original
+   and the skip_initramfs fix (`skip_initramfs` -> `skip_initramfz` inside
+   `magiskinit`, which the amonet LK for both trona and onyx needs), flashes
+   `boot`, and reboots. If LineageOS does not start, flash the original
    `boot.img` from the LineageOS ZIP in fastboot to undo root.
 8. In LineageOS enable **Developer options > USB debugging**, then run **Install
    the Magisk app** so Rebirth installs `Magisk-v31.1.apk`.
 
 Steps 1-6 have been run on a real Fire HD 10 (11th gen) and Windows PC: unlock,
 patched recovery, ROM and MindTheGapps sideload, and first boot. The Magisk root
-step follows the XDA-verified trona fix.
+step uses the XDA-verified trona fix.
 
 ### Root only path
 
@@ -522,7 +527,7 @@ wizard's:
 | Method | Firmware | Models | Needs |
 |---|---|---|---|
 | SpiderCat | 5.16.3 - 5.19.5 | PW4, KT4, KOA3, PW5, KT5, KT6, PW6, CS, KS, KS2 | Wi-Fi; book sideloaded by Rebirth |
-| Véra | 5.17.1 - 5.20.3 | PW5, KT5, KT6, PW6, CS, KS, KS2 | Wi-Fi; both books downloaded on the Kindle |
+| Véra | 5.17.1 - 5.20.3 | PW5, KT5, KT6, PW6, CS, KS, KS2 | Model code asked once; Rebirth downloads both books and copies them to `documents/` |
 | WinterBreak2 | 5.6.1.1 - 5.16.3, plus 5.16.5 | PW1-5, KV, KT2-5, KOA1-3, KS | PC; Wi-Fi |
 | Nosebleed | 5.16.4 - 5.18.6 (PW6, KT6: 5.17.1.0.4) | KT5, PW5, KOA3, PW6, KT6 | PC; Wi-Fi |
 | Sanctuary | 5.16.4 - 5.18.3, except 5.16.5 | PW4, KT4, KOA3, PW5, KT5, KS, KT6, PW6, KS2, CS | Wi-Fi; port scan can take 20 minutes |
@@ -548,7 +553,10 @@ cover it. Nothing is copied before that gate.
 * **SpringBreak and AdBreak:** the release stays in the workspace; SpringBreak's
   binary is run from there, and AdBreak patches a copy of `system/.assets` and
   copies it back after keeping the original.
-* **Sanctuary and Véra:** nothing is copied; the browser steps are guided.
+* **Sanctuary:** nothing is copied; the browser steps are guided.
+* **Véra:** Rebirth downloads both `.azw3` books from kindlemodding.org/vera
+  (the model code is asked once), picks the book for the mounted firmware and
+  copies both to `documents/`.
 
 ### Known limits
 
@@ -618,8 +626,8 @@ current update is the patched build.
 7. `karat-twrp` requires adb to report the stick as `recovery`.
 8. `karat-backup` pulls `boot`, `system` and `vendor` to the workspace and
    records a SHA-256 for each, so a Magisk boot loop can be undone from Windows.
-9. `karat-magisk` pushes Magisk as `/tmp/magisk.zip` and runs
-   `twrp install /tmp/magisk.zip`; `karat-reboot` leaves TWRP.
+9. `karat-magisk` pushes Magisk as `/sdcard/Download/magisk.zip` and runs
+   `twrp install /sdcard/Download/magisk.zip`; `karat-reboot` leaves TWRP.
 10. `karat-verify` requires `su -c id` to print uid=0 after the boot.
 11. `karat-ota` disables the update packages with `pm disable-user`, the same
     list the Fire TV debloat target uses. An update writes a new boot image and
@@ -634,8 +642,8 @@ current update is the patched build.
 
 * The Stick has no touchscreen: TWRP is driven by an OTG mouse and keyboard, or
   by `twrp install` / `twrp reboot` over adb.
-* Unbricking needs Linux (`bootrom-step.sh`, then `fastboot-step.sh`). Rebirth
-  cannot do it on Windows.
+* Unbricking needs a manual Linux or WSL run (`bootrom-step.sh`, then
+  `fastboot-step.sh`); Rebirth has no automatic unbrick target for karat.
 * Magisk may ask for approval on the TV before `su` works.
 * Stock firmware goes on through TWRP as a `.bin` renamed to `.zip`; after a
   downgrade the TZ image has to be flashed too (the thread has the commands).
@@ -644,11 +652,101 @@ current update is the patched build.
 
 ---
 
+## Fire HD 8 (10th gen) - `onyx`
+
+| | |
+|---|---|
+| Model | KFONWI (Fire HD 8 and HD 8 Plus) |
+| Released | 2020 |
+| SoC | MediaTek MT8168 |
+| Unlock | mali_jit_jm (CVE-2023-6241) temp root + amonet-onyx `unlock.bat` |
+| Recovery | TWRP (in amonet-onyx) |
+| LineageOS | 24.0 (unofficial, amazon-oss/releases); 18.1 alternative |
+
+Fire OS 7 is confirmed up to 7.3.3.1 (PS7331/4463N and PS7331/4494). The older
+PS7331/4460 build reports 7.3.3.1 but its kernel is not in `mali_jit_jm`. On
+that build Rebirth adds a local update step: it downloads the official 4494
+full update from FTVDB's Amazon link, checks its MD5 and SHA-256, pushes it to
+internal storage with adb and taps UPDATE in Settings > System Updates while
+Wi-Fi stays off, so Fire OS cannot fetch a newer patched build. Rebirth then
+downloads the `mali_jit_jm` temporary root, checks its SHA-256, runs it and
+runs `unlock.bat` to install TWRP.
+
+Three targets are available:
+
+* **Root LineageOS 24.0 only (Magisk 31.1):** for an unlocked onyx that already
+  runs LineageOS 24.0. It fetches the `lineage-24.0-*-onyx.zip` build and
+  Magisk v31.1, patches `boot.img` from the ZIP, flashes `boot` in hacked
+  fastboot and installs the Magisk app over adb. It never checks for Fire OS,
+  does not wipe data and does not reinstall recovery, the ROM or GApps.
+* **Unlock + LineageOS 24.0 (Android 17) + MindTheGapps 17 arm64 + Magisk 31.1
+  root:** unlock, then fetch the newest onyx build from `amazon-oss/releases`,
+`recovery.img`, MindTheGapps and Magisk v31.1. Rebirth flashes LineageOS
+recovery in fastboot, formats data and sideloads the ROM and GApps. It then
+patches `boot.img` from the ROM ZIP with Magisk v31.1. The amonet-onyx
+bootloader adds `skip_initramfs` to the kernel command line at normal boot
+like trona's does, so the patch includes the `skip_initramfs` ->
+`skip_initramfz` rename inside `magiskinit`. It then flashes `boot` in hacked
+fastboot and installs the Magisk app over adb. If LineageOS does not start, flash the original `boot.img` from the
+LineageOS ZIP in fastboot to undo root.
+* **Unlock + TWRP + Magisk root (keep Fire OS):** Fire OS only. Magisk v31.1
+  is flashed from TWRP and verified with `su -c id`, then OTA packages are
+  blocked. If the tablet already runs LineageOS, Rebirth stops at the firmware
+  check and tells you to choose the root-only target instead.
+
+Rebirth never writes LK, preloader or TZ: onyx has no working BROM recovery.
+Restore stock only by flashing Amazon's `.bin` renamed to `.zip` in TWRP.
+
+## Fire HD 8 (12th gen) - `raspite`
+
+| | |
+|---|---|
+| Models | KFRAWI / KFRAPWI / KFRASWI |
+| Released | 2022-2024 |
+| SoC | MediaTek MT8169 |
+| Unlock | GhostLock + amonet-raspite `unlock.bat` |
+| Recovery | TWRP (in amonet-raspite) |
+| LineageOS | 24.0 official (download.lineageos.org/devices/raspite); 20 unofficial |
+
+Fire OS 8 up to 8.3.3.8 RS8338/3339 is rootable. The other 8.3.3.8 build,
+RS8338/3358, patches GhostLock, as does anything newer. The Windows plan runs
+GhostLock `root.bat`, verifies the temp root, runs `unlock.bat`, flashes Magisk
+from TWRP and blocks OTA packages. Never write LK, preloader or TZ.
+
+## Fire 7 and older Fire TV Sticks (BootROM in WSL or Linux)
+
+These entries share `rebirth/methods/fire_guide.py`. Rebirth checks the model and
+Fire OS build over adb, downloads and runs GhostLock's Windows scripts for
+`sheldon` and `mantis`, then runs the packaged BootROM scripts in WSL 2 with
+usbipd-win on Windows. Rebirth also downloads the unlock package and any
+available ROM (plus sheldon's tz ZIP) so the BootROM stage and TWRP install need
+no browser. If WSL 2 or usbipd-win is missing, the step shows the FireISO Linux
+live USB fallback.
+
+| Device | Codename | Models | BootROM entry | LineageOS |
+|---|---|---|---|---|
+| Fire TV Stick Lite / 3rd gen | `sheldon` | AFTSS / AFTSSS | GhostLock downgrade (Windows) + kamakiri, no opening | 20 (amazon-oss/releases) |
+| Fire TV Stick 4K 1st gen | `mantis` | AFTMM | GhostLock downgrade (Windows) + kamakiri, case open + pin short | 14.1 |
+| Fire TV Stick 2nd gen | `tank` | AFTT | amonet-tank, case open + CLK short; Dec 2019+ fused | 14.1 |
+| Fire 7 5th gen | `ford` | KFFOWI | amonet-ford; volume button on old preloader, else pin short | 14.1 / 12.1 |
+| Fire 7 7th gen | `austin` | KFAUWI | amonet-austin; pin short | 14.1 / 12.1 |
+| Fire 7 9th gen | `mustang` | KFMUWI | amonet-mustang; mtk-su on 6.3.1.2 and older, else pin short | 24.0 (GitHub) / 14.1 / 16.0 |
+
+On Windows these need WSL 2 and usbipd-win for the automatic BootROM stage. A
+Linux live USB with FireISO is the fallback because the default WSL kernel does
+not have the FireISO patch. The hardware entry step (button or pin short) is
+still manual. Unbricking needs Linux or WSL. Unlocking the Sticks drops Widevine
+to L3.
+
+---
+
 ## Not supported, and why
 
 | Device | Codename | Reason |
 |---|---|---|
 | Echo Show (1st gen, 2017) | `knight` | No public unlock. Fire OS 5, different boot chain. |
+| Kindle 2026 / Paperwhite 2026 / Scribe 3 / Scribe Colorsoft | `KT7`, `PW7`, `KS3`, `KSC` | dm-verity enforces the system partition, so a jailbreak cannot persist. |
+| Legacy Kindles (4th gen and older, Touch/K5, early Paperwhite, Voyage, early Oasis) | `K4`, `K5`, `PW`, ... | Legacy packages exist on kindlemodding.org/MobileRead but Rebirth does not automate them. |
 | Echo Show 2nd gen | `bishop` | No public unlock. |
 | Echo Dot 3rd gen (2018) | `donut` | Unlock exists (kamakiri-donut) but needs the case opened and wires on TM3/TM4/TM5. |
 | Echo Dot 3rd gen 2019-20 | `crumpet` | Dot 3 unlock does not work. |
@@ -667,3 +765,49 @@ it from a Linux machine if you want it; the wiki page is
 If you want to extend Rebirth, add one `Device` to `rebirth/catalog.py` and one
 module under `rebirth/methods/`. The runner, firmware gate, state journal and
 detection are generic.
+
+
+## Late-2026 device wiki additions
+
+The searchable wiki contains 68 entries in total. New entries added after the
+late-2026 research pass:
+
+* **Windows unlock (`unlock` option, same two-stage shape as onyx/raspite):**
+  quartz (Fire 7 2022), maverick (Fire HD 10 2019), sunstone (Fire Max 11
+  2023), tungsten (Fire HD 10 2023), kara (Fire TV Stick 4K Max 1st gen).
+  quartz/sunstone/tungsten use GhostLock; maverick uses SnuSnuRoot, which
+  Rebirth downloads, verifies and runs. All have Play/debloat/restore where
+  applicable and Magisk 31.1 root. Fire OS 8.3.3.8 RS8338/3358 and newer are
+  refused on the Fire OS 8 models; tungsten can also fail on a set secure-boot
+  eFuse.
+* **Legacy Fire tablets (BootROM):** ariel, aston, memphis, thebes, giza,
+  douglas, karnak run their packaged amonet scripts in WSL 2 with usbipd-win on
+  Windows, or from Linux. suez has its own `step-1.sh` flow and still shows the
+  source-thread Linux steps. amonet was never patched on these boards.
+* **Echo / Fire TV guided routes:** rook (Echo Spot 1st gen, Windows firebreak
+  `unlock fireos5`), athena (Show 8 2nd gen), cupcake (Echo Input), brownie
+  (Dot 4), cannoli (Dot 5), laser (Echo 4), bueller (Fire TV 1), sloane (Fire
+  TV 2), needle (Fire TV 3), stark (Cube 1), raven (Cube 2), gazelle (Cube 3),
+  thor/apollo (HDX 2013). Firmware ceilings are enforced where the thread
+  documents one (bueller 51.1.0.2, needle/stark 6.2.5.8, gazelle PS7717).
+* **Kindle:** Shadow added for firmware 5.19.4 to 5.19.6. Rebirth downloads
+  `shadow.zip`, unpacks it and launches the Shadow tool for this PC. Legacy
+  Kindle methods remain manual-only.
+* **Limited / no public method (wiki entries only, `info` step):** saturn,
+  montoya, soho, callie, calypso, crumpet, churro, ganache, cheesecake,
+  croissant, octave, hypnos, rhodes, theia, hoya, baklava, knight, bishop,
+  sonar, lidar, madeleine, macaroon.
+
+### Search, specs and boot modes
+
+Each entry carries display and memory specifications where known, a category
+image (tablet, Fire TV, Echo speaker, Echo display, Kindle), its method badge
+(`method`, `guide`, `limited`, `none`), options and source links. The desktop
+welcome screen searches all of this live and shows the selected device's
+specification panel. `rebirth search <words>` does the same in the terminal.
+
+Detection now reports a boot mode as well as a USB ID: Fire OS normal,
+Recovery/TWRP, ADB sideload, unauthorized, offline, Fastboot, MediaTek
+BootROM, preloader, MTP storage or driver error. The desktop app rescans USB
+in the background and shows the detected device's image, mode, serial/build,
+specs and option buttons at the top of the welcome screen.

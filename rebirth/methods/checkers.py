@@ -39,8 +39,9 @@ LINEAGE_THREAD = (
     "https://xdaforums.com/t/rom-unofficial-11-checkers-lineageos-18-1-for-the-amazon-echo-show-5-2019.4763475/"
 )
 LINEAGE_PAGE = "https://github.com/amazon-oss/releases/releases"
-GAPPS_PAGE = "https://github.com/MindTheGapps/11.0.0-arm/releases"
 FIRMWARE_PAGE = "https://ftvdb.com/echo/firmware/com.amazon.checkers.android.os/"
+FIRMWARE_ID = "com.amazon.checkers.android.os"
+OTA_PATTERN = "update-kindle-checkers-*.bin"
 
 # Both hashes below were checked against the value the upstream projects publish,
 # and each ZIP was opened to confirm it holds the file the plan names. They pin
@@ -51,7 +52,6 @@ BOOTROOT_SHA = "b2474113a1f3a4a8de6728ff72774761051945641e1a5ffa78ee25c2b19a809e
 AMONET_ASSET = downloads.Asset(
     filename="amonet-checkers-v2.0.1.zip",
     label="amonet-checkers",
-    page=XDA_THREAD,
     sources=[
         downloads.Source(
             "https://xdaforums.com/attachments/amonet-checkers-v2-0-2-zip.6404631/"
@@ -70,7 +70,6 @@ AMONET_ASSET = downloads.Asset(
 BOOTROOT_ASSET = downloads.Asset(
     filename="boot-root.zip",
     label="boot-root.zip",
-    page=XDA_THREAD,
     sources=[
         downloads.Source(
             "https://xdaforums.com/attachments/boot-root-zip.6280867/",
@@ -229,8 +228,8 @@ def _find_rom(ctx: Context, key: str, pattern: str, label: str, hint: str) -> st
     if not matches:
         raise Stop(
             "%s is not in the workspace." % label,
-            "%s\n\nSave it in:\n  %s\nor pass its path with the matching flag."
-            % (hint, ctx.workdir),
+            "%s\n\nRun this step again so Rebirth downloads it, or pass its path "
+            "with the matching flag." % hint,
         )
     ctx.extra[key] = matches[0]
     return matches[0]
@@ -244,7 +243,6 @@ def _fetch_github(
     tag_prefix: str,
     local_pattern: str,
     label: str,
-    page: str,
 ) -> str:
     """Use a file that is already here, or download it from its GitHub release."""
     existing = ctx.extra.get(key)
@@ -260,18 +258,53 @@ def _fetch_github(
     source = downloads.github_source(repo, asset_pattern, tag_prefix, label)
     if source is None:
         raise Stop(
-            "%s is not here and its release could not be looked up." % label,
-            "That is usually a network or GitHub API problem. Open %s and download "
-            "the ZIP, or pass it on the command line; Rebirth finds it in the "
-            "workspace or your Downloads folder." % page,
+            "%s could not be downloaded." % label,
+            "That is usually a network or GitHub API problem. Check the internet "
+            "connection, then run this step again. Rebirth downloads the file "
+            "itself.",
         )
     asset = downloads.Asset(
         filename=os.path.basename(source.url),
         label=label,
         sources=[source],
-        page=page,
     )
     return downloads.download(asset, ctx.path(asset.filename), cancel=ctx.cancel)
+
+
+def stock_ota_asset() -> Optional[downloads.Asset]:
+    """Newest live checkers OTA from FTVDB, saved under a .zip name for TWRP."""
+    return downloads.ftvdb_asset(
+        FIRMWARE_ID,
+        OTA_PATTERN,
+        "Stock checkers OTA",
+        as_zip=True,
+    )
+
+
+def ensure_stock_ota(ctx: Context) -> str:
+    """Fetch the stock checkers OTA automatically, or reuse a local copy."""
+    explicit = ctx.extra.get("stock")
+    if explicit:
+        path = os.path.abspath(os.path.expanduser(explicit))
+        if os.path.isfile(path):
+            return path
+        raise Stop("The stock OTA not found: %s" % path, "Pass the path again.")
+    for root in (ctx.workdir, os.path.join(os.path.expanduser("~"), "Downloads")):
+        matches = sorted(glob.glob(os.path.join(root, "update-kindle-checkers-*.zip")))
+        if matches:
+            ctx.extra["stock"] = matches[0]
+            ui.ok("The stock OTA is already here: %s" % os.path.basename(matches[0]))
+            return matches[0]
+    asset = stock_ota_asset()
+    if asset is None:
+        raise Stop(
+            "The stock checkers OTA could not be found on FTVDB.",
+            "Check the internet connection, then run this step again. Rebirth "
+            "fetches the newest FTVDB record itself and checks its MD5.",
+        )
+    path = downloads.download(asset, ctx.path(asset.filename), cancel=ctx.cancel)
+    ctx.extra["stock"] = path
+    return path
 
 
 def ensure_rom_files(ctx: Context) -> None:
@@ -284,7 +317,6 @@ def ensure_rom_files(ctx: Context) -> None:
         "lineage-18.1-checkers-",
         "lineage-*-checkers*.zip",
         "LineageOS 18.1 for checkers",
-        LINEAGE_PAGE,
     )
     _fetch_github(
         ctx,
@@ -294,7 +326,6 @@ def ensure_rom_files(ctx: Context) -> None:
         "",
         "MindTheGapps-11*.zip",
         "MindTheGapps 11 (ARM)",
-        GAPPS_PAGE,
     )
 
 
@@ -388,22 +419,60 @@ def _booted_unlocked() -> Optional[str]:
     return None
 
 
-def _kaeru_marker(ctx: Context) -> Optional[str]:
-    """The kaeru build, when the Show is in amonet's hacked fastboot.
+FASTBOOT_WAIT_SECONDS = 60
+KAERU_CONFIRM_SECONDS = 9.0
+MODE_CONFIRM_SECONDS = 1.2
+TWRP_WAIT_SECONDS = 60
+TWRP_CONFIRM_SECONDS = 8.0
 
-    kaeru-version only exists in the patched LK, so a stock bootloader can never
-    be mistaken for an unlocked one.
+
+def _kaeru_probe(ctx: Context):
+    """Return ``(fastboot_found, kaeru_version)`` for the connected Show.
+
+    A stock bootloader answers `kaeru-version` with an empty line or an error.
+    Only a real version on the same line as the variable name proves hacked
+    fastboot; `detect.getvar_value` ignores empty values and trailing lines
+    such as `Finished. Total time`.
     """
     for tool in _fastboot_candidates(ctx):
         _code, out, _err = detect.run([tool, "devices"], timeout=8)
         if not _fastboot_saw(out):
             continue
+        ctx.extra["fastboot"] = tool
         _code, out, err = detect.run([tool, "getvar", "kaeru-version"], timeout=8)
-        match = re.search(r"kaeru-version:\s*(\S+)", (out or "") + (err or ""))
-        if match:
-            ctx.extra["fastboot"] = tool
-            return match.group(1)
-    return None
+        marker = detect.getvar_value(
+            (out or "") + "\n" + (err or ""), "kaeru-version"
+        )
+        return True, marker or None
+    return False, None
+
+
+def _kaeru_marker(ctx: Context) -> Optional[str]:
+    """The kaeru build, when the Show is in amonet's hacked fastboot."""
+    return _kaeru_probe(ctx)[1]
+
+
+def fastboot_mode(ctx: Context) -> str:
+    """Return "hacked", "stock", or "" for the Show over fastboot.
+
+    Stock fastboot has no kaeru-version, so the unlock has not run yet. A real
+    kaeru-version means the patched LK is running. No fastboot answer is "".
+    """
+    found, marker = _kaeru_probe(ctx)
+    if not found:
+        return ""
+    if marker:
+        return "hacked"
+    # Confirm a stock answer after a short pause. A bootloader that is still
+    # restarting can answer `fastboot devices` before getvar is ready.
+    if MODE_CONFIRM_SECONDS > 0:
+        time.sleep(MODE_CONFIRM_SECONDS)
+        found, marker = _kaeru_probe(ctx)
+        if not found:
+            return ""
+        if marker:
+            return "hacked"
+    return "stock"
 
 
 def _fastbrick_done(ctx: Context) -> Optional[str]:
@@ -420,26 +489,85 @@ def _fastbrick_done(ctx: Context) -> Optional[str]:
     return None
 
 
+def _not_twrp_problem(marker: Optional[str]) -> str:
+    """Explain why the Show is not in TWRP yet."""
+    if marker:
+        return (
+            "The Show is in hacked fastboot (kaeru %s), not TWRP.\n"
+            "Unplug its power, hold VOLUME UP, plug the power back in, and let "
+            "go when the TWRP screen appears. Then try this step again." % marker
+        )
+    return (
+        "The Show is in stock fastboot, not TWRP. The unlock has not run "
+        "yet.\nGo back and run fastbrick, then boot TWRP by unplugging "
+        "power, holding VOLUME UP, and plugging power back in."
+    )
+
+
 def _twrp_present(ctx: Context) -> Optional[str]:
+    """Wait for TWRP instead of deciding during the reboot."""
     if not detect.find_tool("adb"):
         return "adb is not installed."
-    if not _adb_answers():
-        marker = _kaeru_marker(ctx)
-        if marker:
-            return (
-                "The Show is in hacked fastboot (kaeru %s), not TWRP.\n"
-                "Unplug its power, hold VOLUME UP, plug the power back in, and let "
-                "go when the TWRP screen appears. Then try this step again." % marker
+    deadline = time.monotonic() + TWRP_WAIT_SECONDS
+    announced = False
+    adb_seen_at = None
+    fastboot_seen_at = None
+    last_marker = None
+    last_fastboot_found = False
+    while True:
+        if _adb_answers():
+            fastboot_seen_at = None
+            last_fastboot_found = False
+            version = _twrp_version()
+            if version:
+                ui.ok("TWRP %s" % version)
+                return None
+            now = time.monotonic()
+            if adb_seen_at is None:
+                adb_seen_at = now
+                ui.info("The Show answers adb. Waiting for TWRP to finish starting...")
+            elif now - adb_seen_at >= TWRP_CONFIRM_SECONDS:
+                return "The device answers adb but not as TWRP (ro.twrp.version is empty)."
+        else:
+            adb_seen_at = None
+            now = time.monotonic()
+            found, marker = _kaeru_probe(ctx)
+            last_fastboot_found = found
+            last_marker = marker
+            if found:
+                if marker:
+                    return _not_twrp_problem(marker)
+                if fastboot_seen_at is None:
+                    fastboot_seen_at = now
+                    if TWRP_CONFIRM_SECONDS <= 0:
+                        return _not_twrp_problem(None)
+                    ui.info(
+                        "The Show answers fastboot. Waiting to see whether it is "
+                        "still rebooting into TWRP..."
+                    )
+                elif now - fastboot_seen_at >= TWRP_CONFIRM_SECONDS:
+                    return _not_twrp_problem(None)
+            else:
+                fastboot_seen_at = None
+        if time.monotonic() >= deadline:
+            break
+        if not announced:
+            ui.info(
+                "Waiting up to %d seconds for TWRP to answer adb; the Show may "
+                "still be rebooting..." % TWRP_WAIT_SECONDS
             )
-        return "No device answers adb."
+            announced = True
+        time.sleep(1.5)
     version = _twrp_version()
     if version:
         ui.ok("TWRP %s" % version)
         return None
-    return "The device answers adb but not as TWRP (ro.twrp.version is empty)."
-
-
-FASTBOOT_WAIT_SECONDS = 20
+    if last_fastboot_found:
+        return _not_twrp_problem(last_marker)
+    return (
+        "No device answers adb after waiting %d seconds for TWRP. Check the "
+        "cable and the Show's screen." % TWRP_WAIT_SECONDS
+    )
 
 
 def _fastboot_saw(text: str) -> bool:
@@ -497,19 +625,25 @@ def _fastboot_present(ctx: Context) -> Optional[str]:
 
     deadline = time.monotonic() + FASTBOOT_WAIT_SECONDS
     announced = False
+    next_notice = 0.0
     while True:
         for tool in tools:
             if _fastboot_sees(tool):
                 ctx.extra["fastboot"] = tool
                 return None
-        if time.monotonic() >= deadline:
+        now = time.monotonic()
+        if now >= deadline:
             break
         if not announced:
             ui.info(
-                "Waiting up to %d seconds for the Show to appear in fastboot..."
-                % FASTBOOT_WAIT_SECONDS
+                "Waiting up to %d seconds for the Show to appear in fastboot... "
+                "It may still be rebooting." % FASTBOOT_WAIT_SECONDS
             )
             announced = True
+            next_notice = now + 10.0
+        elif now >= next_notice:
+            ui.info("Still waiting for fastboot; the Show may still be rebooting...")
+            next_notice = now + 10.0
         time.sleep(1.5)
 
     details = []
@@ -523,6 +657,55 @@ def _fastboot_present(ctx: Context) -> Optional[str]:
         "port. If `fastboot devices` lists it in a terminal, Rebirth is looking at "
         "a different fastboot." % (FASTBOOT_WAIT_SECONDS, "\n".join(details))
     )
+
+
+def _hacked_missing_message() -> str:
+    return (
+        "fastboot sees the Show, but it is in stock fastboot, not hacked "
+        "fastboot (kaeru-version is missing).\n"
+        "The unlock has not finished. Go back and run fastbrick. If the unlock "
+        "already ran, power the Show off, hold MUTE while applying power, and "
+        "connect micro-USB when it reaches hacked fastboot."
+    )
+
+
+def _hacked_fastboot_present(ctx: Context) -> Optional[str]:
+    """Gate for steps that need amonet's hacked fastboot, not stock fastboot."""
+    problem = _fastboot_present(ctx)
+    if problem:
+        return problem
+    deadline = time.monotonic() + KAERU_CONFIRM_SECONDS
+    announced = False
+    stock_since = None
+    last_found = False
+    while True:
+        found, marker = _kaeru_probe(ctx)
+        last_found = found
+        if found and marker:
+            return None
+        now = time.monotonic()
+        if found and stock_since is None:
+            stock_since = now
+            if KAERU_CONFIRM_SECONDS <= 0:
+                return _hacked_missing_message()
+            if not announced:
+                ui.info(
+                    "Fastboot answers. Waiting for the hacked bootloader (kaeru) "
+                    "to answer; the Show may still be restarting..."
+                )
+                announced = True
+        elif found and now - stock_since >= KAERU_CONFIRM_SECONDS:
+            return _hacked_missing_message()
+        if now >= deadline:
+            break
+        time.sleep(1.5)
+    if not last_found:
+        return (
+            "fastboot stopped answering while Rebirth checked for the hacked "
+            "bootloader.\nReconnect the micro-USB cable, check the Show's screen, "
+            "and try this step again."
+        )
+    return _hacked_missing_message()
 
 
 # --------------------------------------------------------------------------- gates
@@ -787,10 +970,11 @@ def steps(option: FirmwareOption, ctx: Context) -> List[Step]:
                         "With the Show powered off, hold MUTE while applying power. "
                         "The Show comes up in hacked fastboot. Connect micro-USB."
                     ),
-                    expect="`fastboot devices` lists the Show.",
+                    expect="`fastboot getvar kaeru-version` returns a version (hacked fastboot).",
                     risk="None.",
                     source=XDA_THREAD,
                     manual=True,
+                    gate=_hacked_fastboot_present,
                 ),
                 Step(
                     id="fastboot-flags",
@@ -800,11 +984,11 @@ def steps(option: FirmwareOption, ctx: Context) -> List[Step]:
                         "An unlocked Show does not enable adb by itself. Flag 61 is "
                         "what the thread documents for checkers."
                     ),
-                    do="Nothing. Rebirth sends the command.",
-                    expect="OKAY from fastboot.",
+                    do="Nothing. Rebirth verifies hacked fastboot, then sends the command.",
+                    expect="OKAY from hacked fastboot.",
                     risk="Low. This is a boot flag, not a partition write.",
                     source=XDA_THREAD,
-                    gate=_fastboot_present,
+                    gate=_hacked_fastboot_present,
                     command=lambda ctx: [_fastboot_tool(ctx), "oem", "flags", "61"],
                 ),
                 Step(
@@ -816,7 +1000,7 @@ def steps(option: FirmwareOption, ctx: Context) -> List[Step]:
                     expect="fastboot reports OKAY, then the Show reboots into Fire OS.",
                     risk="Medium. A power loss during a boot flash can stop the Show booting; TWRP is still there to recover.",
                     source=XDA_THREAD,
-                    gate=_fastboot_present,
+                    gate=_hacked_fastboot_present,
                     command=lambda ctx: [
                         _fastboot_tool(ctx),
                         "flash",
@@ -860,10 +1044,13 @@ def steps(option: FirmwareOption, ctx: Context) -> List[Step]:
                     do=(
                         "Nothing. TWRP writes the backup, Rebirth pulls it, "
                         "compares every file with the size TWRP reported and "
-                        "records its SHA-256. If the Show has room for the ROM "
-                        "afterwards, a second copy stays on the device; otherwise "
-                        "Rebirth removes the device copy to make room. If a "
-                        "verified point for this Show already exists, it is reused."
+                        "records its SHA-256. Rebirth then asks whether to delete "
+                        "the copy on the Show to free its space; the verified PC "
+                        "copy stays. If the Show has no room for the ROM and you "
+                        "keep the device copy, the step stops before anything is "
+                        "wiped. If a verified point for this Show already exists, "
+                        "it is reused and Rebirth asks to remove its device copy "
+                        "if one is still there."
                     ),
                     expect=(
                         "A restore-point folder containing boot, system, "
@@ -990,24 +1177,23 @@ def steps(option: FirmwareOption, ctx: Context) -> List[Step]:
             [
                 Step(
                     id="stock-file",
-                    title="Locate a stock checkers OTA",
-                    what="Find the Amazon OTA package to flash.",
+                    title="Download a stock checkers OTA",
+                    what="Fetch the newest Amazon OTA package for checkers from FTVDB.",
                     why=(
                         "Amazon ships OTAs as .bin files that are ZIP archives. "
-                        "Renaming one to .zip lets TWRP install it. This is the "
-                        "supported way back to stock."
+                        "Rebirth saves the newest live checkers OTA as a .zip so "
+                        "TWRP can install it, and checks it against FTVDB's MD5 and "
+                        "the ZIP signature. This is the supported way back to stock."
                     ),
                     do=(
-                        "Download update-kindle-checkers-*.bin from FTVDB, rename it "
-                        "to .zip, and put it in the workspace folder Rebirth prints."
+                        "Nothing. Rebirth reads FTVDB's public database, picks the "
+                        "newest live checkers OTA, downloads it, verifies its MD5 and "
+                        "keeps it in the workspace as a .zip."
                     ),
-                    expect="The OTA ZIP is found and its name starts with update-kindle-checkers-.",
+                    expect="The OTA ZIP is downloaded and its name starts with update-kindle-checkers-.",
                     risk="None until it is flashed.",
-                    source="https://ftvdb.com/echo/firmware/com.amazon.checkers.android.os/",
-                    prepare=lambda ctx: _find_rom(
-                        ctx, "stock", "update-kindle-checkers-*.zip", "The stock OTA",
-                        "Rename the .bin to .zip first.",
-                    ),
+                    source=FIRMWARE_PAGE,
+                    prepare=ensure_stock_ota,
                 ),
                 Step(
                     id="stock-install",
@@ -1034,7 +1220,8 @@ def _fastbrick_command(ctx: Context):
     script = os.path.join(root, "fastbrick.bat" if os.name == "nt" else "fastbrick.sh")
     if os.name == "nt":
         return 'cd /d "%s" && fastbrick.bat' % root
-    return 'cd "%s" && sudo ./fastbrick.sh' % root
+    # Run through sh: a ZIP unpacked by Python may not keep the execute bit.
+    return 'cd "%s" && sudo sh ./fastbrick.sh' % root
 
 
 def _push_command(ctx: Context):
@@ -1060,4 +1247,12 @@ def _twrp_install_command(ctx: Context, key: str):
         path = _find_rom(ctx, "gapps", "MindTheGapps-11*.zip", "MindTheGapps", LINEAGE_THREAD)
     else:
         path = _find_rom(ctx, "stock", "update-kindle-checkers-*.zip", "The stock OTA", XDA_THREAD)
+        # The stock restore has no separate push step. Push first so TWRP sees
+        # the OTA in /sdcard before it runs twrp install.
+        return '&& '.join(
+            [
+                '"%s" push "%s" /sdcard/' % (adb, path),
+                '"%s" shell twrp install "/sdcard/%s"' % (adb, os.path.basename(path)),
+            ]
+        )
     return '"%s" shell twrp install "/sdcard/%s"' % (adb, os.path.basename(path))

@@ -1,4 +1,4 @@
-"""Patch a trona LineageOS boot image with Magisk v31.1.
+"""Patch a trona or onyx LineageOS 24.0 boot image with Magisk v31.1.
 
 The Magisk app normally patches a boot image on Android. Rebirth runs on
 Windows, so this module does the same small root patch in pure Python:
@@ -13,19 +13,22 @@ Windows, so this module does the same small root patch in pure Python:
    for the pre-init block device (``.magisk/device/preinit``) and, when it is
    missing, shows "Requires additional setup" and sends the user to the app's
    own Install button. That installer patches the boot image without the
-   trona fix, so the tablet then fails to start. The partition is taken from
-   the boot image's own fstab with Magisk's own priority: metadata, cache,
-   klogdump, persist, data.
-4. Apply the trona-specific fix from the LineageOS 24 XDA thread: lk appends
-   ``skip_initramfs`` to the kernel command line, which sends Magisk into the
-   legacy system-as-root path and panics on Android 17. Rename the single
-   ``skip_initramfs`` string inside ``magiskinit`` to ``skip_initramfz`` so it
-   takes the modern two-stage-init path instead.
+   skip_initramfs fix, so the tablet then fails to start. The partition is
+   taken from the boot image's own fstab with Magisk's own priority: metadata,
+   cache, klogdump, persist, data.
+4. Apply the skip_initramfs fix from the trona LineageOS 24 XDA thread: lk
+   appends ``skip_initramfs`` to the kernel command line, which sends Magisk
+   into the legacy system-as-root path and panics on Android 17. The amonet
+   bootloaders for both trona and onyx hold the same command-line string
+   (``skip_initramfs rootwait ro init=/init`` in trona-kaeru.bin and
+   onyx-kaeru.bin), so both need the fix. Rename the single ``skip_initramfs``
+   string inside ``magiskinit`` to ``skip_initramfz`` so it takes the modern
+   two-stage-init path instead.
 5. Compress the new ramdisk with xz (CRC32) and rebuild the boot image.
 
 The Magisk binaries come from the official ``Magisk-v31.1.apk``. No binary is
 bundled in the repository; the public key/sha256 check happens in the download
-step in ``amonet_trona.py``.
+step in ``methods/magisk.py``.
 """
 
 from __future__ import annotations
@@ -67,7 +70,8 @@ def _pad(size: int, page: int) -> int:
 
 
 def _compress_xz(data: bytes) -> bytes:
-    """Compress with xz/CRC32. The XDA fix confirmed preset 6 works on trona."""
+    """Compress with xz/CRC32. The XDA fix confirmed preset 6 works on trona;
+    both LineageOS boot images use the same xz layout."""
     return lzma.compress(
         data, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32, preset=6
     )
@@ -190,8 +194,8 @@ def _remove_patterns(data: bytes, patterns) -> bytes:
     """Remove fstab flags exactly as Magisk's cpio patch step does.
 
     Magisk removes verity and force-encrypt options from top-level fstab files
-    when KEEPVERITY/KEEPFORCEENCRYPT are false. On trona the fstab is under
-    system/etc, so this normally changes nothing, but keep the logic for
+    when KEEPVERITY/KEEPFORCEENCRYPT are false. On trona and onyx the fstab is
+    under system/etc, so this normally changes nothing, but keep the logic for
     parity with boot_patch.sh.
     """
     out = bytearray()
@@ -253,9 +257,9 @@ def _preinit_device(original: Dict[str, CpioEntry]) -> str:
     Magisk writes PREINITDEVICE when it patches on the device, where it can see
     which partitions are mounted. Rebirth patches on the PC, so read the fstab
     in the boot ramdisk instead and use Magisk's own order: metadata, cache,
-    klogdump, persist, data. Trona's fstab mounts /metadata ext4 read-write
-    with metadata encryption on /data, so the value is ``metadata``; that
-    partition exists and is mounted before Magisk needs it.
+    klogdump, persist, data. Both trona and onyx mount /metadata ext4
+    read-write with metadata encryption on /data, so the value is
+    ``metadata``; that partition exists and is mounted before Magisk needs it.
     """
     found: Dict[str, str] = {}
     for name in sorted(original):
@@ -340,7 +344,7 @@ def _backup_original(
 
 
 def patch_boot_image(boot_image: bytes, magisk_apk: str) -> bytes:
-    """Return a Magisk-rooted copy of a trona LineageOS boot image.
+    """Return a Magisk-rooted copy of a trona or onyx LineageOS boot image.
 
     ``boot_image`` is the stock boot.img from the LineageOS ZIP. The result
     includes the one-byte-safe skip_initramfs -> skip_initramfz fix inside
@@ -358,7 +362,8 @@ def patch_boot_image(boot_image: bytes, magisk_apk: str) -> bytes:
             raise ValueError("boot image is already patched with Magisk")
 
     magiskinit, magisk, init_ld = _read_magisk_libs(magisk_apk)
-    # trona's lk adds skip_initramfs to the kernel command line. Magisk would
+    # Both amonet bootloaders (trona-kaeru.bin and onyx-kaeru.bin) add
+    # skip_initramfs to the kernel command line at normal boot. Magisk would
     # otherwise take the legacy SAR path and fail on Android 17's dynamic
     # partitions. The XDA fix replaces this one string inside magiskinit.
     if magiskinit.count(b"skip_initramfs") != 1:

@@ -37,6 +37,8 @@ KNOWN_IDS: Dict[Tuple[str, str], Tuple[str, str]] = {
     ("18d1", "4ee2"): ("fastboot", "Android fastboot"),
     ("18d1", "d001"): ("fastboot", "Android fastboot"),
     ("1949", "0007"): ("adb", "Amazon ADB interface"),
+    ("1949", "0006"): ("mtp", "Amazon MTP storage (Kindle / Fire tablet)"),
+    ("1949", "0004"): ("mtp", "Amazon MTP storage (Kindle / Fire tablet)"),
     ("1949", "2007"): ("serial", "Amazon serial"),
 }
 
@@ -122,6 +124,11 @@ class Detected:
     device: Optional[Device] = None
     detail: str = ""
     source: str = ""
+    # Human-readable boot mode, for example "Fire OS (normal boot)" or
+    # "Fastboot / bootloader". The GUI and CLI show it so the user can see
+    # which step the device is already past.
+    mode: str = ""
+    recovery_name: str = ""
 
     @property
     def supported(self) -> bool:
@@ -133,6 +140,31 @@ class Detected:
         if self.name:
             return self.name
         return "Unknown USB device"
+
+
+def mode_label(kind: str, state: str = "", item: Optional[Detected] = None) -> str:
+    """A short name for the boot mode the device is in right now."""
+    if kind == "adb":
+        if state == "recovery":
+            return "TWRP recovery (adb)" if getattr(item, "recovery_name", "") == "twrp" else "Recovery (adb)"
+        if state == "sideload":
+            return "ADB sideload (recovery)"
+        if state == "unauthorized":
+            return "ADB unauthorized (accept the USB debugging prompt)"
+        if state == "offline":
+            return "ADB offline (replug the cable)"
+        if state == "device":
+            return "Fire OS / Android (normal boot)"
+        return "ADB (%s)" % (state or "unknown")
+    return {
+        "fastboot": "Fastboot / bootloader",
+        "bootrom": "MediaTek BootROM (download mode)",
+        "preloader": "MediaTek preloader",
+        "mtp": "MTP storage (Kindle / Fire tablet)",
+        "serial": "Serial / storage",
+        "driver-error": "USB driver error (Windows cannot start it)",
+        "usb": "USB device (unknown mode)",
+    }.get(kind, kind.title() or "Unknown")
 
 
 def _id_mode(vid: str, pid: str) -> Tuple[str, str]:
@@ -186,11 +218,17 @@ def adb_devices() -> List[Detected]:
         )
         if state in ("device", "recovery"):
             props = _getprops(adb, serial)
+            if state == "recovery" and ("twrp" in (props.get("ro.product.device", "") + props.get("ro.build.version.name", "")).lower() or props.get("ro.twrp.version")):
+                detected.recovery_name = "twrp"
+            elif state == "recovery":
+                detected.recovery_name = "stock"
             detected.codename = props.get("ro.product.device", detected.codename)
             detected.product = props.get("ro.product.name", detected.product)
             detected.model = props.get("ro.product.model", detected.model)
             detected.build = props.get("ro.build.version.number", "")
             detected.fire_os = props.get("ro.build.version.name", "")
+        if detected.mode == "":
+            detected.mode = mode_label(detected.kind, state, detected)
         detected.device = device_for_product(detected.codename)
         if detected.device is None and state in ("device", "recovery"):
             props = _getprops(adb, serial)
@@ -199,6 +237,7 @@ def adb_devices() -> List[Detected]:
                 props.get("ro.build.characteristics", ""),
                 props.get("ro.product.model", ""),
             )
+        detected.mode = mode_label(detected.kind, state, detected)
         results.append(detected)
     return results
 
@@ -227,9 +266,52 @@ def fastboot_devices() -> List[Detected]:
         parts = line.split()
         if len(parts) >= 2 and parts[1] == "fastboot":
             results.append(
-                Detected(kind="fastboot", serial=parts[0], state="fastboot", source="fastboot")
+                Detected(
+                    kind="fastboot",
+                    serial=parts[0],
+                    state="fastboot",
+                    mode=mode_label("fastboot", "fastboot"),
+                    source="fastboot",
+                )
             )
     return results
+
+
+def getvar_value(text: str, name: str) -> str:
+    """Return one `fastboot getvar` value from stdout/stderr, or "".
+
+    Parse one line at a time and require the value to sit on the same line as
+    the variable name. Stock bootloaders can answer with an empty
+    `kaeru-version:` line; a multi-line regular expression would then capture
+    the next line (for example `Finished. Total time: ...`) and wrongly report
+    each stock fastboot as hacked fastboot.
+    """
+    wanted = (name or "").strip().lower()
+    if not wanted:
+        return ""
+    for raw in (text or "").splitlines():
+        match = re.match(
+            r"^(?:\(bootloader\)\s*)?([A-Za-z0-9_.-]+):\s*(.*?)\s*$", raw.strip()
+        )
+        if not match or match.group(1).lower() != wanted:
+            continue
+        value = match.group(2).strip()
+        if not value:
+            return ""
+        first = value.split()[0]
+        if first.lower() in {
+            "failed",
+            "finished",
+            "finished.",
+            "okay",
+            "0",
+            "none",
+            "null",
+            "unknown",
+        }:
+            return ""
+        return first
+    return ""
 
 
 def fastboot_product(serial: str) -> str:
@@ -237,9 +319,7 @@ def fastboot_product(serial: str) -> str:
     if not fastboot:
         return ""
     code, out, err = run([fastboot, "-s", serial, "getvar", "product"], timeout=10)
-    text = out + err
-    match = re.search(r"product:\s*(\S+)", text)
-    return match.group(1) if match else ""
+    return getvar_value((out or "") + "\n" + (err or ""), "product")
 
 
 # --------------------------------------------------------------------------- USB
@@ -285,6 +365,7 @@ def _usb_windows() -> List[Detected]:
                 name=friendly or description,
                 serial=_windows_serial(instance),
                 detail=status,
+                mode=mode_label(mode),
                 source="pnputil",
             )
         )
@@ -343,6 +424,7 @@ def _usb_linux() -> List[Detected]:
                 vid_pid="%s:%s" % (vid, pid),
                 name=name or description,
                 serial=serial,
+                mode=mode_label(mode),
                 source="sysfs",
             )
         )
@@ -379,6 +461,7 @@ def _usb_macos() -> List[Detected]:
                             vid_pid="%s:%s" % (vid.upper(), pid.upper()),
                             name=str(node.get("_name") or description),
                             serial=str(node.get("serial_num") or ""),
+                            mode=mode_label(mode),
                             source="system_profiler",
                         )
                     )
@@ -411,7 +494,7 @@ def detect() -> List[Detected]:
     # Attach USB-only modes (bootrom, preloader) that adb/fastboot cannot see.
     usb = usb_devices()
     for item in usb:
-        if item.kind in ("bootrom", "preloader", "serial", "driver-error", "usb"):
+        if item.kind in ("bootrom", "preloader", "serial", "driver-error", "usb", "mtp"):
             found.append(item)
         elif item.kind == "fastboot" and not any(d.kind == "fastboot" for d in found):
             found.append(item)
@@ -437,7 +520,7 @@ def detect() -> List[Detected]:
             if item.device:
                 item.codename = item.device.codename
 
-    order = {"adb": 0, "fastboot": 1, "bootrom": 2, "preloader": 3, "serial": 4, "usb": 5}
+    order = {"adb": 0, "fastboot": 1, "bootrom": 2, "preloader": 3, "mtp": 4, "serial": 5, "usb": 6}
     unique.sort(key=lambda d: order.get(d.kind, 9))
     return unique
 
@@ -520,4 +603,6 @@ def summarise(item: Detected) -> str:
         bits.append(item.state)
     if item.device:
         bits.append(item.device.codename)
+    if item.mode:
+        bits.append(item.mode)
     return "  ".join(bits)

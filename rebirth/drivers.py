@@ -20,7 +20,7 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from . import detect, ui
 from .state import data_dir
@@ -39,6 +39,74 @@ USBDK_MSI = (
 LIBUSB_7Z = (
     "https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.7z"
 )
+# Microsoft's Windows SDK web installer. Only the SigningTools feature is used:
+# it gives makecat.exe (builds the driver catalog) and signtool.exe (signs it).
+WINSDK_SETUP_URL = (
+    "https://download.microsoft.com/download/4/2/2/"
+    "42245968-6A79-4DA7-A5FB-08C0AD0AE661/windowssdk/winsdksetup.exe"
+)
+WINSDK_SETUP_SHA256 = (
+    "2e28117e82b4d02fe30d564b835ace9976612609271265872f20f2256a9c506b"
+)
+
+# Amazon's unlocked fastboot interface uses the standard fastboot USB signature
+# (Class FF / SubClass 42 / Prot 03) under Amazon's vendor id. Trona reports
+# 1949:05e0 and onyx reports 1949:0580. Windows has no signed driver for
+# either id, so fastboot lists nothing until a WinUSB driver is bound. The
+# driver must publish Android's interface GUID, because fastboot.exe looks
+# devices up by that GUID alone. 1.0.0.2 adds PID_0580 to the earlier 05e0
+# package, so Windows treats it as an update.
+FASTBOOT_PIDS = ("05E0", "0580")
+FASTBOOT_INF = """; WinUSB function-driver INF for the Amazon unlocked fastboot interface.
+; 1949:05e0 = trona (Fire HD 10, 11th gen), 1949:0580 = onyx (Fire HD 8, 10th gen).
+; Windows ships no driver for the fastboot class (FF/42/03), and fastboot.exe
+; only sees a device whose driver registers Android's interface GUID.
+[Version]
+Signature           = "$Windows NT$"
+Class               = USBDevice
+ClassGuid           = {88BAE032-5A81-49f0-BC3D-A4FF138216D6}
+Provider            = %ManufacturerName%
+CatalogFile         = fastboot-amzn.cat
+DriverVer           = 12/19/2026,1.0.0.2
+PnpLockdown         = 1
+
+[Manufacturer]
+%ManufacturerName%  = Standard,NTamd64
+
+[Standard.NTamd64]
+%DeviceNameTrona%  = USB_Install, USB\\VID_1949&PID_05E0
+%DeviceNameOnyx%   = USB_Install, USB\\VID_1949&PID_0580
+
+[USB_Install]
+Include             = winusb.inf
+Needs               = WINUSB.NT
+
+[USB_Install.Services]
+Include             = winusb.inf
+Needs               = WINUSB.NT.Services
+
+[USB_Install.HW]
+AddReg              = Dev_AddReg
+
+[Dev_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{F72FE0D4-CBCB-407d-8814-9ED673D0DD6B}"
+
+[Strings]
+ManufacturerName    = "Local"
+DeviceNameTrona     = "Android Fastboot (Amazon VID_1949 PID_05E0)"
+DeviceNameOnyx      = "Android Fastboot (Amazon VID_1949 PID_0580)"
+"""
+FASTBOOT_CDF = """; Catalog definition for fastboot-amzn.inf, read by makecat.exe.
+[CatalogHeader]
+Name=fastboot-amzn.cat
+ResultDir=.
+PublicVersion=0x0000001
+EncodingType=0x00010001
+CATATTR1=0x10010001:OSAttr:2:10.0
+
+[CatalogFiles]
+<hash>fastboot-amzn.inf=fastboot-amzn.inf
+"""
 
 _cache: Optional[List["DriverPiece"]] = None
 
@@ -62,11 +130,21 @@ $devices = @(
 $service = Get-Service -Name UsbDk
 $store = @(& pnputil.exe /enum-drivers) -join "`n"
 $dll = Join-Path $env:LOCALAPPDATA 'Programs\libusb\VS2022\MS64\dll\libusb-1.0.dll'
+# The WinUSB fastboot package is usable only when the installed copy covers
+# both Amazon fastboot ids (the old 1.0.0.1 package had only PID_05E0).
+$fastboot = ''
+$repo = Join-Path $env:WINDIR 'System32\DriverStore\FileRepository'
+$pkgs = @(Get-ChildItem $repo -Directory -Filter 'fastboot-amzn.inf_*' -ErrorAction SilentlyContinue)
+foreach ($pkg in $pkgs) {
+    $text = Get-Content (Join-Path $pkg.FullName 'fastboot-amzn.inf') -Raw -ErrorAction SilentlyContinue
+    if ($text -match 'PID_0580' -and $text -match 'PID_05E0') { $fastboot = 'ok' }
+}
 [pscustomobject]@{
     devices = $devices
     usbdk = [bool]$service
     store = $store
     libusb = (Test-Path $dll)
+    fastboot = $fastboot
 } | ConvertTo-Json -Depth 4 -Compress
 """
 
@@ -110,6 +188,7 @@ def status(refresh: bool = False) -> List[DriverPiece]:
     store = ""
     usbdk = False
     libusb = False
+    fastboot_payload = ""
     if payload:
         try:
             data = json.loads(payload)
@@ -119,11 +198,13 @@ def status(refresh: bool = False) -> List[DriverPiece]:
         store = str(data.get("store") or "").lower()
         usbdk = bool(data.get("usbdk"))
         libusb = bool(data.get("libusb"))
+        fastboot_payload = str(data.get("fastboot") or "")
 
     adb = detect.find_tool("adb") is not None
     fastboot = detect.find_tool("fastboot") is not None
     bootloader_ok = ("tplink_winusb.inf" in store) or _device_ok(devices, "0BB4")
     mediatek_ok = ("cdc-acm.inf" in store) or _device_ok(devices, "0E8D")
+    fastboot_winusb_ok = fastboot_payload == "ok"
 
     pieces = [
         DriverPiece(
@@ -138,6 +219,15 @@ def status(refresh: bool = False) -> List[DriverPiece]:
                 "bound"
                 if bootloader_ok
                 else "fastbrick and firebreak cannot see fastboot without it"
+            ),
+        ),
+        DriverPiece(
+            name="WinUSB fastboot driver (1949:05e0, 1949:0580)",
+            ok=fastboot_winusb_ok,
+            detail=(
+                "installed"
+                if fastboot_winusb_ok
+                else "fastboot cannot see the tablet after the unlock without it"
             ),
         ),
         DriverPiece(
@@ -170,6 +260,57 @@ def status(refresh: bool = False) -> List[DriverPiece]:
 
 def hint() -> str:
     return "rebirth doctor drivers --install"
+
+
+def fastboot_interface_status() -> Optional[str]:
+    """Windows' status for the unlocked fastboot interface, or None if absent.
+
+    The amonet bootloader reports USB 1949:05e0 on trona and 1949:0580 on
+    onyx, both with class FF / subclass 42 / protocol 03. Windows has no
+    signed driver for that class, so a fresh PC shows the device with status
+    "Error" (problem code 28) and `fastboot devices` stays empty.
+    """
+    if os.name != "nt":
+        return None
+    script = (
+        "$ErrorActionPreference='SilentlyContinue';"
+        "$d=Get-PnpDevice -PresentOnly | "
+        "Where-Object { $_.InstanceId -match 'VID_1949&PID_(05E0|0580)' } | "
+        "Select-Object -First 1;"
+        "if ($d) { [string]$d.Status }"
+    )
+    try:
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.decode("utf-8", "replace").strip() or None
+
+
+def fastboot_driver_problem(status: str) -> str:
+    """The message for an unlocked fastboot interface Windows cannot use."""
+    if status.upper() == "OK":
+        return (
+            "fastboot cannot see the tablet, although Windows has a driver bound "
+            "to its fastboot interface (USB 1949:05e0 or 1949:0580).\n"
+            "The driver probably does not publish Android's interface GUID. "
+            "Run `rebirth doctor drivers --install` to replace it, then run this "
+            "step again."
+        )
+    return (
+        "The tablet is in fastboot, but Windows has no working driver for its "
+        "fastboot interface (USB 1949:05e0 or 1949:0580), so fastboot cannot see "
+        "it. This is a Windows driver problem, not a tablet problem.\n"
+        "Run `rebirth doctor drivers --install` (Rebirth > Doctor > Install "
+        "drivers). It installs a WinUSB driver for that interface and asks for "
+        "Administrator once. Then run this step again."
+    )
 
 
 # --------------------------------------------------------------------------- scripts
@@ -211,8 +352,9 @@ $store = @(& pnputil.exe /enum-drivers 2>$null) -join "`n"
 
 Write-Host ""
 Write-Host "Rebirth driver setup" -ForegroundColor Cyan
-Write-Host "This installs Android platform-tools, two signed Windows drivers,"
-Write-Host "the UsbDk filter driver and the libusb DLL. It changes nothing else."
+Write-Host "This installs Android platform-tools, three signed Windows drivers,"
+Write-Host "the UsbDk filter driver, the libusb DLL and the WinUSB driver for the"
+Write-Host "unlocked fastboot interface. It changes nothing else."
 Write-Host ""
 
 # 1 --------------------------------------------------------------------------
@@ -290,6 +432,93 @@ if (Get-Service -Name UsbDk -ErrorAction SilentlyContinue) {
 }
 
 # 5 --------------------------------------------------------------------------
+# WinUSB driver for the unlocked fastboot interface (1949:05e0 trona,
+# 1949:0580 onyx). Windows ships no driver for the fastboot class
+# (FF/42/03), and fastboot.exe finds devices only through Android's interface
+# GUID, so this builds a small signed package, trusts its local signing
+# certificate and adds the package to the driver store.
+$fbdir = Join-Path $work "fbdrv"
+New-Item -ItemType Directory -Force -Path $fbdir | Out-Null
+$inf = Join-Path $fbdir "fastboot-amzn.inf"
+$cdf = Join-Path $fbdir "fastboot-amzn.cdf"
+$cat = Join-Path $fbdir "fastboot-amzn.cat"
+Set-Content -Path $inf -Value @'
+__FASTBOOT_INF__
+'@ -Encoding ASCII
+Set-Content -Path $cdf -Value @'
+__FASTBOOT_CDF__
+'@ -Encoding ASCII
+
+function Find-KitTool([string]$Name) {
+    foreach ($root in @('C:\Program Files (x86)\Windows Kits\10\bin',
+                        'C:\Program Files\Windows Kits\10\bin')) {
+        if (-not (Test-Path $root)) { continue }
+        $hit = Get-ChildItem $root -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName ("x64\" + $Name) } |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($hit) { return $hit }
+    }
+    return $null
+}
+
+$makecatTool = Find-KitTool 'makecat.exe'
+$signtoolTool = Find-KitTool 'signtool.exe'
+if (-not $makecatTool -or -not $signtoolTool) {
+    Write-Host "makecat or signtool is missing; installing the Windows SDK signing tools..."
+    $sdk = Join-Path $work "winsdksetup.exe"
+    if (Fetch '__WINSDK_SETUP_URL__' $sdk) {
+        $hash = (Get-FileHash -Algorithm SHA256 $sdk).Hash.ToLower()
+        if ($hash -eq '__WINSDK_SETUP_SHA256__') {
+            $proc = Start-Process -FilePath $sdk -Wait -PassThru -ArgumentList @(
+                '/features', 'OptionId.SigningTools', '/q', '/norestart', '/ceip', 'off')
+            $makecatTool = Find-KitTool 'makecat.exe'
+            $signtoolTool = Find-KitTool 'signtool.exe'
+        }
+    }
+}
+
+if (-not $makecatTool -or -not $signtoolTool) {
+    Note "WinUSB fastboot driver (1949:05e0, 1949:0580)" $false "Windows SDK signing tools missing"
+} else {
+    $cert = Get-ChildItem Cert:\CurrentUser\My -ErrorAction SilentlyContinue |
+        Where-Object { $_.Subject -eq 'CN=Local Fastboot WinUSB Signing' -and
+                       $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) } |
+        Select-Object -First 1
+    if (-not $cert) {
+        $cert = New-SelfSignedCertificate -Type CodeSigningCert `
+            -Subject 'CN=Local Fastboot WinUSB Signing' `
+            -CertStoreLocation Cert:\CurrentUser\My `
+            -NotAfter (Get-Date).AddYears(2) `
+            -KeyUsage DigitalSignature -KeyAlgorithm RSA -KeyLength 2048 `
+            -KeyExportPolicy NonExportable -ErrorAction Stop
+    }
+    Push-Location $fbdir
+    & $makecatTool -v $cdf | Out-Null
+    Pop-Location
+    if (-not (Test-Path $cat)) {
+        Note "WinUSB fastboot driver (1949:05e0, 1949:0580)" $false "makecat failed"
+    } else {
+        & $signtoolTool sign /fd sha256 /sha1 $cert.Thumbprint $cat | Out-Null
+        $cer = Join-Path $fbdir "signing-public.cer"
+        Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null
+        foreach ($storeName in 'Root', 'TrustedPublisher') {
+            $loc = "Cert:\LocalMachine\$storeName"
+            $already = Get-ChildItem $loc -ErrorAction SilentlyContinue |
+                Where-Object { $_.Thumbprint -eq $cert.Thumbprint }
+            if (-not $already) {
+                Import-Certificate -FilePath $cer -CertStoreLocation $loc | Out-Null
+            }
+        }
+        $out = & pnputil.exe /add-driver $inf /install 2>&1
+        $fbok = ($LASTEXITCODE -eq 0)
+        & pnputil.exe /scan-devices | Out-Null
+        Note "WinUSB fastboot driver (1949:05e0, 1949:0580)" $fbok `
+            $(if ($fbok) { "pnputil" } else { ($out | Select-Object -Last 1) })
+    }
+}
+
+# 6 --------------------------------------------------------------------------
 # libusb: firebreak's bootrom client loads this DLL.
 $target = Join-Path $env:LOCALAPPDATA "Programs\libusb"
 $dll = Join-Path $target "VS2022\MS64\dll\libusb-1.0.dll"
@@ -374,13 +603,17 @@ def _write(name: str, text: str) -> str:
 def write_scripts() -> str:
     """Write both scripts, with the download URLs baked in, and return the launcher."""
     setup = SETUP_SCRIPT
-    for token, url in (
+    for token, value in (
         ("__FASTBOOT_CAB__", FASTBOOT_CAB),
         ("__MEDIATEK_CAB__", MEDIATEK_CAB),
         ("__USBDK_MSI__", USBDK_MSI),
         ("__LIBUSB_7Z__", LIBUSB_7Z),
+        ("__WINSDK_SETUP_URL__", WINSDK_SETUP_URL),
+        ("__WINSDK_SETUP_SHA256__", WINSDK_SETUP_SHA256),
+        ("__FASTBOOT_INF__", FASTBOOT_INF.strip("\n")),
+        ("__FASTBOOT_CDF__", FASTBOOT_CDF.strip("\n")),
     ):
-        setup = setup.replace(token, url)
+        setup = setup.replace(token, value)
     _write("setup-drivers.ps1", setup)
     return _write("run-drivers.ps1", LAUNCHER_SCRIPT)
 

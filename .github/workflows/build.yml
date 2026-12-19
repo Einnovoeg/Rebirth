@@ -1,0 +1,48 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build Windows executables
+        run: cmd /c build-exe.cmd
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rebirth-1.0.0-windows
+          if-no-files-found: error
+          path: |
+            dist/Rebirth.exe
+            dist/RebirthCLI.exe
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Python with Tk
+        run: brew install python-tk@3.13
+      - name: Build macOS app and CLI
+        run: |
+          chmod +x build-macos.sh
+          PYTHON="$(brew --prefix)/bin/python3.13" ./build-macos.sh
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rebirth-1.0.0-macos
+          if-no-files-found: error
+          path: |
+            dist/Rebirth-macOS.zip
+            dist/RebirthCLI-macOS.zip
