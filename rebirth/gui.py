@@ -3303,6 +3303,14 @@ class RebirthApp:
                     parent=self.root,
                 )
         extra = dict(self.files)
+        # A resumed run starts at the first pending step, so an earlier
+        # download step never runs again. Point ctx.extra at files already in
+        # the workspace or Downloads so later steps can find them.
+        for slot in self.slots:
+            if slot.key not in extra:
+                found = slot_path(slot, self.workdir, extra)
+                if found:
+                    extra[slot.key] = found
         if self.device.codename == "checkers" and hasattr(self, "build_var"):
             digits = re.sub(r"\D", "", self.build_var.get())
             if digits:

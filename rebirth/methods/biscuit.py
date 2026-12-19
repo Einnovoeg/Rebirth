@@ -24,6 +24,7 @@ from typing import Dict, List, Optional
 from .. import detect, downloads, drivers, guides, modes, preflight, ui
 from ..catalog import BISCUIT, FirmwareOption
 from ..runner import Context, Step, Stop
+from ..state import serial_token, serials_match
 from . import magisk
 
 FIREBREAK = "https://github.com/bboe/firebreak"
@@ -169,17 +170,25 @@ def gate_admin(ctx: Context) -> Optional[str]:
 
 def _select(ctx: Optional[Context]) -> List[str]:
     """adb target arguments for this run, so another device cannot answer."""
-    if ctx is not None and ctx.serial:
-        return ["-s", ctx.serial]
+    if ctx is not None:
+        serial = serial_token(ctx.serial)
+        if serial:
+            return ["-s", serial]
     return []
 
 
 def _adb_prefix(ctx: Context, adb: Optional[str] = None) -> str:
     """Quoted adb command prefix pinned to this run's serial."""
     tool = adb or _adb()
-    if ctx.serial:
-        return '"%s" -s %s' % (tool, ctx.serial)
+    serial = serial_token(ctx.serial)
+    if serial:
+        return '"%s" -s %s' % (tool, serial)
     return '"%s"' % tool
+
+
+def _adb_args(ctx: Context, *args: str) -> List[str]:
+    """adb command as an argument list, pinned to this run's serial."""
+    return [detect.find_tool("adb") or "adb"] + _select(ctx) + list(args)
 
 
 def _dot_has_setup(ctx: Optional[Context] = None) -> bool:
@@ -309,7 +318,7 @@ def _adb_recovery(adb: str, serial: str = "") -> bool:
     for line in (out or "").splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[1] == "recovery":
-            if not serial or parts[0] == serial:
+            if not serial or serials_match(parts[0], serial):
                 return True
     return False
 
@@ -348,7 +357,7 @@ def gate_unlocked(ctx: Context) -> Optional[str]:
     for line in (out or "").splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[1] == "recovery":
-            if ctx.serial and parts[0] != ctx.serial:
+            if ctx.serial and not serials_match(parts[0], ctx.serial):
                 continue
             ui.ok("TWRP is answering adb, so the Dot is unlocked.")
             return None
@@ -612,23 +621,47 @@ def _push_and_install(ctx: Context, path: str) -> str:
     )
 
 
-def _pmos_backup_command(ctx: Context) -> str:
-    path = ctx.extra.get("pmos_backup")
+def _pmos_file(ctx: Context, key: str, label: str, hints: str) -> str:
+    """Find a postmarketOS file even when earlier download steps are done.
+
+    A resumed run starts at the first pending step, so the download step's
+    prepare code does not run again and ctx.extra is empty. Look in the
+    workspace and Downloads before asking the person to fetch it again.
+    """
+    patterns = {
+        "pmos_backup": "amazon-biscuit-backup.zip",
+        "pmos": "pmos-amazon-biscuit-*.zip",
+        "pmos_stock": "amazon-biscuit-stock-restore.zip",
+    }
+    pattern = patterns[key]
+    path = _locate(
+        ctx,
+        key,
+        pattern,
+        label,
+        "Run '%s' again, or use 'Use local' on that step to pick the file." % hints,
+        required=False,
+    )
     if not path:
         raise Stop(
-            "The backup zip has not been located yet.",
-            "The step before this one finds it; run the plan from there.",
+            "%s is not in the workspace." % label,
+            "Run the step that downloads it again, or choose the file on the "
+            "Ready check.",
         )
+    return path
+
+
+def _pmos_backup_command(ctx: Context) -> str:
+    path = _pmos_file(
+        ctx, "pmos_backup", "The backup zip", "Get the postmarketOS zips and check them"
+    )
     return _push_and_install(ctx, path)
 
 
 def _pmos_install_command(ctx: Context) -> str:
-    path = ctx.extra.get("pmos")
-    if not path:
-        raise Stop(
-            "The postmarketOS zip has not been located yet.",
-            "The 'Get the postmarketOS zips' step finds it; run the plan from there.",
-        )
+    path = _pmos_file(
+        ctx, "pmos", "The postmarketOS zip", "Get the postmarketOS zips and check them"
+    )
     return _push_and_install(ctx, path)
 
 
@@ -679,14 +712,19 @@ def _backup_mark_command(ctx: Context) -> str:
 
 
 def _flash_fireos6(ctx: Context):
-    """Flash Fire OS 6 to both slots, or return None when there is no file."""
+    """Flash Fire OS 6 to both slots."""
     path = ctx.extra.get("fireos")
     if not path or not os.path.isfile(path):
-        raise Stop(
-            "The Fire OS 6 update has not been downloaded yet.",
-            "Run the files step again so Rebirth fetches the newest biscuit "
-            "update from FTVDB.",
-        )
+        path = _locate(
+            ctx, "fireos", FIREOS_PATTERN, "The Fire OS 6 update", "", required=False
+        ) or ""
+    if not path:
+        if ctx.dry_run:
+            raise Stop(
+                "The Fire OS 6 update has not been downloaded yet.",
+                "Run the files step to fetch the newest biscuit update from FTVDB.",
+            )
+        path = ensure_fireos_ota(ctx)
     prefix = _adb_prefix(ctx)
     push = '%s push "%s" /tmp/update.zip' % (prefix, path)
     install = "%s shell twrp install /tmp/update.zip" % prefix
@@ -704,12 +742,17 @@ def _flash_fireos6(ctx: Context):
 
 def _pmos_stock_command(ctx: Context) -> str:
     prefix = _adb_prefix(ctx)
-    folder = ctx.extra.get("pmos_backup_dir")
-    zip_path = ctx.extra.get("pmos_stock")
-    if not folder or not zip_path:
+    folder = ctx.extra.get("pmos_backup_dir") or _backup_dir(ctx)
+    if folder:
+        ctx.extra["pmos_backup_dir"] = folder
+    zip_path = _pmos_file(
+        ctx, "pmos_stock", "The stock-restore zip", "Get the restore zip and Fire OS 6 update"
+    )
+    if not folder:
         raise Stop(
-            "The stock-restore zip or the backup folder has not been located yet.",
-            "The first step of this plan finds both; run the plan from there.",
+            "The biscuit-backup folder from the original install is not here.",
+            "Copy the `biscuit-backup` folder the install pulled off the Dot into "
+            "the workspace, then run this step again.",
         )
     return " && ".join(
         [
@@ -856,7 +899,7 @@ def _fireos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
             risk="None.",
             source=FIREBREAK,
             gate=gate_root,
-            command=lambda ctx: [detect.find_tool("adb") or "adb", "shell", "id", "-u"],
+            command=lambda ctx: _adb_args(ctx, "shell", "id", "-u"),
         ),
     ]
 
@@ -1141,7 +1184,7 @@ def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
             expect="The ring lights; about a minute and a half later a `biscuit-XXXX` network appears.",
             risk="None.",
             source=PMOS_GUIDE,
-            command=lambda ctx: [detect.find_tool("adb") or "adb", "reboot"],
+            command=lambda ctx: _adb_args(ctx, "reboot"),
         ),
         Step(
             id="pmos-setup",
@@ -1337,7 +1380,7 @@ def _postmarketos_stock_steps(option: FirmwareOption, ctx: Context) -> List[Step
             expect="Fire OS boots. Re-run `rebirth unlock biscuit` if you want root back.",
             risk="None.",
             source=PMOS_GUIDE,
-            command=lambda ctx: [detect.find_tool("adb") or "adb", "reboot"],
+            command=lambda ctx: _adb_args(ctx, "reboot"),
         ),
     ]
 
