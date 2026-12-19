@@ -81,6 +81,26 @@ class Cancelled(Stop):
         )
 
 
+_UNSAFE_FILENAME = re.compile(r"[^A-Za-z0-9._+(),-]")
+
+
+def safe_name(value: str, fallback: str = "download.bin") -> str:
+    """Return a plain, shell-safe base name for a downloaded file.
+
+    A file name comes from a URL or a release record, so it is not trusted to
+    be a clean base name. Normal release asset names stay unchanged.
+    """
+    text = str(value or "").split("?", 1)[0].split("#", 1)[0]
+    base = os.path.basename(text.replace("\\", "/").rstrip("/"))
+    cleaned = _UNSAFE_FILENAME.sub("_", base).lstrip("-").strip(".")
+    if not cleaned:
+        return fallback
+    if len(cleaned) > 140:
+        stem, ext = os.path.splitext(cleaned)
+        cleaned = stem[: max(1, 140 - len(ext))] + ext
+    return cleaned
+
+
 @dataclass
 class Source:
     url: str
@@ -673,7 +693,7 @@ def ftvdb_asset(
     source = ftvdb_source(device_id, pattern, label)
     if source is None:
         return None
-    original = os.path.basename(source.url.split("?", 1)[0])
+    original = safe_name(source.url, "update.bin")
     if as_zip and original.lower().endswith(".bin"):
         filename = original[:-4] + ".zip"
     else:

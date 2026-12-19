@@ -27,6 +27,7 @@ from typing import List, Optional, Tuple
 from .. import detect, downloads, ui
 from ..catalog import Device
 from ..runner import Context, Step, Stop
+from ..state import serial_token
 
 FTVDB_PAGE = "https://ftvdb.com/firetablet/firmware/com.amazon.onyx.android.os/"
 FTVDB_DEVICE = "com.amazon.onyx.android.os"
@@ -117,8 +118,9 @@ def update_button_xy(xml_text: str) -> Optional[Tuple[int, int]]:
 def _adb_command(ctx: Context, *args: str) -> List[str]:
     adb = detect.find_tool("adb") or "adb"
     command = [adb]
-    if ctx.serial:
-        command.extend(["-s", ctx.serial])
+    serial = serial_token(ctx.serial)
+    if serial:
+        command.extend(["-s", serial])
     command.extend(args)
     return command
 

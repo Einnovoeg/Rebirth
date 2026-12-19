@@ -21,6 +21,8 @@ from typing import List, Optional
 
 from .. import detect, downloads, ui
 from ..runner import Context, Step, Stop
+from ..shellquote import quote
+from ..state import serial_token
 
 MAGISK_PATTERN = "Magisk-v31.1.apk"
 MAGISK_PAGE = "https://github.com/topjohnwu/Magisk/releases/tag/v31.1"
@@ -46,7 +48,8 @@ def _adb() -> str:
 
 
 def _serial_args(ctx: Context) -> List[str]:
-    return ["-s", ctx.serial] if ctx.serial else []
+    serial = serial_token(ctx.serial)
+    return ["-s", serial] if serial else []
 
 
 def _adb_command(ctx: Context, *args: str) -> List[str]:
@@ -235,10 +238,10 @@ def install_command(ctx: Context) -> str:
     """Push the APK as a flashable ZIP to TWRP and install it."""
     apk = ctx.extra.get("magisk") or find_magisk(ctx)
     args = [_adb()] + _serial_args(ctx)
-    prefix = " ".join('"%s"' % part for part in args)
+    prefix = " ".join(quote(part) for part in args)
     return " && ".join(
         [
-            '%s push "%s" /tmp/magisk.zip' % (prefix, apk),
+            "%s push %s /tmp/magisk.zip" % (prefix, quote(apk)),
             "%s shell twrp install /tmp/magisk.zip" % prefix,
         ]
     )

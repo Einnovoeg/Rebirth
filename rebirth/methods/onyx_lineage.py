@@ -31,6 +31,7 @@ from typing import List, Optional
 from .. import detect, downloads, drivers, magisk_boot, ui
 from ..catalog import Device
 from ..runner import Context, Step, Stop
+from ..shellquote import quote
 from ..state import serial_token, serials_match
 from . import magisk
 
@@ -104,7 +105,7 @@ def _fetch_github(
             "connection, then run this step again. Rebirth downloads the file "
             "itself.",
         )
-    name = filename or os.path.basename(source.url.split("?", 1)[0])
+    name = downloads.safe_name(filename or source.url, "download.bin")
     asset = downloads.Asset(
         filename=name,
         label=label,
@@ -171,11 +172,11 @@ def ensure_root_files(ctx: Context) -> None:
 # --------------------------------------------------------------------------- adb
 def _tool_prefix(ctx: Context, name: str) -> str:
     """Quoted tool path plus `-s <serial>` when the serial is safe to use."""
-    tool = detect.find_tool(name) or name
+    tool = quote(detect.find_tool(name) or name)
     serial = serial_token(ctx.serial)
     if serial:
-        return '"%s" -s %s' % (tool, serial)
-    return '"%s"' % tool
+        return "%s -s %s" % (tool, serial)
+    return tool
 
 
 def _adb_command(ctx: Context, *args: str) -> List[str]:
@@ -461,7 +462,7 @@ def _sideload_command(ctx: Context, key: str) -> str:
         path = _find_rom(
             ctx, "gapps", GAPPS_PATTERN, "MindTheGapps 17 arm64", LINEAGE_THREAD
         )
-    return '%s sideload "%s"' % (_tool_prefix(ctx, "adb"), path)
+    return "%s sideload %s" % (_tool_prefix(ctx, "adb"), quote(path))
 
 
 def prepare_magisk_boot(ctx: Context) -> None:
@@ -517,13 +518,13 @@ def _flash_boot_command(ctx: Context) -> str:
             "and the Magisk APK.",
         )
     prefix = _fastboot_prefix(ctx)
-    return '%s flash boot "%s" && %s reboot' % (prefix, boot, prefix)
+    return "%s flash boot %s && %s reboot" % (prefix, quote(boot), prefix)
 
 
 def _install_magisk_app_command(ctx: Context) -> str:
     """Install or update the Magisk app on the booted tablet over adb."""
     apk = magisk.find_magisk(ctx)
-    return '%s install -r "%s"' % (_tool_prefix(ctx, "adb"), apk)
+    return "%s install -r %s" % (_tool_prefix(ctx, "adb"), quote(apk))
 
 
 def _flash_recovery_command(ctx: Context) -> str:
@@ -533,9 +534,9 @@ def _flash_recovery_command(ctx: Context) -> str:
         recovery = _find_rom(
             ctx, "recovery", RECOVERY_PATTERN, "recovery.img", LINEAGE_THREAD
         )
-    return '%s flash recovery "%s" && %s reboot recovery' % (
+    return "%s flash recovery %s && %s reboot recovery" % (
         prefix,
-        recovery,
+        quote(recovery),
         prefix,
     )
 

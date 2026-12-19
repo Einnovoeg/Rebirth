@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 from .. import downloads, ui
 from ..runner import Context, Stop
+from ..shellquote import device_name, quote
 
 MAX_UNPACKED = 512 * 1024 * 1024
 
@@ -177,10 +178,11 @@ def script_command(folder: str, names: Tuple[str, ...]) -> str:
             "ZIP is checked and extracted clean.",
         )
     directory = os.path.dirname(script)
+    name = device_name(script, "script")
     if os.name == "nt":
-        return 'cd /d "%s" && %s' % (directory, os.path.basename(script))
+        return 'cd /d %s && %s' % (quote(directory), name)
     try:
         os.chmod(script, 0o755)
     except OSError:
         pass
-    return 'cd "%s" && ./%s' % (directory, os.path.basename(script))
+    return 'cd %s && ./%s' % (quote(directory), name)

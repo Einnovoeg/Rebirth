@@ -45,6 +45,7 @@ from typing import List, Optional, Tuple
 from .. import downloads, ui
 from ..catalog import Device, FirmwareOption
 from ..runner import Context, Step, Stop
+from ..shellquote import quote
 
 WIZARD = "https://kindlemodding.org/jailbreak-wizard.html"
 OVERVIEW = "https://kindlemodding.org/jailbreaking/"
@@ -1735,13 +1736,13 @@ def _shadow_command(ctx: Context) -> str:
     if os.name == "nt":
         # The Windows executable requests Administrator rights itself; Windows
         # shows the UAC prompt. cmd /d keeps AutoRun out of the command.
-        return 'cd /d "%s" && "%s"' % (folder, name)
+        return "cd /d %s && %s" % (quote(folder), quote(name))
     try:
         os.chmod(tool, 0o755)
     except OSError:
         pass
     # Linux and macOS need root for USB access, so run the tool under sudo.
-    return 'cd "%s" && sudo "./%s"' % (folder, name)
+    return "cd %s && sudo %s" % (quote(folder), quote("./" + name))
 
 
 def _shadow_steps(jb: Jailbreak, firmware: str) -> List[Step]:

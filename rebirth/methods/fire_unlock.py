@@ -28,6 +28,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 from .. import detect, drivers, ui
 from ..catalog import Device, FirmwareOption
 from ..runner import Context, Step, Stop
+from ..shellquote import quote
+from ..state import serial_token
 from . import magisk
 from .fireos import OTA_TABLET
 from .packages import Package, find_file, prepare_package, script_command
@@ -101,7 +103,7 @@ def _serial(ctx: Context, states: Tuple[str, ...] = ADB_STATES) -> str:
 
 
 def _serial_args(ctx: Context, states: Tuple[str, ...] = ADB_STATES) -> List[str]:
-    serial = _serial(ctx, states)
+    serial = serial_token(_serial(ctx, states))
     return ["-s", serial] if serial else []
 
 
@@ -870,7 +872,7 @@ def _prepare_temp(ctx: Context) -> str:
 
 def _quote(value: str) -> str:
     """Quote a path or value for the command shell the runner uses."""
-    return '"%s"' % value.replace('"', '\\"')
+    return quote(value)
 
 
 def _onyx_temp_command(ctx: Context) -> str:
@@ -919,7 +921,7 @@ def _maverick_temp_command(ctx: Context) -> str:
             "does the download and the exploit itself.",
         )
     adb = detect.find_tool("adb") or "adb"
-    serial = _serial(ctx)
+    serial = serial_token(_serial(ctx))
     directory = os.path.dirname(script)
     name = os.path.basename(script)
     if os.name == "nt":

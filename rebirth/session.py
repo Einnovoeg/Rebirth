@@ -749,7 +749,7 @@ def _source_asset(
 ) -> downloads.Asset:
     """Build one download Asset from an already resolved source."""
     return downloads.Asset(
-        filename=filename or os.path.basename(source.url.split("?", 1)[0]),
+        filename=filename or downloads.safe_name(source.url, "download.bin"),
         label=label,
         sources=[source],
         magic=magic,

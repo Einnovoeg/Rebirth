@@ -25,6 +25,8 @@ from typing import Dict, List, Optional, Tuple
 from .. import detect, downloads, ui
 from ..catalog import Device, FirmwareOption
 from ..runner import Context, Step, Stop
+from ..shellquote import device_name, quote
+from ..state import serial_token
 from . import wsl_bootrom
 from .packages import Package, find_file, prepare_package, script_command
 
@@ -60,7 +62,7 @@ def _serial(ctx: Context, states: Tuple[str, ...] = ADB_STATES) -> str:
 
 
 def _serial_args(ctx: Context, states: Tuple[str, ...] = ADB_STATES) -> List[str]:
-    serial = _serial(ctx, states)
+    serial = serial_token(_serial(ctx, states))
     return ["-s", serial] if serial else []
 
 
@@ -1116,8 +1118,8 @@ def _prepare_rom(ctx: Context) -> str:
     if profile.rom_url:
         # A fixed file (Google Drive or project page) has a stable URL and name.
         source = downloads.Source(profile.rom_url, "Project download")
-        filename = profile.rom_filename or (
-            os.path.basename(profile.rom_url.split("?", 1)[0]) or "rom.zip"
+        filename = profile.rom_filename or downloads.safe_name(
+            profile.rom_url, "rom.zip"
         )
     else:
         source = downloads.github_source(
@@ -1131,7 +1133,7 @@ def _prepare_rom(ctx: Context) -> str:
                 "Could not find the ROM release for %s." % profile.name,
                 "Check the internet connection, then run this step again.",
             )
-        filename = os.path.basename(source.url.split("?", 1)[0]) or "rom.zip"
+        filename = downloads.safe_name(source.url, "rom.zip")
     destination = ctx.path(filename)
     downloads.download(
         downloads.Asset(filename=filename, label=label, sources=[source]),
@@ -1154,7 +1156,7 @@ def _prepare_rom(ctx: Context) -> str:
                 "Could not find %s for %s." % (profile.rom_pre_label, profile.name),
                 "Check the internet connection, then run this step again.",
             )
-        pre_name = os.path.basename(pre_source.url.split("?", 1)[0]) or "prerequisite.zip"
+        pre_name = downloads.safe_name(pre_source.url, "prerequisite.zip")
         pre_destination = ctx.path(pre_name)
         downloads.download(
             downloads.Asset(
@@ -1178,14 +1180,18 @@ def _rom_twrp_command(ctx: Context) -> str:
     if pre and not os.path.isfile(pre):
         raise Stop("The prerequisite ZIP is missing.", "Run this step again.")
     adb = _adb()
-    serial = _serial(ctx, ("recovery",))
-    prefix = '"%s"' % adb + ((" -s " + serial) if serial else "")
+    serial = serial_token(_serial(ctx, ("recovery",)))
+    prefix = quote(adb) + ((" -s " + serial) if serial else "")
     paths = [item for item in (pre, path) if item]
+    names = [(item, device_name(item)) for item in paths]
     # Push every file first, then install the prerequisite (if any) and ROM.
-    pushes = ['%s push "%s" /sdcard/' % (prefix, item) for item in paths]
+    pushes = [
+        '%s push %s /sdcard/%s' % (prefix, quote(item), name)
+        for item, name in names
+    ]
     installs = [
-        '%s shell twrp install "/sdcard/%s"' % (prefix, os.path.basename(item))
-        for item in paths
+        '%s shell twrp install %s' % (prefix, quote("/sdcard/" + name))
+        for _item, name in names
     ]
     return " && ".join(pushes + installs)
 

@@ -28,6 +28,7 @@ from typing import List, Optional
 from .. import detect, downloads, drivers, guides, modes, restorepoint, ui
 from ..catalog import CHECKERS, FirmwareOption, firmware_verdict
 from ..runner import Context, Step, Stop
+from ..shellquote import device_name, quote
 from . import magisk
 
 AMONET_ZIP = "amonet-checkers-v2.0.2.zip"
@@ -264,7 +265,7 @@ def _fetch_github(
             "itself.",
         )
     asset = downloads.Asset(
-        filename=os.path.basename(source.url),
+        filename=downloads.safe_name(source.url, "download.zip"),
         label=label,
         sources=[source],
     )
@@ -1219,40 +1220,45 @@ def _fastbrick_command(ctx: Context):
     root = _amonet_root(ctx)
     script = os.path.join(root, "fastbrick.bat" if os.name == "nt" else "fastbrick.sh")
     if os.name == "nt":
-        return 'cd /d "%s" && fastbrick.bat' % root
+        return "cd /d %s && fastbrick.bat" % quote(root)
     # Run through sh: a ZIP unpacked by Python may not keep the execute bit.
-    return 'cd "%s" && sudo sh ./fastbrick.sh' % root
+    return "cd %s && sudo sh ./fastbrick.sh" % quote(root)
 
 
 def _push_command(ctx: Context):
     adb = detect.find_tool("adb") or "adb"
     rom = _find_rom(ctx, "rom", "lineage-*-checkers*.zip", "The LineageOS ZIP", LINEAGE_THREAD)
     gapps = _find_rom(ctx, "gapps", "MindTheGapps-11*.zip", "MindTheGapps", LINEAGE_THREAD)
-    return '&& '.join('"%s" push "%s" /sdcard/' % (adb, path) for path in (rom, gapps))
+    return " && ".join(
+        "%s push %s /sdcard/%s" % (quote(adb), quote(path), device_name(path))
+        for path in (rom, gapps)
+    )
 
 
 def _twrp_wipe_commands():
-    adb = detect.find_tool("adb") or "adb"
+    adb = quote(detect.find_tool("adb") or "adb")
     return [
-        '"%s" shell twrp wipe data' % adb,
-        '"%s" shell twrp wipe cache' % adb,
+        "%s shell twrp wipe data" % adb,
+        "%s shell twrp wipe cache" % adb,
     ]
 
 
 def _twrp_install_command(ctx: Context, key: str):
-    adb = detect.find_tool("adb") or "adb"
+    adb = quote(detect.find_tool("adb") or "adb")
     if key == "rom":
         path = _find_rom(ctx, "rom", "lineage-*-checkers*.zip", "The LineageOS ZIP", LINEAGE_THREAD)
     elif key == "gapps":
         path = _find_rom(ctx, "gapps", "MindTheGapps-11*.zip", "MindTheGapps", LINEAGE_THREAD)
     else:
         path = _find_rom(ctx, "stock", "update-kindle-checkers-*.zip", "The stock OTA", XDA_THREAD)
+        name = device_name(path)
         # The stock restore has no separate push step. Push first so TWRP sees
         # the OTA in /sdcard before it runs twrp install.
-        return '&& '.join(
+        return " && ".join(
             [
-                '"%s" push "%s" /sdcard/' % (adb, path),
-                '"%s" shell twrp install "/sdcard/%s"' % (adb, os.path.basename(path)),
+                "%s push %s /sdcard/%s" % (adb, quote(path), name),
+                "%s shell twrp install %s" % (adb, quote("/sdcard/" + name)),
             ]
         )
-    return '"%s" shell twrp install "/sdcard/%s"' % (adb, os.path.basename(path))
+    name = device_name(path)
+    return "%s shell twrp install %s" % (adb, quote("/sdcard/" + name))

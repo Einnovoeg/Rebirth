@@ -36,6 +36,7 @@ from typing import List, Optional
 from .. import detect, downloads, drivers, guides, modes, ui
 from ..catalog import FirmwareOption, firmware_verdict
 from ..runner import Context, Step, Stop
+from ..shellquote import device_name, quote
 from . import magisk
 
 LINEAGE_PAGE = "https://github.com/amazon-oss/releases/releases"
@@ -300,7 +301,7 @@ def _fetch_github(
             "connection, then run this step again.",
         )
     asset = downloads.Asset(
-        filename=os.path.basename(source.url),
+        filename=downloads.safe_name(source.url, "download.zip"),
         label=label,
         sources=[source],
     )
@@ -1029,14 +1030,14 @@ def _fastbrick_command(ctx: Context):
         if not os.path.isfile(os.path.join(root, name)):
             continue
         if name.endswith(".bat"):
-            return 'cd /d "%s" && fastbrick.bat' % root
+            return "cd /d %s && fastbrick.bat" % quote(root)
         if name.endswith(".ps1"):
             return (
-                'cd /d "%s" && powershell.exe -NoProfile -ExecutionPolicy Bypass '
-                "-File fastbrick.ps1" % root
+                "cd /d %s && powershell.exe -NoProfile -ExecutionPolicy Bypass "
+                "-File fastbrick.ps1" % quote(root)
             )
         # Run through sh: a ZIP unpacked by Python may not keep the execute bit.
-        return 'cd "%s" && sudo sh ./fastbrick.sh' % root
+        return "cd %s && sudo sh ./fastbrick.sh" % quote(root)
     raise Stop(
         "The amonet package has no fastbrick script.",
         "Re-run the 'Get the amonet package' step after deleting %s." % ctx.path("amonet"),
@@ -1064,27 +1065,32 @@ def _push_command(ctx: Context):
     adb = detect.find_tool("adb") or "adb"
     rom = _find_rom_for(ctx, "rom")
     gapps = _find_rom_for(ctx, "gapps")
-    return "&& ".join('"%s" push "%s" /sdcard/' % (adb, path) for path in (rom, gapps))
+    return " && ".join(
+        "%s push %s /sdcard/%s" % (quote(adb), quote(path), device_name(path))
+        for path in (rom, gapps)
+    )
 
 
 def _twrp_wipe_commands():
-    adb = detect.find_tool("adb") or "adb"
+    adb = quote(detect.find_tool("adb") or "adb")
     return [
-        '"%s" shell twrp wipe data' % adb,
-        '"%s" shell twrp wipe cache' % adb,
+        "%s shell twrp wipe data" % adb,
+        "%s shell twrp wipe cache" % adb,
     ]
 
 
 def _twrp_install_command(ctx: Context, key: str):
-    adb = detect.find_tool("adb") or "adb"
+    adb = quote(detect.find_tool("adb") or "adb")
     path = _find_rom_for(ctx, key)
     if key == "stock":
+        name = device_name(path)
         # Stock restore has no separate push step. Push the OTA to /sdcard
         # before telling TWRP to install it.
-        return '&& '.join(
+        return " && ".join(
             [
-                '"%s" push "%s" /sdcard/' % (adb, path),
-                '"%s" shell twrp install "/sdcard/%s"' % (adb, os.path.basename(path)),
+                "%s push %s /sdcard/%s" % (adb, quote(path), name),
+                "%s shell twrp install %s" % (adb, quote("/sdcard/" + name)),
             ]
         )
-    return '"%s" shell twrp install "/sdcard/%s"' % (adb, os.path.basename(path))
+    name = device_name(path)
+    return "%s shell twrp install %s" % (adb, quote("/sdcard/" + name))

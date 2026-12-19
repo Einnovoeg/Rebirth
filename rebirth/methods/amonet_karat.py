@@ -29,6 +29,7 @@ from typing import Dict, List, Optional, Set, Tuple
 from .. import detect, downloads, karatbackup, ui
 from ..catalog import Device, FirmwareOption
 from ..runner import Context, Step, Stop
+from ..state import serial_token
 from .fireos import OTA_TV
 from .packages import (
     MAX_UNPACKED as MAX_UNPACKED_LIMIT,
@@ -115,7 +116,7 @@ def _serial(ctx: Context, states: Tuple[str, ...] = ADB_STATES) -> str:
 
 
 def _serial_args(ctx: Context, states: Tuple[str, ...] = ADB_STATES) -> List[str]:
-    serial = _serial(ctx, states)
+    serial = serial_token(_serial(ctx, states))
     return ["-s", serial] if serial else []
 
 

@@ -37,6 +37,8 @@ from .. import detect, downloads, drivers, guides, ui
 from ..catalog import FirmwareOption, firmware_verdict
 from ..magisk_boot import patch_boot_image
 from ..runner import Context, Step, Stop
+from ..shellquote import quote
+from ..state import serial_token
 from . import magisk
 
 UNLOCK_PAGE = (
@@ -333,12 +335,12 @@ def _ghostlock_command(ctx: Context) -> str:
         script = os.path.join(root, name)
         if os.path.isfile(script):
             if os.name == "nt":
-                return 'cd /d "%s" && %s' % (root, name)
+                return "cd /d %s && %s" % (quote(root), name)
             try:
                 os.chmod(script, 0o755)
             except OSError:
                 pass
-            return 'cd "%s" && ./%s' % (root, name)
+            return "cd %s && ./%s" % (quote(root), name)
     raise Stop(
         "The GhostLock package does not contain %s." % " or ".join(names),
         "Delete the extracted folder and run the GhostLock step again.",
@@ -412,7 +414,7 @@ def _fetch_github(
             "itself.",
         )
     asset = downloads.Asset(
-        filename=os.path.basename(source.url),
+        filename=downloads.safe_name(source.url, "download.bin"),
         label=label,
         sources=[source],
         magic=magic,
@@ -761,15 +763,17 @@ def _flash_boot_command(ctx: Context) -> str:
             "Run this step again so Rebirth builds it from the LineageOS ZIP "
             "and the Magisk APK.",
         )
-    return '"%s" flash boot "%s" && "%s" reboot' % (tool, boot, tool)
+    tool = quote(tool)
+    return "%s flash boot %s && %s reboot" % (tool, quote(boot), tool)
 
 
 # --------------------------------------------------------------------------- checks
 def _adb_command(ctx: Context, *args: str) -> List[str]:
     adb = detect.find_tool("adb") or "adb"
     command = [adb]
-    if ctx.serial:
-        command.extend(["-s", ctx.serial])
+    serial = serial_token(ctx.serial)
+    if serial:
+        command.extend(["-s", serial])
     command.extend(args)
     return command
 
@@ -1313,22 +1317,25 @@ def gate_firmware(ctx: Context) -> Optional[str]:
 def _unlock_command(ctx: Context):
     root = _amonet_root(ctx)
     if os.name == "nt":
-        return 'cd /d "%s" && unlock.bat' % root
-    return 'cd "%s" && sudo ./unlock.sh' % root
+        return "cd /d %s && unlock.bat" % quote(root)
+    return "cd %s && sudo ./unlock.sh" % quote(root)
+
+
+def _magisk_prefix(ctx: Context) -> str:
+    adb = quote(detect.find_tool("adb") or "adb")
+    serial = serial_token(ctx.serial)
+    if serial:
+        return "%s -s %s" % (adb, serial)
+    return adb
 
 
 def _install_magisk_app_command(ctx: Context) -> str:
     """Install or update the Magisk app on the booted tablet over adb."""
-    adb = detect.find_tool("adb") or "adb"
     apk = _find_magisk(ctx)
-    prefix = '"%s"' % adb
-    if ctx.serial:
-        prefix += " -s %s" % ctx.serial
-    return '%s install -r "%s"' % (prefix, apk)
+    return "%s install -r %s" % (_magisk_prefix(ctx), quote(apk))
 
 
 def _sideload_command(ctx: Context, key: str):
-    adb = detect.find_tool("adb") or "adb"
     if key == "rom":
         path = _find_rom(
             ctx, "rom", ROM_PATTERN, "The LineageOS ZIP", LINEAGE_THREAD
@@ -1339,22 +1346,19 @@ def _sideload_command(ctx: Context, key: str):
         )
     # Pin the tablet serial when the journal knows it, so a second adb device
     # (an Echo, say) can never receive the package instead.
-    prefix = '"%s"' % adb
-    if ctx.serial:
-        prefix += " -s %s" % ctx.serial
-    return '%s sideload "%s"' % (prefix, path)
+    return "%s sideload %s" % (_magisk_prefix(ctx), quote(path))
 
 
 def _flash_recovery_command(ctx: Context):
-    tool = _fastboot_tool()
+    tool = quote(_fastboot_tool())
     recovery = ctx.extra.get("recovery_flash")
     if not recovery or not os.path.isfile(recovery):
         recovery = _find_rom(
             ctx, "recovery", RECOVERY_PATTERN, "recovery.img", LINEAGE_THREAD
         )
-    return '"%s" flash recovery "%s" && "%s" reboot recovery' % (
+    return "%s flash recovery %s && %s reboot recovery" % (
         tool,
-        recovery,
+        quote(recovery),
         tool,
     )
 

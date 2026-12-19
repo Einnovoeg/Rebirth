@@ -25,6 +25,7 @@ from typing import Dict, List, Optional
 from .. import detect, downloads, drivers, guides, modes, preflight, ui
 from ..catalog import BISCUIT, FirmwareOption
 from ..runner import Context, Step, Stop
+from ..shellquote import device_name, quote
 from ..state import serial_token, serials_match
 from . import magisk
 
@@ -194,11 +195,11 @@ def _select(ctx: Optional[Context]) -> List[str]:
 
 def _adb_prefix(ctx: Context, adb: Optional[str] = None) -> str:
     """Quoted adb command prefix pinned to this run's serial."""
-    tool = adb or _adb()
+    tool = quote(adb or _adb())
     serial = serial_token(ctx.serial)
     if serial:
-        return '"%s" -s %s' % (tool, serial)
-    return '"%s"' % tool
+        return "%s -s %s" % (tool, serial)
+    return tool
 
 
 def _adb_args(ctx: Context, *args: str) -> List[str]:
@@ -409,7 +410,7 @@ def _probe_pmos_base(ctx: Context) -> Optional[str]:
     adb = detect.find_tool("adb")
     if not adb:
         return None
-    select = ["-s", ctx.serial] if ctx.serial else []
+    select = _select(ctx)
     _code, out, _ = detect.run(
         [adb] + select + ["shell", "getprop", "ro.build.version.name"], timeout=10
     )
@@ -546,7 +547,7 @@ def _fetch(
             "reads the release at %s itself." % PMOS_RELEASES,
         )
     asset = downloads.Asset(
-        filename=os.path.basename(source.url),
+        filename=downloads.safe_name(source.url, "download.zip"),
         label=label,
         sources=[source],
     )
@@ -627,10 +628,10 @@ def _adb() -> str:
 
 def _push_and_install(ctx: Context, path: str) -> str:
     prefix = _adb_prefix(ctx)
-    name = os.path.basename(path)
+    name = device_name(path)
     return " && ".join(
         [
-            '%s push "%s" /tmp/' % (prefix, path),
+            "%s push %s /tmp/%s" % (prefix, quote(path), name),
             "%s shell twrp install /tmp/%s" % (prefix, name),
         ]
     )
@@ -683,7 +684,7 @@ def _pmos_install_command(ctx: Context) -> str:
 def _backup_pull_command(ctx: Context) -> str:
     prefix = _adb_prefix(ctx)
     destination = ctx.path("biscuit-backup")
-    return '%s pull /sdcard/biscuit-backup "%s"' % (prefix, destination)
+    return "%s pull /sdcard/biscuit-backup %s" % (prefix, quote(destination))
 
 
 def _backup_remote_dirs(ctx: Context) -> List[str]:
@@ -706,6 +707,10 @@ def _backup_remote_dirs(ctx: Context) -> List[str]:
             continue
         if "/" in name or "\\" in name or name.startswith("ls:"):
             continue
+        # The name comes from the device and goes into a shell command, so
+        # only names that are already plain words are accepted.
+        if device_name(name, "") != name:
+            continue
         names.append(name)
     return names
 
@@ -721,7 +726,8 @@ def _backup_mark_command(ctx: Context) -> str:
         )
     prefix = _adb_prefix(ctx)
     return " && ".join(
-        '%s shell touch "/sdcard/biscuit-backup/%s/COPIED"' % (prefix, name)
+        "%s shell touch %s"
+        % (prefix, quote("/sdcard/biscuit-backup/%s/COPIED" % name))
         for name in names
     )
 
@@ -741,7 +747,7 @@ def _flash_fireos6(ctx: Context):
             )
         path = ensure_fireos_ota(ctx)
     prefix = _adb_prefix(ctx)
-    push = '%s push "%s" /tmp/update.zip' % (prefix, path)
+    push = "%s push %s /tmp/update.zip" % (prefix, quote(path))
     install = "%s shell twrp install /tmp/update.zip" % prefix
     return " && ".join(
         [
@@ -769,11 +775,12 @@ def _pmos_stock_command(ctx: Context) -> str:
             "Copy the `biscuit-backup` folder the install pulled off the Dot into "
             "the workspace, then run this step again.",
         )
+    name = device_name(zip_path)
     return " && ".join(
         [
-            '%s push "%s" /tmp/biscuit-backup/' % (prefix, folder),
-            '%s push "%s" /tmp/' % (prefix, zip_path),
-            "%s shell twrp install /tmp/%s" % (prefix, os.path.basename(zip_path)),
+            "%s push %s /tmp/biscuit-backup/" % (prefix, quote(folder)),
+            "%s push %s /tmp/%s" % (prefix, quote(zip_path), name),
+            "%s shell twrp install /tmp/%s" % (prefix, name),
         ]
     )
 
