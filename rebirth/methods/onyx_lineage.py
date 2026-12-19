@@ -31,6 +31,7 @@ from typing import List, Optional
 from .. import detect, downloads, drivers, magisk_boot, ui
 from ..catalog import Device
 from ..runner import Context, Step, Stop
+from ..state import serial_token, serials_match
 from . import magisk
 
 LINEAGE_THREAD = (
@@ -168,11 +169,21 @@ def ensure_root_files(ctx: Context) -> None:
 
 
 # --------------------------------------------------------------------------- adb
+def _tool_prefix(ctx: Context, name: str) -> str:
+    """Quoted tool path plus `-s <serial>` when the serial is safe to use."""
+    tool = detect.find_tool(name) or name
+    serial = serial_token(ctx.serial)
+    if serial:
+        return '"%s" -s %s' % (tool, serial)
+    return '"%s"' % tool
+
+
 def _adb_command(ctx: Context, *args: str) -> List[str]:
     adb = detect.find_tool("adb") or "adb"
     command = [adb]
-    if ctx.serial:
-        command.extend(["-s", ctx.serial])
+    serial = serial_token(ctx.serial)
+    if serial:
+        command.extend(["-s", serial])
     command.extend(args)
     return command
 
@@ -213,6 +224,8 @@ def _adb_ready(ctx: Context) -> Optional[str]:
             "or run `rebirth doctor drivers --install`, then run this step again."
         )
     entries = _adb_entries()
+    if ctx.serial:
+        entries = [row for row in entries if serials_match(row[0], ctx.serial)]
     states = {state for _serial, state in entries}
     if "unauthorized" in states:
         return (
@@ -231,7 +244,7 @@ def _adb_ready(ctx: Context) -> Optional[str]:
         if state in ("device", "recovery")
     ]
     if ctx.serial:
-        usable = [serial for serial in usable if serial == ctx.serial]
+        usable = [serial for serial in usable if serials_match(serial, ctx.serial)]
     if not usable:
         return (
             "adb cannot see the tablet.\n"
@@ -260,12 +273,8 @@ def _lineage_adb_ready(ctx: Context) -> Optional[str]:
         )
     entries = _adb_entries()
     if ctx.serial:
-        ready = any(
-            serial == ctx.serial and state == "device" for serial, state in entries
-        )
-        if ready:
-            return None
-    elif any(state == "device" for _serial, state in entries):
+        entries = [row for row in entries if serials_match(row[0], ctx.serial)]
+    if any(state == "device" for _serial, state in entries):
         return None
     states = {state for _serial, state in entries}
     if "unauthorized" in states:
@@ -300,6 +309,8 @@ def _sideload_ready(ctx: Context) -> Optional[str]:
             "or run `rebirth doctor drivers --install`, then run this step again."
         )
     entries = _adb_entries()
+    if ctx.serial:
+        entries = [row for row in entries if serials_match(row[0], ctx.serial)]
     states = {state for _serial, state in entries}
     if "sideload" in states:
         return None
@@ -330,7 +341,7 @@ def _sideload_ready(ctx: Context) -> Optional[str]:
     )
 
 
-def _adb_running_note() -> str:
+def _adb_running_note(ctx: Optional[Context] = None) -> str:
     """Say which OS adb sees, so the root target never asks for Fire OS."""
     adb = detect.find_tool("adb")
     if not adb:
@@ -338,11 +349,14 @@ def _adb_running_note() -> str:
     code, out, _err = detect.run([adb, "devices"], timeout=8)
     if code != 0:
         return ""
+    wanted = ctx.serial if ctx is not None else ""
     for line in (out or "").splitlines():
         parts = line.split()
         if len(parts) < 2 or parts[1] != "device":
             continue
         serial = parts[0]
+        if wanted and not serials_match(serial, wanted):
+            continue
         _code, name, _err = detect.run(
             [adb, "-s", serial, "shell", "getprop", "ro.build.version.name"],
             timeout=8,
@@ -380,10 +394,32 @@ def _fastboot_present(ctx: Context) -> Optional[str]:
     driver_since: Optional[float] = None
     while True:
         _code, out, _err = detect.run([tool, "devices"], timeout=8)
+        rows = []
         for line in (out or "").splitlines():
-            if line.split()[-1:] == ["fastboot"]:
+            parts = line.split()
+            if len(parts) >= 2 and parts[1] == "fastboot":
+                rows.append(parts[0])
+        if ctx.serial:
+            if any(serials_match(serial, ctx.serial) for serial in rows):
                 ctx.extra["fastboot"] = tool
                 return None
+            if rows:
+                return (
+                    "fastboot sees %s, not this run's tablet (serial %s).\n"
+                    "Unplug the other device and reconnect the onyx tablet, then "
+                    "run this step again." % (", ".join(rows), ctx.serial)
+                )
+        elif len(rows) == 1:
+            # Pin the rest of this run to the one tablet that is in fastboot.
+            ctx.serial = serial_token(rows[0])
+            ctx.extra["fastboot"] = tool
+            return None
+        elif len(rows) > 1:
+            return (
+                "fastboot sees more than one device: %s.\n"
+                "Unplug all but the onyx tablet, then run this step again."
+                % ", ".join(rows)
+            )
         state = drivers.fastboot_interface_status()
         if state:
             if driver_state is None:
@@ -411,13 +447,12 @@ def _fastboot_present(ctx: Context) -> Optional[str]:
         "cable. If the tablet shows the hacked fastboot screen, run "
         "`rebirth doctor drivers --install` to install the WinUSB fastboot "
         "driver, then run this step again."
-        % (_adb_running_note(), FASTBOOT_WAIT_SECONDS)
+        % (_adb_running_note(ctx), FASTBOOT_WAIT_SECONDS)
     )
 
 
 # --------------------------------------------------------------------------- commands
 def _sideload_command(ctx: Context, key: str) -> str:
-    adb = detect.find_tool("adb") or "adb"
     if key == "rom":
         path = _find_rom(
             ctx, "rom", ROM_PATTERN, "The LineageOS ZIP", LINEAGE_THREAD
@@ -426,10 +461,7 @@ def _sideload_command(ctx: Context, key: str) -> str:
         path = _find_rom(
             ctx, "gapps", GAPPS_PATTERN, "MindTheGapps 17 arm64", LINEAGE_THREAD
         )
-    prefix = '"%s"' % adb
-    if ctx.serial:
-        prefix += " -s %s" % ctx.serial
-    return '%s sideload "%s"' % (prefix, path)
+    return '%s sideload "%s"' % (_tool_prefix(ctx, "adb"), path)
 
 
 def prepare_magisk_boot(ctx: Context) -> None:
@@ -472,11 +504,7 @@ def prepare_magisk_boot(ctx: Context) -> None:
 
 def _fastboot_prefix(ctx: Context) -> str:
     """fastboot command prefix pinned to this run's serial."""
-    tool = detect.find_tool("fastboot") or "fastboot"
-    prefix = '"%s"' % tool
-    if ctx.serial:
-        prefix += " -s %s" % ctx.serial
-    return prefix
+    return _tool_prefix(ctx, "fastboot")
 
 
 def _flash_boot_command(ctx: Context) -> str:
@@ -494,12 +522,8 @@ def _flash_boot_command(ctx: Context) -> str:
 
 def _install_magisk_app_command(ctx: Context) -> str:
     """Install or update the Magisk app on the booted tablet over adb."""
-    adb = detect.find_tool("adb") or "adb"
     apk = magisk.find_magisk(ctx)
-    prefix = '"%s"' % adb
-    if ctx.serial:
-        prefix += " -s %s" % ctx.serial
-    return '%s install -r "%s"' % (prefix, apk)
+    return '%s install -r "%s"' % (_tool_prefix(ctx, "adb"), apk)
 
 
 def _flash_recovery_command(ctx: Context) -> str:

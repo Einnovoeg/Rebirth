@@ -70,6 +70,30 @@ def clean_serial(value: Optional[str]) -> str:
     return text
 
 
+def serial_token(value: Optional[str]) -> str:
+    """Return a serial only when it is safe to paste into a command string.
+
+    ``clean_serial`` also rejects placeholder values used for identity. A
+    command only needs the exact token the tool reported, so placeholders stay
+    allowed here while shell metacharacters do not.
+    """
+    if not value:
+        return ""
+    text = str(value).strip()
+    if not _SERIAL_RE.match(text):
+        return ""
+    return text
+
+
+def serials_match(left: Optional[str], right: Optional[str]) -> bool:
+    """True when two serial reports name the same device, ignoring case."""
+    first = serial_token(left)
+    second = serial_token(right)
+    if not first or not second:
+        return False
+    return first.lower() == second.lower()
+
+
 def device_key(codename: str, serial: str) -> str:
     return "%s@%s" % (codename, clean_serial(serial))
 

@@ -42,7 +42,7 @@ from .methods import checkers as checkers_method
 from .queue import DeviceQueue, FAILED, PASSED, PENDING, RUNNING, SKIPPED
 from .runner import Stop
 from .session import FileSlot, Session, default_assets, fetch_slot, file_slots, slot_path
-from .state import JournalError, State, clean_serial
+from .state import JournalError, State, clean_serial, serial_token
 
 try:
     import tkinter as tk
@@ -2275,7 +2275,7 @@ class RebirthApp:
                     parent=self.root,
                 ):
                     return
-                self.queue_serial = serial
+                self.queue_serial = serial_token(serial)
                 entry.serial = serial
                 self.device_queue.mark(self.queue_index, RUNNING, "", serial=serial)
                 self.show_ready()
@@ -3289,8 +3289,11 @@ class RebirthApp:
                     parent=self.root,
                 )
                 return
-            serial = clean_serial(serials[0]) if serials else ""
-            if not serial:
+            raw_serial = serials[0].strip() if serials else ""
+            # Keep the exact serial the tool reported so `-s` matches it, and
+            # keep it safe for command strings.
+            serial = serial_token(raw_serial)
+            if not clean_serial(raw_serial):
                 messagebox.showwarning(
                     "Serial not confirmed",
                     "Rebirth could not read a serial from adb or fastboot just now.\n\n"
