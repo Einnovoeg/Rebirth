@@ -1095,24 +1095,20 @@ class RebirthApp:
             justify="left",
             anchor="w",
         )
+        mode_button = self._small_button(
+            head,
+            "Mode guide",
+            self._show_mode_guide,
+            kind="subtle",
+            tip="Buttons and light codes for each mode of this device.",
+        )
+        mode_button.pack(side="right", padx=(10, 0), anchor="n")
         status.pack(side="left", fill="x", expand=True, padx=(10, 0))
-        self._fit_wrap(status, head, reserve=118, floor=160)
+        self._fit_wrap(status, head, reserve=214, floor=160)
 
-        guide = tk.Frame(inner, bg=PANEL)
-        guide.pack(fill="x", pady=(5, 0))
-        tk.Label(
-            guide,
-            text="HOW TO GET INTO EACH MODE",
-            bg=PANEL,
-            fg=ACCENT,
-            font=self.f_tag,
-            justify="left",
-        ).grid(row=0, column=0, sticky="nw", padx=(0, 12))
-        grid = tk.Frame(guide, bg=PANEL)
-        grid.grid(row=0, column=1, sticky="ew")
-        guide.grid_columnconfigure(1, weight=1)
-        grid.grid_columnconfigure(0, weight=1)
-        grid.grid_columnconfigure(1, weight=1)
+    def _show_mode_guide(self) -> None:
+        """Open the compact button and light guide for the active device."""
+        active = self._mode_device()
         rows = modes.guide(active) if active is not None else []
         if not rows:
             hint = (
@@ -1120,43 +1116,23 @@ class RebirthApp:
                 if active is None
                 else "No button guide for this device yet."
             )
-            tk.Label(
-                grid, text=hint, bg=PANEL, fg=MUTED, font=self.f_small, justify="left"
-            ).grid(row=0, column=0, columnspan=2, sticky="w")
+            messagebox.showinfo("Mode guide", hint, parent=self.root)
             return
-        for index, (name, keys, look) in enumerate(rows):
-            row, column = divmod(index, 2)
-            cell = tk.Frame(grid, bg=PANEL)
-            cell.grid(
-                row=row,
-                column=column,
-                sticky="new",
-                padx=(0, 8) if column == 0 else (8, 0),
-                pady=(0, 3),
-            )
-            tk.Label(
-                cell, text=name, bg=PANEL, fg=TEXT, font=self.f_small_bold, justify="left"
-            ).pack(anchor="w")
-            detail = tk.Label(
-                cell,
-                text=keys + "  |  Looks: " + look,
-                bg=PANEL,
-                fg=MUTED,
-                font=self.f_small,
-                justify="left",
-                wraplength=330,
-            )
-            detail.pack(anchor="w")
-
-            def fit(event, label=detail):
-                room = event.width - 4
-                if room >= 120:
-                    try:
-                        label.configure(wraplength=room)
-                    except tk.TclError:
-                        pass
-
-            cell.bind("<Configure>", fit, add="+")
+        text = self._text_dialog(
+            "Rebirth - mode guide",
+            "HOW TO GET INTO EACH MODE",
+            active.name,
+            "Buttons and light codes for each mode. The top bar shows the mode the device is in now.",
+            720,
+            560,
+        )
+        text.tag_configure("head", foreground=TEXT, font=self.f_medium_bold, spacing1=8)
+        text.tag_configure("plain", foreground=MUTED, font=self.f_small, spacing1=2)
+        for name, keys, look in rows:
+            text.insert("end", name + "\n", ("head",))
+            text.insert("end", "Keys: " + keys + "\n", ("plain",))
+            text.insert("end", "Looks: " + look + "\n\n", ("plain",))
+        text.configure(state="disabled")
 
     def _header(self, parent, kicker, title, subtitle=""):
         """The kicker, title and optional wrapped subtitle at the top of a page."""
@@ -5584,6 +5560,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--option", default=None, help="firmware option id")
     parser.add_argument("--assets", default=None, help="override the asset folder")
     args = parser.parse_args(argv)
+    _write_crash_log(
+        args.assets or default_assets(),
+        "Started Rebirth %s  (%s)" % (__version__, sys.executable),
+    )
 
     # Keep unexpected errors from background threads and the interpreter in a
     # file. Windowed builds have no terminal, and PyInstaller's own crash dialog
