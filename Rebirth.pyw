@@ -26,20 +26,22 @@ def _fallback(error_text: str) -> None:
             "The desktop app stopped before it opened.\n\nDetails: %s\n\n%s"
             % (path, error_text.strip().splitlines()[-1]),
         )
-    except Exception:
+    except BaseException:
         pass
 
 
 if __name__ == "__main__":
     try:
         from rebirth.gui import main
-    except Exception:
+    except SystemExit:
+        raise
+    except BaseException:
         _fallback(traceback.format_exc())
         raise SystemExit(1)
     try:
         raise SystemExit(main())
     except SystemExit:
         raise
-    except Exception:
+    except BaseException:
         _fallback(traceback.format_exc())
         raise SystemExit(1)

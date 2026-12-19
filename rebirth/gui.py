@@ -130,6 +130,22 @@ def asset_path(name: str) -> str:
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", name)
 
 
+def _write_crash_log(assets: str, text: str) -> str:
+    """Append an unexpected error to the GUI log and return its path.
+
+    Windowed builds have no console, so an error that is not written to a file
+    can disappear. Every top-level error path goes through this helper.
+    """
+    path = os.path.join(assets or default_assets(), "logs", "gui.log")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(text.rstrip() + "\n\n")
+    except OSError:
+        pass
+    return path
+
+
 def step_needs_run(step) -> bool:
     """True when clicking the primary button has work to do.
 
@@ -572,6 +588,8 @@ class RebirthApp:
         self.state = State()
         self.assets = os.path.abspath(assets or default_assets())
         os.makedirs(self.assets, exist_ok=True)
+        # Tk callback errors are silent in windowed builds; show and log them.
+        self.root.report_callback_exception = self._tk_error
 
         self.device = device
         self.option = option
@@ -5483,12 +5501,23 @@ class RebirthApp:
         event.set()
 
     def _crash(self, text: str) -> None:
+        """Write an unexpected error to logs/gui.log."""
+        _write_crash_log(self.assets, text)
+
+    def _tk_error(self, exc_type, exc_value, tb) -> None:
+        """Log a Tk callback error and show it instead of failing silently."""
+        text = "".join(traceback.format_exception(exc_type, exc_value, tb))
+        path = _write_crash_log(self.assets, "Tk callback error:\n" + text)
+        detail = (str(exc_value) or exc_type.__name__).strip().splitlines()
         try:
-            directory = os.path.join(self.assets, "logs")
-            os.makedirs(directory, exist_ok=True)
-            with open(os.path.join(directory, "gui.log"), "a", encoding="utf-8") as handle:
-                handle.write(text.rstrip() + "\n")
-        except OSError:
+            messagebox.showerror(
+                "Rebirth hit an error",
+                "Something went wrong in the app window. It was saved to:\n%s"
+                "\n\nThe app is still open. Restart it before you run more steps."
+                "\n\n%s" % (path, detail[-1][:300] if detail else exc_type.__name__),
+                parent=self.root,
+            )
+        except Exception:
             pass
 
     def _queue_prompt(self, kind, prompt, default):
@@ -5555,6 +5584,33 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--option", default=None, help="firmware option id")
     parser.add_argument("--assets", default=None, help="override the asset folder")
     args = parser.parse_args(argv)
+
+    # Keep unexpected errors from background threads and the interpreter in a
+    # file. Windowed builds have no terminal, and PyInstaller's own crash dialog
+    # hides where the error came from.
+    def log_error(prefix: str, exc_type, exc_value, tb) -> None:
+        text = "".join(traceback.format_exception(exc_type, exc_value, tb))
+        _write_crash_log(args.assets or default_assets(), prefix + "\n" + text)
+
+    threading.excepthook = lambda hook_args: log_error(
+        "Background thread error:",
+        hook_args.exc_type,
+        hook_args.exc_value,
+        hook_args.exc_traceback,
+    )
+
+    def sys_error(exc_type, exc_value, tb) -> None:
+        log_error("Unhandled error:", exc_type, exc_value, tb)
+        try:
+            messagebox.showerror(
+                "Rebirth hit an error",
+                "The app stopped because of an unexpected error. The details were "
+                "saved in the logs folder (gui.log).",
+            )
+        except Exception:
+            pass
+
+    sys.excepthook = sys_error
 
     if tk is None:
         if sys.stderr is not None:
