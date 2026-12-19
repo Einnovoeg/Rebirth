@@ -549,16 +549,27 @@ class Tooltip:
 
         popup = Tooltip._popup
         label = Tooltip._label
+        # A page redraw can destroy the old popup. Drop dead handles so the
+        # next hover builds a fresh popup instead of failing on a dead window.
         try:
-            if popup is None or not popup.winfo_exists():
-                popup = tk.Toplevel(self.widget)
+            if popup is not None and not popup.winfo_exists():
+                popup = None
+        except tk.TclError:
+            popup = None
+        if popup is None or label is None:
+            popup = None
+            label = None
+            Tooltip._popup = None
+            Tooltip._label = None
+        try:
+            if popup is None:
+                # Owned by the top-level window, not by a page widget, so a
+                # page redraw does not destroy it under a pending hover.
+                popup = tk.Toplevel(self.widget.winfo_toplevel())
                 popup.wm_overrideredirect(True)
-                popup.configure(bg=BORDER)
                 label = tk.Label(
                     popup,
                     text="",
-                    bg=PANEL_2,
-                    fg=TEXT,
                     font=("Segoe UI", 9),
                     justify="left",
                     wraplength=420,
@@ -568,7 +579,9 @@ class Tooltip:
                 label.pack(padx=1, pady=1)
                 Tooltip._popup = popup
                 Tooltip._label = label
-            label.configure(text=self.text)
+            # Read the colours now so a theme change shows in the next tip.
+            popup.configure(bg=BORDER)
+            label.configure(text=self.text, bg=PANEL_2, fg=TEXT)
             width = label.winfo_reqwidth()
             height = label.winfo_reqheight()
             x = max(4, min(x, screen_width - width - 8))
@@ -581,11 +594,35 @@ class Tooltip:
 
     def _hide(self, _event=None) -> None:
         self._cancel()
-        popup = Tooltip._popup
+        Tooltip.hide_popup()
+
+    @classmethod
+    def hide_popup(cls) -> None:
+        """Hide the shared popup; forget it if the window is already gone."""
+        popup = cls._popup
         if popup is None:
             return
         try:
             popup.withdraw()
+        except tk.TclError:
+            cls._popup = None
+            cls._label = None
+
+    @classmethod
+    def reset(cls) -> None:
+        """Drop the shared popup before a full window redraw.
+
+        A theme change destroys every page widget. Destroying the old popup
+        here stops a stale tip from floating over the new window and clears
+        the class handles, so later hovers build a popup in the new colours.
+        """
+        popup = cls._popup
+        cls._popup = None
+        cls._label = None
+        if popup is None:
+            return
+        try:
+            popup.destroy()
         except tk.TclError:
             pass
 
@@ -1394,13 +1431,22 @@ class RebirthApp:
         return os.path.join(self.assets, self.device.codename)
 
     # ------------------------------------------------------------------ settings
+    def _sync_root_bg(self) -> None:
+        """Paint the window background with the active theme colour."""
+        try:
+            self.root.configure(bg=BG)
+        except tk.TclError:
+            pass
+
     def _save_settings(self) -> bool:
+        """Write settings to disk; on failure show a clear warning."""
         try:
             self.settings = settings_store.save(self.settings)
         except OSError as error:
             messagebox.showerror(
-                "Settings",
-                "Could not save settings:\n\n%s" % error,
+                "Settings not saved",
+                "Could not save settings:\n\n%s\n\nYour last change was "
+                "not kept, and the old value is still in use." % error,
                 parent=self.root,
             )
             return False
@@ -1410,19 +1456,25 @@ class RebirthApp:
         var = tk.BooleanVar(master=self.root, value=bool(self.settings.get(key, False)))
 
         def changed():
-            self.settings[key] = bool(var.get())
-            self._save_settings()
+            previous = bool(self.settings.get(key, False))
+            wanted = bool(var.get())
+            if wanted == previous:
+                return
+            self.settings[key] = wanted
+            if not self._save_settings():
+                # The write failed: put the tick back so the screen matches
+                # the value that is still saved on disk.
+                self.settings[key] = previous
+                var.set(previous)
+                return
             if key == "hover_tips":
-                Tooltip.enabled = bool(var.get())
-                if not Tooltip.enabled and Tooltip._popup is not None:
-                    try:
-                        Tooltip._popup.withdraw()
-                    except tk.TclError:
-                        pass
+                Tooltip.enabled = wanted
+                if not wanted:
+                    Tooltip.hide_popup()
             elif key == "auto_advance":
-                self.auto_advance = bool(var.get())
+                self.auto_advance = wanted
                 try:
-                    self.auto_var.set(self.auto_advance)
+                    self.auto_var.set(wanted)
                 except tk.TclError:
                     pass
 
@@ -1448,32 +1500,37 @@ class RebirthApp:
         Tooltip(check, tip)
         return check
 
-    def _rebuild_ui(self) -> None:
-        """Redraw the window after a theme change, keeping saved progress."""
+    def _rebuild_ui(self) -> bool:
+        """Redraw the window after a theme change, keeping saved progress.
+
+        Returns True when the window was redrawn. A busy step refuses the
+        redraw so active step widgets are never destroyed.
+        """
         if self.busy:
             messagebox.showinfo(
                 "Settings",
                 "A step is running. Change the theme after it finishes.",
                 parent=self.root,
             )
-            return
+            return False
         self._pause_auto("")
         for job in ("_advance_job", "_auto_job", "_spin_job"):
             self._cancel_job(job)
-        if Tooltip._popup is not None:
-            try:
-                Tooltip._popup.withdraw()
-            except tk.TclError:
-                pass
+        # Destroy the old hover popup before its widgets go, so no stale tip
+        # stays on screen and no dead window handle is kept.
+        Tooltip.reset()
         for child in list(self.root.winfo_children()):
             child.destroy()
         self.stage_widgets = []
         self.spinner = None
         self._spin_arc = None
         self.attention_box = None
+        self.attention_title = None
+        self.attention_note = None
         self.auto_check = None
         self.runall_btn = None
         self.log = None
+        self.log_empty = True
         self.primary = None
         self.back_btn = None
         self.skip_btn = None
@@ -1485,22 +1542,39 @@ class RebirthApp:
         self.firmware_label = None
         self.diagnostics_link = None
         self.recovery_link = None
+        self.step_chip = None
+        self.complete_box = None
         self._chips = {}
         self._style()
         self._build_shell()
         self.show_settings()
+        return True
 
     def _change_theme(self, name: str) -> None:
+        """Save and apply a theme pick from the Settings page."""
         if name not in settings_store.THEMES or name == self.settings.get("theme"):
             return
+        if self.busy:
+            messagebox.showinfo(
+                "Settings",
+                "A step is running. Change the theme after it finishes.",
+                parent=self.root,
+            )
+            return
+        previous = str(self.settings.get("theme", "dark"))
         self.settings["theme"] = name
-        self._save_settings()
+        if not self._save_settings():
+            self.settings["theme"] = previous
+            return
         apply_theme(name)
-        try:
-            self.root.configure(bg=BG)
-        except tk.TclError:
-            pass
-        self._rebuild_ui()
+        self._sync_root_bg()
+        if not self._rebuild_ui():
+            # The redraw was refused: return to the saved theme so the
+            # palette and the screen still agree.
+            apply_theme(previous)
+            self._sync_root_bg()
+            self.settings["theme"] = previous
+            self._save_settings()
 
     def _reset_settings(self) -> None:
         if not messagebox.askyesno(
@@ -1511,22 +1585,36 @@ class RebirthApp:
             default="no",
         ):
             return
-        previous_theme = self.settings.get("theme")
+        if self.busy:
+            messagebox.showinfo(
+                "Settings",
+                "A step is running. Reset settings after it finishes.",
+                parent=self.root,
+            )
+            return
+        previous = dict(self.settings)
+        previous_theme = str(previous.get("theme", "dark"))
         self.settings = dict(settings_store.DEFAULTS)
-        self._save_settings()
-        Tooltip.enabled = True
-        self.auto_advance = True
+        if not self._save_settings():
+            self.settings = previous
+            return
+        Tooltip.enabled = bool(self.settings.get("hover_tips", True))
+        if not Tooltip.enabled:
+            Tooltip.hide_popup()
+        self.auto_advance = bool(self.settings.get("auto_advance", True))
         try:
-            self.auto_var.set(True)
+            self.auto_var.set(self.auto_advance)
         except tk.TclError:
             pass
-        if previous_theme != self.settings["theme"]:
-            apply_theme(str(self.settings["theme"]))
-            try:
-                self.root.configure(bg=BG)
-            except tk.TclError:
-                pass
-            self._rebuild_ui()
+        target_theme = str(self.settings.get("theme", "dark"))
+        if previous_theme != target_theme:
+            apply_theme(target_theme)
+            self._sync_root_bg()
+            if not self._rebuild_ui():
+                apply_theme(previous_theme)
+                self._sync_root_bg()
+                self.settings = previous
+                self._save_settings()
         else:
             self.show_settings()
 
@@ -4620,9 +4708,18 @@ class RebirthApp:
                 pass
 
     def _toggle_auto_advance(self) -> None:
-        self.auto_advance = bool(self.auto_var.get())
-        self.settings["auto_advance"] = self.auto_advance
-        self._save_settings()
+        wanted = bool(self.auto_var.get())
+        previous = self.auto_advance
+        self.settings["auto_advance"] = wanted
+        if not self._save_settings():
+            # The save failed: keep the old behaviour and untick the box.
+            self.settings["auto_advance"] = bool(previous)
+            try:
+                self.auto_var.set(bool(previous))
+            except tk.TclError:
+                pass
+            return
+        self.auto_advance = wanted
 
     def _toggle_auto_run(self) -> None:
         if self.auto_run:
