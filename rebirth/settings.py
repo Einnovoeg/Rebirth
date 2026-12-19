@@ -17,6 +17,7 @@ from .state import data_dir
 
 THEMES = {
     "dark": "Dark",
+    "light": "Light",
     "midnight": "Midnight blue",
     "graphite": "Graphite",
     "contrast": "High contrast",

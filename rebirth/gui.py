@@ -70,30 +70,108 @@ WARN = "#ffc857"
 BAD = "#ff6b6b"
 LINK = "#79c0ff"
 
+# Secondary text, status chips, step boxes and the output log use their own
+# tokens. Each theme supplies every token, so a light theme never inherits a
+# dark status box or a badge with unreadable text.
+FAINT = "#5b6474"
+DISABLED = "#5f6878"
+SUBTLE = "#6b7485"
+DIM = "#4f5766"
+SOFT = "#c3cad7"
+OK_TEXT = "#b9e4cf"
+WARN_TEXT = "#e8cf94"
+BAD_TEXT = "#ff9a9a"
+BAD_HINT = "#e0b7b7"
+OK_BG = "#1b352c"
+WARN_BG = "#3a3220"
+BAD_BG = "#3a2226"
+ACCENT_BG = "#33201a"
+INFO_BG = "#1b2530"
+OK_BOX = "#12261f"
+OK_BORDER = "#2a5a45"
+WARN_BOX = "#221b10"
+WARN_BORDER = "#5a4a2a"
+BAD_BOX = "#261a1d"
+BAD_BORDER = "#4e2c33"
+LOG_BG = "#0a0c10"
+LOG_BORDER = "#232833"
+LOG_TEXT = "#b7c0ce"
+
 THEMES = {
     "dark": {
         "BG": "#101217", "RAIL": "#0b0d11", "PANEL": "#191c24", "PANEL_2": "#222630",
         "BORDER": "#2c313d", "GHOST_HOVER": "#2b313d", "TEXT": "#e7eaf1", "MUTED": "#98a2b4",
         "ACCENT": "#ff6b35", "ACCENT_HOVER": "#ff8255", "ACCENT_INK": "#171310",
         "OK": "#46d99b", "WARN": "#ffc857", "BAD": "#ff6b6b", "LINK": "#79c0ff",
+        "FAINT": "#5b6474", "DISABLED": "#5f6878", "SUBTLE": "#6b7485", "DIM": "#4f5766",
+        "SOFT": "#c3cad7", "OK_TEXT": "#b9e4cf", "WARN_TEXT": "#e8cf94",
+        "BAD_TEXT": "#ff9a9a", "BAD_HINT": "#e0b7b7",
+        "OK_BG": "#1b352c", "WARN_BG": "#3a3220", "BAD_BG": "#3a2226",
+        "ACCENT_BG": "#33201a", "INFO_BG": "#1b2530",
+        "OK_BOX": "#12261f", "OK_BORDER": "#2a5a45",
+        "WARN_BOX": "#221b10", "WARN_BORDER": "#5a4a2a",
+        "BAD_BOX": "#261a1d", "BAD_BORDER": "#4e2c33",
+        "LOG_BG": "#0a0c10", "LOG_BORDER": "#232833", "LOG_TEXT": "#b7c0ce",
+    },
+    "light": {
+        "BG": "#f6f7f9", "RAIL": "#e9edf2", "PANEL": "#ffffff", "PANEL_2": "#eef1f5",
+        "BORDER": "#c8cfd9", "GHOST_HOVER": "#dfe4ec", "TEXT": "#18202c", "MUTED": "#556070",
+        "ACCENT": "#b23f0e", "ACCENT_HOVER": "#973308", "ACCENT_INK": "#ffffff",
+        "OK": "#116f3f", "WARN": "#8a5a00", "BAD": "#b42318", "LINK": "#0b5cad",
+        "FAINT": "#5f6b7a", "DISABLED": "#647080", "SUBTLE": "#5c6777", "DIM": "#636e7d",
+        "SOFT": "#344054", "OK_TEXT": "#145c3a", "WARN_TEXT": "#6b4a00",
+        "BAD_TEXT": "#9e1c14", "BAD_HINT": "#7c2d29",
+        "OK_BG": "#dff5e8", "WARN_BG": "#fff1cc", "BAD_BG": "#fde7e5",
+        "ACCENT_BG": "#fde4d8", "INFO_BG": "#e0efff",
+        "OK_BOX": "#eaf7ef", "OK_BORDER": "#8ac7a5",
+        "WARN_BOX": "#fff8e6", "WARN_BORDER": "#d9b25c",
+        "BAD_BOX": "#fdf0ef", "BAD_BORDER": "#d99a96",
+        "LOG_BG": "#fbfcfd", "LOG_BORDER": "#d5dae2", "LOG_TEXT": "#26303f",
     },
     "midnight": {
         "BG": "#0c1420", "RAIL": "#080e17", "PANEL": "#131e2d", "PANEL_2": "#1b2a3d",
         "BORDER": "#273a52", "GHOST_HOVER": "#243850", "TEXT": "#e6edf7", "MUTED": "#94a6bf",
         "ACCENT": "#ff8a4c", "ACCENT_HOVER": "#ffa06b", "ACCENT_INK": "#17120e",
         "OK": "#4adeaa", "WARN": "#ffd166", "BAD": "#ff7580", "LINK": "#7cc4ff",
+        "FAINT": "#5f7089", "DISABLED": "#64758d", "SUBTLE": "#6b7f99", "DIM": "#53647b",
+        "SOFT": "#c9d7ea", "OK_TEXT": "#b8e6d5", "WARN_TEXT": "#ecd79a",
+        "BAD_TEXT": "#ff9fa7", "BAD_HINT": "#e2bcc0",
+        "OK_BG": "#17362f", "WARN_BG": "#3a3120", "BAD_BG": "#3a2229",
+        "ACCENT_BG": "#33221a", "INFO_BG": "#1b2a3c",
+        "OK_BOX": "#102a25", "OK_BORDER": "#285a50",
+        "WARN_BOX": "#241d12", "WARN_BORDER": "#5c4a2c",
+        "BAD_BOX": "#28191d", "BAD_BORDER": "#542d35",
+        "LOG_BG": "#080f19", "LOG_BORDER": "#223247", "LOG_TEXT": "#bccbe0",
     },
     "graphite": {
         "BG": "#17181a", "RAIL": "#101113", "PANEL": "#202226", "PANEL_2": "#2a2d33",
         "BORDER": "#383c44", "GHOST_HOVER": "#343840", "TEXT": "#eceef2", "MUTED": "#a0a7b3",
         "ACCENT": "#ffb454", "ACCENT_HOVER": "#ffc57a", "ACCENT_INK": "#1a1510",
         "OK": "#5ee0a5", "WARN": "#ffd166", "BAD": "#ff7a7a", "LINK": "#8ec5ff",
+        "FAINT": "#656b76", "DISABLED": "#6a707b", "SUBTLE": "#737a86", "DIM": "#595f69",
+        "SOFT": "#d0d4db", "OK_TEXT": "#bfe3d0", "WARN_TEXT": "#ecd7a2",
+        "BAD_TEXT": "#ffa3a3", "BAD_HINT": "#e4bcbc",
+        "OK_BG": "#1e362c", "WARN_BG": "#3a3324", "BAD_BG": "#3a2528",
+        "ACCENT_BG": "#33271c", "INFO_BG": "#202b36",
+        "OK_BOX": "#14251f", "OK_BORDER": "#2f5646",
+        "WARN_BOX": "#241e14", "WARN_BORDER": "#5a4a30",
+        "BAD_BOX": "#281c1e", "BAD_BORDER": "#523235",
+        "LOG_BG": "#0e0f11", "LOG_BORDER": "#2c2f35", "LOG_TEXT": "#c3c7cf",
     },
     "contrast": {
         "BG": "#000000", "RAIL": "#000000", "PANEL": "#0d0d0d", "PANEL_2": "#1c1c1c",
         "BORDER": "#6b6b6b", "GHOST_HOVER": "#333333", "TEXT": "#ffffff", "MUTED": "#c7c7c7",
         "ACCENT": "#ffd400", "ACCENT_HOVER": "#ffe14d", "ACCENT_INK": "#000000",
         "OK": "#5cff9d", "WARN": "#ffd400", "BAD": "#ff5555", "LINK": "#7cc4ff",
+        "FAINT": "#b3b3b3", "DISABLED": "#a6a6a6", "SUBTLE": "#bfbfbf", "DIM": "#9a9a9a",
+        "SOFT": "#e6e6e6", "OK_TEXT": "#5cff9d", "WARN_TEXT": "#ffd400",
+        "BAD_TEXT": "#ff8080", "BAD_HINT": "#ffb3b3",
+        "OK_BG": "#0d2e1b", "WARN_BG": "#332a00", "BAD_BG": "#3a1212",
+        "ACCENT_BG": "#332b00", "INFO_BG": "#0e2233",
+        "OK_BOX": "#0d2e1b", "OK_BORDER": "#5cff9d",
+        "WARN_BOX": "#1c1700", "WARN_BORDER": "#ffd400",
+        "BAD_BOX": "#260b0b", "BAD_BORDER": "#ff5555",
+        "LOG_BG": "#000000", "LOG_BORDER": "#6b6b6b", "LOG_TEXT": "#ffffff",
     },
 }
 
@@ -378,7 +456,8 @@ class ScrollFrame:
     on a Python without tkinter, so the launcher can print a useful message.
     """
 
-    def __init__(self, master, bg=BG):
+    def __init__(self, master, bg=None):
+        bg = BG if bg is None else bg
         self.frame = tk.Frame(master, bg=bg)
         self.canvas = tk.Canvas(self.frame, bg=bg, bd=0, highlightthickness=0)
         self.bar = ttk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
@@ -852,7 +931,7 @@ class RebirthApp:
             "Vertical.TScrollbar",
             background=[("active", BORDER), ("!active", PANEL_2)],
         )
-        # Dark drop-down used by the step picker. The option database colours
+        # Themed drop-down used by the step picker. The option database colours
         # the popup list too; ttk's clam theme otherwise draws a white list.
         style.configure(
             "Rebirth.TCombobox",
@@ -874,7 +953,7 @@ class RebirthApp:
             foreground=[("readonly", TEXT), ("disabled", MUTED)],
             selectbackground=[("readonly", PANEL_2)],
             selectforeground=[("readonly", TEXT)],
-            arrowcolor=[("disabled", "#5f6878"), ("!disabled", MUTED)],
+            arrowcolor=[("disabled", DISABLED), ("!disabled", MUTED)],
             bordercolor=[("focus", ACCENT), ("!focus", BORDER)],
         )
         self.root.option_add("*TCombobox*Listbox.background", PANEL_2)
@@ -943,7 +1022,7 @@ class RebirthApp:
             bottom,
             text="v%s" % __version__,
             bg=RAIL,
-            fg="#5b6474",
+            fg=FAINT,
             font=self.f_small,
         ).pack(anchor="w")
         settings_link = tk.Label(
@@ -1027,7 +1106,7 @@ class RebirthApp:
             fg=fg,
             activebackground=active,
             activeforeground=fg,
-            disabledforeground="#5f6878",
+            disabledforeground=DISABLED,
             relief="flat",
             bd=0,
             highlightthickness=0,
@@ -1080,7 +1159,7 @@ class RebirthApp:
         """Light the rail's stage badges up to and including `active`."""
         for index, (badge, label, name) in enumerate(self.stage_widgets):
             if index < active:
-                badge.configure(text="\u2713", bg="#1b352c", fg=OK)
+                badge.configure(text="\u2713", bg=OK_BG, fg=OK)
                 label.configure(text=name, fg=MUTED, font=self.f_body)
             elif index == active:
                 badge.configure(text=str(index + 1), bg=ACCENT, fg=ACCENT_INK)
@@ -1315,7 +1394,7 @@ class RebirthApp:
                 self.rail_summary,
                 text="QUEUE",
                 bg=RAIL,
-                fg="#5b6474",
+                fg=FAINT,
                 font=self.f_tag,
             ).pack(anchor="w")
             if self.screen == "queue_summary":
@@ -1348,7 +1427,7 @@ class RebirthApp:
                     self.rail_summary,
                     text="TARGET",
                     bg=RAIL,
-                    fg="#5b6474",
+                    fg=FAINT,
                     font=self.f_tag,
                 ).pack(anchor="w")
                 tk.Label(
@@ -1366,7 +1445,7 @@ class RebirthApp:
                 self.rail_summary,
                 text="NO DEVICE SELECTED",
                 bg=RAIL,
-                fg="#5b6474",
+                fg=FAINT,
                 font=self.f_tag,
             ).pack(anchor="w")
             return
@@ -1374,7 +1453,7 @@ class RebirthApp:
             self.rail_summary,
             text="DEVICE",
             bg=RAIL,
-            fg="#5b6474",
+            fg=FAINT,
             font=self.f_tag,
         ).pack(anchor="w")
         tk.Label(
@@ -1391,7 +1470,7 @@ class RebirthApp:
                 self.rail_summary,
                 text="TARGET",
                 bg=RAIL,
-                fg="#5b6474",
+                fg=FAINT,
                 font=self.f_tag,
             ).pack(anchor="w")
             tk.Label(
@@ -1863,7 +1942,7 @@ class RebirthApp:
                 "unsupported models too so a search gives a clear answer."
             ),
             bg=BG,
-            fg="#6b7485",
+            fg=SUBTLE,
             font=self.f_small,
             justify="left",
             wraplength=660,
@@ -2054,7 +2133,7 @@ class RebirthApp:
         for text, color in (
             ("Specs: " + entry["specs"], TEXT),
             ("Method: " + entry["method"], self._support_color(entry["badge_kind"])),
-            ("Options: " + " ; ".join(entry["options"]), "#c3cad7"),
+            ("Options: " + " ; ".join(entry["options"]), SOFT),
             (entry["detail"], TEXT),
             ("Firmware: " + entry["firmware"], MUTED),
         ):
@@ -2066,7 +2145,7 @@ class RebirthApp:
             self._fit_wrap(line, info, reserve=4)
         if entry["notes"]:
             note_label = tk.Label(
-                info, text="Notes: " + entry["notes"], bg=PANEL, fg="#9aa4b6",
+                info, text="Notes: " + entry["notes"], bg=PANEL, fg=MUTED,
                 font=self.f_small, justify="left", anchor="w", wraplength=440,
             )
             note_label.pack(fill="x", pady=(0, 4))
@@ -2114,7 +2193,7 @@ class RebirthApp:
             text.pack(side="left", fill="x", expand=True)
             title_row = tk.Frame(text, bg=PANEL)
             title_row.pack(fill="x")
-            tk.Label(title_row, text="ON USB", bg="#1b352c", fg=OK, font=self.f_tag, padx=8, pady=2).pack(
+            tk.Label(title_row, text="ON USB", bg=OK_BG, fg=OK, font=self.f_tag, padx=8, pady=2).pack(
                 side="right", anchor="n"
             )
             card_title = tk.Label(
@@ -2306,10 +2385,10 @@ class RebirthApp:
             self._subhead(body, "Plans", "run in this order")
             labels = {
                 PENDING: ("READY", MUTED, PANEL_2),
-                RUNNING: ("STOPPED", WARN, "#3a3220"),
-                PASSED: ("PASS", OK, "#1b352c"),
-                FAILED: ("FAIL", BAD, "#3a2226"),
-                SKIPPED: ("SKIPPED", WARN, "#3a3220"),
+                RUNNING: ("STOPPED", WARN, WARN_BG),
+                PASSED: ("PASS", OK, OK_BG),
+                FAILED: ("FAIL", BAD, BAD_BG),
+                SKIPPED: ("SKIPPED", WARN, WARN_BG),
             }
             for index, entry in enumerate(self.device_queue, 1):
                 panel = self._panel(body)
@@ -2659,7 +2738,7 @@ class RebirthApp:
                 row,
                 text=label.upper(),
                 bg=PANEL,
-                fg="#6b7485",
+                fg=SUBTLE,
                 font=self.f_tag,
                 width=9,
                 anchor="w",
@@ -2919,10 +2998,10 @@ class RebirthApp:
             PENDING: MUTED,
         }
         result_bg = {
-            PASSED: "#1b352c",
-            FAILED: "#3a2226",
-            SKIPPED: "#3a3220",
-            RUNNING: "#3a3220",
+            PASSED: OK_BG,
+            FAILED: BAD_BG,
+            SKIPPED: WARN_BG,
+            RUNNING: WARN_BG,
             PENDING: PANEL_2,
         }
         for row_index, row in enumerate(self.device_queue.summary_rows(), 1):
@@ -3030,7 +3109,7 @@ class RebirthApp:
             heading = tk.Frame(pad, bg=PANEL)
             heading.pack(fill="x")
             if option.id == self.option.id:
-                chip = self._chip(heading, "  SELECTED  ", ACCENT, "#33201a")
+                chip = self._chip(heading, "  SELECTED  ", ACCENT, ACCENT_BG)
             else:
                 chip = self._chip(heading, "  " + option.id.upper() + "  ", MUTED, PANEL_2)
             # Pack the badge first so a long option name cannot clip it.
@@ -3064,7 +3143,7 @@ class RebirthApp:
                 pad,
                 text=option.detail,
                 bg=PANEL,
-                fg="#c3cad7",
+                fg=SOFT,
                 font=self.f_body,
                 wraplength=640,
                 justify="left",
@@ -3081,7 +3160,7 @@ class RebirthApp:
                     risk,
                     text=option.risk,
                     bg=PANEL,
-                    fg="#e8cf94",
+                    fg=WARN_TEXT,
                     font=self.f_small,
                     wraplength=560,
                     justify="left",
@@ -3120,7 +3199,7 @@ class RebirthApp:
             bar.configure(bg=ACCENT if selected else BORDER)
         for key, chip in getattr(self, "_option_chips", {}).items():
             if key == option.id:
-                chip.configure(text="  SELECTED  ", bg="#33201a", fg=ACCENT)
+                chip.configure(text="  SELECTED  ", bg=ACCENT_BG, fg=ACCENT)
             else:
                 chip.configure(text="  " + key.upper() + "  ", bg=PANEL_2, fg=MUTED)
         self._update_rail()
@@ -3280,7 +3359,7 @@ class RebirthApp:
                 row,
                 "  OK  " if good else "  MISSING  ",
                 OK if good else WARN,
-                "#1b352c" if good else "#3a3220",
+                OK_BG if good else WARN_BG,
             )
             status.configure(width=9)
             status.pack(side="left", anchor="n")
@@ -3293,7 +3372,7 @@ class RebirthApp:
                 column,
                 text=(detail or "")[:120],
                 bg=PANEL,
-                fg=MUTED if good else "#e8cf94",
+                fg=MUTED if good else WARN_TEXT,
                 font=self.f_mono if not good else self.f_small,
                 justify="left",
                 wraplength=600,
@@ -3384,11 +3463,11 @@ class RebirthApp:
                 row = tk.Frame(panel, bg=PANEL)
                 row.pack(fill="x", pady=5)
                 if found:
-                    chip_text, chip_fg, chip_bg = "  READY  ", OK, "#1b352c"
+                    chip_text, chip_fg, chip_bg = "  READY  ", OK, OK_BG
                 elif slot.auto:
-                    chip_text, chip_fg, chip_bg = "  AUTO DOWNLOAD  ", LINK, "#1b2530"
+                    chip_text, chip_fg, chip_bg = "  AUTO DOWNLOAD  ", LINK, INFO_BG
                 else:
-                    chip_text, chip_fg, chip_bg = "  NEEDED  ", WARN, "#3a3220"
+                    chip_text, chip_fg, chip_bg = "  NEEDED  ", WARN, WARN_BG
                 chip = self._chip(row, chip_text, chip_fg, chip_bg)
                 chip.configure(width=15 if slot.auto and not found else 9)
                 chip.pack(side="left", anchor="n")
@@ -3457,7 +3536,7 @@ class RebirthApp:
             row,
             "  ELEVATED  " if elevated else "  STANDARD  ",
             OK if elevated else WARN,
-            "#1b352c" if elevated else "#3a3220",
+            OK_BG if elevated else WARN_BG,
         ).pack(side="left")
         if not elevated and os.name == "nt":
             restart = self._small_button(row, "Restart elevated", self._restart_admin)
@@ -3470,7 +3549,7 @@ class RebirthApp:
                 else "Driver installs and firebreak's Windows setup want Administrator."
             ),
             bg=PANEL,
-            fg=MUTED if elevated else "#e8cf94",
+            fg=MUTED if elevated else WARN_TEXT,
             font=self.f_small,
             wraplength=480,
             justify="left",
@@ -4048,26 +4127,26 @@ class RebirthApp:
         self.body.tag_configure(
             "mono", foreground=MUTED, font=self.f_mono, lmargin1=18, lmargin2=18
         )
-        self.body.tag_configure("source", foreground="#6b7485", font=self.f_small)
+        self.body.tag_configure("source", foreground=SUBTLE, font=self.f_small)
 
         self.complete_box = tk.Frame(
-            outer, bg="#12261f", highlightthickness=1, highlightbackground="#2a5a45"
+            outer, bg=OK_BOX, highlightthickness=1, highlightbackground=OK_BORDER
         )
-        complete_inner = tk.Frame(self.complete_box, bg="#12261f")
+        complete_inner = tk.Frame(self.complete_box, bg=OK_BOX)
         complete_inner.pack(fill="x", padx=14, pady=9)
         tk.Label(
             complete_inner,
             text="\u25cf",
-            bg="#12261f",
+            bg=OK_BOX,
             fg=OK,
             font=self.f_medium_bold,
         ).pack(side="left", anchor="n")
-        complete_text = tk.Frame(complete_inner, bg="#12261f")
+        complete_text = tk.Frame(complete_inner, bg=OK_BOX)
         complete_text.pack(side="left", fill="x", expand=True, padx=(9, 0))
         self.complete_title = tk.Label(
             complete_text,
             text="STEP COMPLETE",
-            bg="#12261f",
+            bg=OK_BOX,
             fg=OK,
             font=self.f_h2,
             anchor="w",
@@ -4076,8 +4155,8 @@ class RebirthApp:
         self.complete_note = tk.Label(
             complete_text,
             text="",
-            bg="#12261f",
-            fg="#b9e4cf",
+            bg=OK_BOX,
+            fg=OK_TEXT,
             font=self.f_medium,
             anchor="w",
             justify="left",
@@ -4090,23 +4169,23 @@ class RebirthApp:
         self.complete_box.grid_remove()
 
         self.attention_box = tk.Frame(
-            outer, bg="#221b10", highlightthickness=1, highlightbackground="#5a4a2a"
+            outer, bg=WARN_BOX, highlightthickness=1, highlightbackground=WARN_BORDER
         )
-        attention_inner = tk.Frame(self.attention_box, bg="#221b10")
+        attention_inner = tk.Frame(self.attention_box, bg=WARN_BOX)
         attention_inner.pack(fill="x", padx=14, pady=9)
         tk.Label(
             attention_inner,
             text="\u25cf",
-            bg="#221b10",
+            bg=WARN_BOX,
             fg=WARN,
             font=self.f_medium_bold,
         ).pack(side="left", anchor="n")
-        attention_text = tk.Frame(attention_inner, bg="#221b10")
+        attention_text = tk.Frame(attention_inner, bg=WARN_BOX)
         attention_text.pack(side="left", fill="x", expand=True, padx=(9, 0))
         self.attention_title = tk.Label(
             attention_text,
             text="YOUR TURN",
-            bg="#221b10",
+            bg=WARN_BOX,
             fg=WARN,
             font=self.f_h2,
             anchor="w",
@@ -4115,8 +4194,8 @@ class RebirthApp:
         self.attention_note = tk.Label(
             attention_text,
             text="",
-            bg="#221b10",
-            fg="#e8cf94",
+            bg=WARN_BOX,
+            fg=WARN_TEXT,
             font=self.f_medium,
             anchor="w",
             justify="left",
@@ -4128,13 +4207,13 @@ class RebirthApp:
         self.attention_box.grid_remove()
 
         self.error_box = tk.Frame(
-            outer, bg="#261a1d", highlightthickness=1, highlightbackground="#4e2c33"
+            outer, bg=BAD_BOX, highlightthickness=1, highlightbackground=BAD_BORDER
         )
         self.error_title = tk.Label(
             self.error_box,
             text="",
-            bg="#261a1d",
-            fg="#ff9a9a",
+            bg=BAD_BOX,
+            fg=BAD_TEXT,
             font=self.f_bold,
             anchor="w",
             justify="left",
@@ -4145,8 +4224,8 @@ class RebirthApp:
         self.error_hint = tk.Label(
             self.error_box,
             text="",
-            bg="#261a1d",
-            fg="#e0b7b7",
+            bg=BAD_BOX,
+            fg=BAD_HINT,
             font=self.f_small,
             anchor="w",
             justify="left",
@@ -4154,7 +4233,7 @@ class RebirthApp:
         )
         self.error_hint.pack(fill="x", padx=16)
         self._fit_wrap(self.error_hint, self.error_box, reserve=32)
-        self.error_actions = tk.Frame(self.error_box, bg="#261a1d")
+        self.error_actions = tk.Frame(self.error_box, bg=BAD_BOX)
         self.error_actions.pack(fill="x", padx=12, pady=(6, 10))
 
         self.error_box.grid(row=3, column=0, sticky="ew", padx=44, pady=(10, 0))
@@ -4164,25 +4243,25 @@ class RebirthApp:
         log_box.grid(row=4, column=0, sticky="ew", padx=44, pady=(10, 0))
         log_head = tk.Frame(log_box, bg=BG)
         log_head.pack(fill="x")
-        tk.Label(log_head, text="OUTPUT", bg=BG, fg="#6b7485", font=self.f_tag).pack(
+        tk.Label(log_head, text="OUTPUT", bg=BG, fg=SUBTLE, font=self.f_tag).pack(
             side="left"
         )
         tk.Label(
             log_head,
             text="streams here and into the log file",
             bg=BG,
-            fg="#4f5766",
+            fg=DIM,
             font=self.f_small,
         ).pack(side="left", padx=8)
         self.log = tk.Text(
             log_box,
             height=6,
             wrap="word",
-            bg="#0a0c10",
-            fg="#b7c0ce",
+            bg=LOG_BG,
+            fg=LOG_TEXT,
             bd=0,
             highlightthickness=1,
-            highlightbackground="#232833",
+            highlightbackground=LOG_BORDER,
             padx=14,
             pady=10,
             font=self.f_mono,
@@ -4195,9 +4274,9 @@ class RebirthApp:
         self.log.tag_configure("cmd", foreground=ACCENT)
         self.log.tag_configure("ok", foreground=OK)
         self.log.tag_configure("warn", foreground=WARN)
-        self.log.tag_configure("bad", foreground="#ff8a8a")
-        self.log.tag_configure("out", foreground="#b7c0ce")
-        self.log.tag_configure("hint", foreground="#5f6878")
+        self.log.tag_configure("bad", foreground=BAD)
+        self.log.tag_configure("out", foreground=LOG_TEXT)
+        self.log.tag_configure("hint", foreground=DISABLED)
 
         divider = tk.Frame(outer, bg=BORDER, height=1)
         divider.grid(row=5, column=0, sticky="ew", padx=44, pady=(10, 0))
@@ -4331,7 +4410,7 @@ class RebirthApp:
         )
         self.progress.configure(value=float(self.index + 1) / len(self.session.steps))
         if done:
-            self.step_chip.configure(text="  COMPLETED  ", bg="#1b352c", fg=OK)
+            self.step_chip.configure(text="  COMPLETED  ", bg=OK_BG, fg=OK)
         elif step.optional:
             self.step_chip.configure(text="  OPTIONAL  ", bg=PANEL_2, fg=MUTED)
         else:
@@ -4731,7 +4810,7 @@ class RebirthApp:
         if self.jump_box is not None:
             self.jump_box.configure(state="disabled")
         if self.step_chip is not None:
-            self.step_chip.configure(text="  RUNNING  ", bg="#332a20", fg=WARN)
+            self.step_chip.configure(text="  RUNNING  ", bg=WARN_BG, fg=WARN)
         self._set_primary("Working...", None, False)
         self._busy_label = "Working. Watch this window, and any console it opens."
         self.status_label.configure(text=self._busy_label, fg=MUTED)
@@ -5027,7 +5106,7 @@ class RebirthApp:
             "CONSOLE OPENED",
         )
         if self.step_chip is not None:
-            self.step_chip.configure(text="  IN PROGRESS  ", bg="#332a20", fg=WARN)
+            self.step_chip.configure(text="  IN PROGRESS  ", bg=WARN_BG, fg=WARN)
 
     def _finish_step(self, advance: bool = True, warning: str = "") -> None:
         self._spinner_stop()
@@ -5078,7 +5157,7 @@ class RebirthApp:
             self.complete_note.configure(text=note)
             self.complete_box.grid()
         if self.step_chip is not None:
-            self.step_chip.configure(text="  COMPLETED  ", bg="#1b352c", fg=OK)
+            self.step_chip.configure(text="  COMPLETED  ", bg=OK_BG, fg=OK)
         if self.status_label is not None:
             # The complete box already shows the full note. Keep the footer
             # label empty so it cannot be clipped between the buttons.
@@ -5147,7 +5226,7 @@ class RebirthApp:
         self._notify_user()
         self.status_label.configure(text="Stopped - nothing later ran.", fg=BAD, font=self.f_bold)
         if self.step_chip is not None:
-            self.step_chip.configure(text="  STOPPED  ", bg="#3a2226", fg="#ff9a9a")
+            self.step_chip.configure(text="  STOPPED  ", bg=BAD_BG, fg=BAD_TEXT)
 
     def _step_failed(self, message: str, hint: str) -> None:
         """Use a failed TWRP gate to move to the step that is really needed.
@@ -5316,7 +5395,7 @@ class RebirthApp:
             row = tk.Frame(info, bg=PANEL)
             row.pack(fill="x", pady=3)
             tk.Label(
-                row, text=label.upper(), bg=PANEL, fg="#6b7485", font=self.f_tag, width=7, anchor="w"
+                row, text=label.upper(), bg=PANEL, fg=SUBTLE, font=self.f_tag, width=7, anchor="w"
             ).pack(side="left")
             value_label = tk.Label(
                 row,
@@ -5358,14 +5437,14 @@ class RebirthApp:
             for note in self.device.notes:
                 bullet = tk.Frame(body, bg=BG)
                 bullet.pack(fill="x", pady=3)
-                tk.Label(bullet, text="\u2022", bg=BG, fg="#4f5766", font=self.f_bold).pack(
+                tk.Label(bullet, text="\u2022", bg=BG, fg=DIM, font=self.f_bold).pack(
                     side="left", anchor="n"
                 )
                 bullet_note = tk.Label(
                     bullet,
                     text=note,
                     bg=BG,
-                    fg="#6b7485",
+                    fg=SUBTLE,
                     font=self.f_small,
                     wraplength=460,
                     justify="left",
@@ -6018,7 +6097,7 @@ class RebirthApp:
                     text="Cancelled. The partial file resumes next time.", fg=MUTED
                 )
             if self.step_chip is not None:
-                self.step_chip.configure(text="  CANCELLED  ", bg="#332a20", fg=WARN)
+                self.step_chip.configure(text="  CANCELLED  ", bg=WARN_BG, fg=WARN)
         elif kind == "ask":
             _, prompt, default, box, event = message
             self._handle_ask(prompt, default, box, event)
