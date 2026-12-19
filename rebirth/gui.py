@@ -1431,6 +1431,21 @@ class RebirthApp:
         return os.path.join(self.assets, self.device.codename)
 
     # ------------------------------------------------------------------ settings
+    def _refuse_while_busy(self) -> bool:
+        """Warn and return True when a step is running.
+
+        A running step owns its widgets and the device. Every screen builder
+        calls this first, so no route can tear the page down under it.
+        """
+        if not self.busy:
+            return False
+        messagebox.showinfo(
+            "Rebirth",
+            "A step is running. Wait for it to finish, then change screen.",
+            parent=self.root,
+        )
+        return True
+
     def _sync_root_bg(self) -> None:
         """Paint the window background with the active theme colour."""
         try:
@@ -1626,6 +1641,10 @@ class RebirthApp:
                 parent=self.root,
             )
             return
+        # Leaving a step page cancels its pending auto-advance. Stop automatic
+        # mode too, so no job can fire later against widgets that are gone.
+        if self.screen == "steps" and self.auto_run:
+            self._pause_auto("")
         self.screen = "settings"
         self._set_stage(-1)
         body, left, right = self._page(
@@ -1758,6 +1777,8 @@ class RebirthApp:
         return None
 
     def show_welcome(self) -> None:
+        if self._refuse_while_busy():
+            return
         self.screen = "welcome"
         self._set_stage(0)
         body, left, right = self._page(
@@ -1913,27 +1934,19 @@ class RebirthApp:
             bar.pack(side="left", fill="y")
             pad = tk.Frame(row, bg=PANEL)
             pad.pack(side="left", fill="x", expand=True, padx=12, pady=8)
+            title_row = tk.Frame(pad, bg=PANEL)
+            title_row.pack(fill="x")
             title = tk.Label(
-                pad, text=device.name, bg=PANEL, fg=TEXT, font=self.f_bold, anchor="w"
+                title_row, text=device.name, bg=PANEL, fg=TEXT, font=self.f_bold,
+                anchor="w", justify="left", wraplength=340,
             )
-            title.pack(side="left")
-            meta = tk.Label(
-                pad,
-                text="  %s  ·  %s  ·  %d  ·  %s"
-                % (device.model, device.codename, device.year, device.unlock_short),
-                bg=PANEL,
-                fg=MUTED,
-                font=self.f_small,
-                anchor="w",
-            )
-            meta.pack(side="left", padx=(8, 0))
             chip_text = entry["badge"]
             chip_color = self._support_color(entry["badge_kind"])
             if device.codename in self.detected:
                 chip_text = "ON USB  ·  " + chip_text
                 chip_color = OK
             chip = tk.Label(
-                pad,
+                title_row,
                 text=chip_text,
                 bg=PANEL_2,
                 fg=chip_color,
@@ -1941,9 +1954,25 @@ class RebirthApp:
                 padx=8,
                 pady=2,
             )
-            chip.pack(side="right")
+            # Pack the badge first so a long device name cannot clip it.
+            chip.pack(side="right", anchor="n")
+            title.pack(side="left", anchor="w")
+            self._fit_wrap(title, title_row, reserve=170, floor=140)
+            meta = tk.Label(
+                pad,
+                text="%s  ·  %s  ·  %d  ·  %s"
+                % (device.model, device.codename, device.year, device.unlock_short),
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_small,
+                anchor="w",
+                justify="left",
+                wraplength=460,
+            )
+            meta.pack(fill="x", pady=(2, 0))
+            self._fit_wrap(meta, pad, reserve=4)
             self._wiki_rows[device.codename] = (row, bar)
-            for widget in (row, bar, pad, title, meta, chip):
+            for widget in (row, bar, pad, title_row, title, meta, chip):
                 self._bind_click(
                     widget, lambda code=device.codename: self._select_device(code)
                 )
@@ -2003,19 +2032,25 @@ class RebirthApp:
         info.pack(side="left", fill="x", expand=True)
         heading = tk.Frame(info, bg=PANEL)
         heading.pack(fill="x")
-        tk.Label(
-            heading, text=entry["name"], bg=PANEL, fg=TEXT, font=self.f_medium_bold,
-            justify="left",
-        ).pack(side="left", anchor="w")
+        # Pack the badge first so a long device name cannot clip it.
         tk.Label(
             heading, text=entry["badge"], bg=PANEL_2, fg=self._support_color(entry["badge_kind"]),
             font=self.f_tag, padx=8, pady=3,
         ).pack(side="right", anchor="n")
-        tk.Label(
+        name_label = tk.Label(
+            heading, text=entry["name"], bg=PANEL, fg=TEXT, font=self.f_medium_bold,
+            justify="left", anchor="w", wraplength=360,
+        )
+        name_label.pack(side="left", anchor="w")
+        self._fit_wrap(name_label, heading, reserve=150, floor=140)
+        meta_label = tk.Label(
             info,
             text=entry["meta"] + ("  ·  ON USB" if entry["codename"] in self.detected else ""),
-            bg=PANEL, fg=MUTED, font=self.f_small,
-        ).pack(anchor="w", pady=(2, 8))
+            bg=PANEL, fg=MUTED, font=self.f_small, justify="left", anchor="w",
+            wraplength=440,
+        )
+        meta_label.pack(fill="x", pady=(2, 8))
+        self._fit_wrap(meta_label, info, reserve=4)
         for text, color in (
             ("Specs: " + entry["specs"], TEXT),
             ("Method: " + entry["method"], self._support_color(entry["badge_kind"])),
@@ -2023,15 +2058,19 @@ class RebirthApp:
             (entry["detail"], TEXT),
             ("Firmware: " + entry["firmware"], MUTED),
         ):
-            tk.Label(
+            line = tk.Label(
                 info, text=text, bg=PANEL, fg=color, font=self.f_small,
-                justify="left", wraplength=520,
-            ).pack(anchor="w", pady=(0, 4))
+                justify="left", anchor="w", wraplength=440,
+            )
+            line.pack(fill="x", pady=(0, 4))
+            self._fit_wrap(line, info, reserve=4)
         if entry["notes"]:
-            tk.Label(
+            note_label = tk.Label(
                 info, text="Notes: " + entry["notes"], bg=PANEL, fg="#9aa4b6",
-                font=self.f_small, justify="left", wraplength=520,
-            ).pack(anchor="w", pady=(0, 4))
+                font=self.f_small, justify="left", anchor="w", wraplength=440,
+            )
+            note_label.pack(fill="x", pady=(0, 4))
+            self._fit_wrap(note_label, info, reserve=4)
         if entry["source_url"]:
             link = tk.Label(
                 info, text="Source: " + entry["source_name"], bg=PANEL, fg=LINK,
@@ -2075,12 +2114,15 @@ class RebirthApp:
             text.pack(side="left", fill="x", expand=True)
             title_row = tk.Frame(text, bg=PANEL)
             title_row.pack(fill="x")
-            tk.Label(title_row, text=view["title"], bg=PANEL, fg=TEXT, font=self.f_medium_bold).pack(
-                side="left", anchor="w"
-            )
             tk.Label(title_row, text="ON USB", bg="#1b352c", fg=OK, font=self.f_tag, padx=8, pady=2).pack(
                 side="right", anchor="n"
             )
+            card_title = tk.Label(
+                title_row, text=view["title"], bg=PANEL, fg=TEXT,
+                font=self.f_medium_bold, justify="left", anchor="w", wraplength=360,
+            )
+            card_title.pack(side="left", anchor="w")
+            self._fit_wrap(card_title, title_row, reserve=70, floor=120)
             if view["meta"]:
                 tk.Label(text, text=view["meta"], bg=PANEL, fg=MUTED, font=self.f_small).pack(
                     anchor="w", pady=(2, 4)
@@ -2110,10 +2152,6 @@ class RebirthApp:
                 for option_id, option_name in view["options"]:
                     row = tk.Frame(text, bg=PANEL)
                     row.pack(fill="x", pady=1)
-                    tk.Label(
-                        row, text="• " + option_name, bg=PANEL, fg=TEXT,
-                        font=self.f_small, justify="left", wraplength=470,
-                    ).pack(side="left", anchor="w")
                     self._small_button(
                         row,
                         "Use",
@@ -2121,6 +2159,12 @@ class RebirthApp:
                         "ghost",
                         tip="Select this device and option, then continue.",
                     ).pack(side="right")
+                    option_label = tk.Label(
+                        row, text="• " + option_name, bg=PANEL, fg=TEXT,
+                        font=self.f_small, justify="left", anchor="w", wraplength=360,
+                    )
+                    option_label.pack(side="left", fill="x", expand=True, anchor="w")
+                    self._fit_wrap(option_label, row, reserve=60, floor=120)
                 self._small_button(
                     text,
                     "Choose device",
@@ -2173,7 +2217,13 @@ class RebirthApp:
                         for device in self._ordered_devices()
                         if device.codename in self.detected
                     ]
-                    self.scan_label.configure(text="Found: " + ", ".join(names), fg=OK)
+                    # Keep the footer line short so it cannot push the
+                    # buttons off a small window.
+                    if len(names) == 1:
+                        found_text = "Found: " + names[0]
+                    else:
+                        found_text = "Found %d devices" % len(names)
+                    self.scan_label.configure(text=found_text, fg=OK)
                 else:
                     self.scan_label.configure(
                         text="No supported device detected. Plug one in and rescan.", fg=MUTED
@@ -2225,6 +2275,8 @@ class RebirthApp:
     # ------------------------------------------------------------------ queue
     def show_queue(self) -> None:
         """Build or review the list of devices for one queue run."""
+        if self._refuse_while_busy():
+            return
         self.queue_mode = False
         self.screen = "queue"
         self._set_stage(0)
@@ -2269,38 +2321,50 @@ class RebirthApp:
                 self._chip(row, "  %s  " % status_text, status_fg, status_bg).pack(
                     side="left", anchor="n"
                 )
+                # Pack Remove first so a long name cannot push it off the row.
+                remove = self._small_button(
+                    row, "Remove", lambda item=index - 1: self._queue_remove(item)
+                )
+                remove.pack(side="right", anchor="n")
                 column = tk.Frame(row, bg=PANEL)
                 column.pack(side="left", fill="x", expand=True, padx=(10, 0))
-                tk.Label(
+                queue_name = tk.Label(
                     column,
                     text="%d. %s" % (index, entry.device.name),
                     bg=PANEL,
                     fg=TEXT,
                     font=self.f_bold,
-                    wraplength=500,
+                    wraplength=380,
                     justify="left",
-                ).pack(anchor="w")
-                tk.Label(
+                    anchor="w",
+                )
+                queue_name.pack(fill="x")
+                self._fit_wrap(queue_name, column, reserve=4)
+                queue_target = tk.Label(
                     column,
                     text=entry.option.name,
                     bg=PANEL,
                     fg=MUTED,
                     font=self.f_body,
-                    wraplength=500,
+                    wraplength=380,
                     justify="left",
-                ).pack(anchor="w")
+                    anchor="w",
+                )
+                queue_target.pack(fill="x")
+                self._fit_wrap(queue_target, column, reserve=4)
                 if entry.serial:
-                    tk.Label(
+                    queue_serial = tk.Label(
                         column,
                         text="serial %s" % entry.serial,
                         bg=PANEL,
                         fg=OK if entry.status == PASSED else MUTED,
                         font=self.f_small,
-                    ).pack(anchor="w")
-                remove = self._small_button(
-                    row, "Remove", lambda item=index - 1: self._queue_remove(item)
-                )
-                remove.pack(side="right", anchor="n")
+                        justify="left",
+                        anchor="w",
+                        wraplength=380,
+                    )
+                    queue_serial.pack(fill="x")
+                    self._fit_wrap(queue_serial, column, reserve=4)
             note = tk.Label(
                 body,
                 text=(
@@ -2338,6 +2402,8 @@ class RebirthApp:
 
     def _queue_add_dialog(self) -> None:
         """Pick one model and target without disturbing the main wizard."""
+        if self._refuse_while_busy():
+            return
         window = tk.Toplevel(self.root)
         window.title("Rebirth - add a device")
         window.configure(bg=BG)
@@ -2492,17 +2558,22 @@ class RebirthApp:
         )
         cancel.pack(side="right", padx=(0, 8))
         window.protocol("WM_DELETE_WINDOW", close)
+        window.bind("<Escape>", lambda event: close())
         try:
             window.grab_set()
         except tk.TclError:
             pass
 
     def _queue_remove(self, index: int) -> None:
+        if self._refuse_while_busy():
+            return
         if 0 <= index < len(self.device_queue):
             del self.device_queue.entries[index]
         self.show_queue()
 
     def _queue_clear(self) -> None:
+        if self._refuse_while_busy():
+            return
         if not self.device_queue:
             return
         if not messagebox.askyesno(
@@ -2593,16 +2664,18 @@ class RebirthApp:
                 width=9,
                 anchor="w",
             ).pack(side="left")
-            tk.Label(
+            value_label = tk.Label(
                 row,
                 text=value,
                 bg=PANEL,
                 fg=TEXT,
                 font=self.f_body,
-                wraplength=560,
+                wraplength=420,
                 justify="left",
                 anchor="w",
-            ).pack(side="left", fill="x", expand=True)
+            )
+            value_label.pack(side="left", fill="x", expand=True)
+            self._fit_wrap(value_label, row, reserve=84)
         note = tk.Label(
             body,
             text=(
@@ -2740,6 +2813,8 @@ class RebirthApp:
 
     def _queue_advance(self) -> None:
         """Move to the next slot, or to the final summary."""
+        if self._refuse_while_busy():
+            return
         self.session = None
         self.queue_serial = ""
         try:
@@ -2781,6 +2856,8 @@ class RebirthApp:
                 entry.serial = self.queue_serial
 
     def _queue_skip_connect(self) -> None:
+        if self._refuse_while_busy():
+            return
         if not self.queue_mode or self.queue_index >= len(self.device_queue):
             return
         self.device_queue.mark(
@@ -2792,6 +2869,8 @@ class RebirthApp:
         self._queue_advance()
 
     def _queue_skip_failed(self) -> None:
+        if self._refuse_while_busy():
+            return
         if not self.queue_mode or self.queue_index >= len(self.device_queue):
             return
         entry = self.device_queue.entries[self.queue_index]
@@ -2807,6 +2886,8 @@ class RebirthApp:
 
     def show_queue_summary(self) -> None:
         """The pass/fail result of the whole queue."""
+        if self._refuse_while_busy():
+            return
         self.queue_mode = False
         try:
             ui.close_log()
@@ -2828,17 +2909,8 @@ class RebirthApp:
             )
         body, left, right = self._page("Queue summary", title, subtitle)
 
-        panel = self._panel(body)
-        headers = ["#", "DEVICE", "TARGET", "JOURNAL", "RESULT"]
-        for column, header in enumerate(headers):
-            tk.Label(
-                panel,
-                text=header,
-                bg=PANEL,
-                fg="#6b7485",
-                font=self.f_tag,
-                anchor="w",
-            ).grid(row=0, column=column, sticky="w", padx=(0, 14), pady=(0, 6))
+        # One card per queued device. A five-column table was wider than the
+        # page on a small window and clipped the last columns.
         result_color = {
             PASSED: OK,
             FAILED: BAD,
@@ -2846,27 +2918,43 @@ class RebirthApp:
             RUNNING: WARN,
             PENDING: MUTED,
         }
+        result_bg = {
+            PASSED: "#1b352c",
+            FAILED: "#3a2226",
+            SKIPPED: "#3a3220",
+            RUNNING: "#3a3220",
+            PENDING: PANEL_2,
+        }
         for row_index, row in enumerate(self.device_queue.summary_rows(), 1):
-            for column, value in enumerate(row):
-                fg = TEXT if column < 4 else result_color.get(
-                    self.device_queue.entries[row_index - 1].status, MUTED
-                )
-                tk.Label(
-                    panel,
-                    text=value,
+            status = self.device_queue.entries[row_index - 1].status
+            panel = self._panel(body)
+            line = tk.Frame(panel, bg=PANEL)
+            line.pack(fill="x")
+            self._chip(
+                line,
+                "  %s  " % row[4],
+                result_color.get(status, MUTED),
+                result_bg.get(status, PANEL_2),
+            ).pack(side="left", anchor="n")
+            column = tk.Frame(line, bg=PANEL)
+            column.pack(side="left", fill="x", expand=True, padx=(10, 0))
+            for text, fg, font in (
+                ("%s. %s" % (row[0], row[1]), TEXT, self.f_bold),
+                ("Target: " + row[2], MUTED, self.f_small),
+                ("Journal: " + row[3], MUTED, self.f_small),
+            ):
+                summary_label = tk.Label(
+                    column,
+                    text=text,
                     bg=PANEL,
                     fg=fg,
-                    font=self.f_bold if column == 4 else self.f_body,
+                    font=font,
                     anchor="w",
                     justify="left",
-                    wraplength=210 if column in (1, 2) else 170,
-                ).grid(
-                    row=row_index,
-                    column=column,
-                    sticky="nw",
-                    padx=(0, 14),
-                    pady=4,
+                    wraplength=380,
                 )
+                summary_label.pack(fill="x")
+                self._fit_wrap(summary_label, column, reserve=4)
         counts = self.device_queue.counts()
         note = tk.Label(
             body,
@@ -2898,10 +2986,14 @@ class RebirthApp:
         self._update_rail()
 
     def _queue_start_over(self) -> None:
+        if self._refuse_while_busy():
+            return
         self._start_over()
 
     # ------------------------------------------------------------------ screen 2
     def show_target(self) -> None:
+        if self._refuse_while_busy():
+            return
         if self.device is None:
             self.show_welcome()
             return
@@ -2937,21 +3029,25 @@ class RebirthApp:
 
             heading = tk.Frame(pad, bg=PANEL)
             heading.pack(fill="x")
-            tk.Label(
+            if option.id == self.option.id:
+                chip = self._chip(heading, "  SELECTED  ", ACCENT, "#33201a")
+            else:
+                chip = self._chip(heading, "  " + option.id.upper() + "  ", MUTED, PANEL_2)
+            # Pack the badge first so a long option name cannot clip it.
+            chip.pack(side="right", anchor="n")
+            self._option_chips[option.id] = chip
+            option_name = tk.Label(
                 heading,
                 text=option.name,
                 bg=PANEL,
                 fg=TEXT,
                 font=self.f_medium_bold,
-                wraplength=600,
+                wraplength=420,
                 justify="left",
-            ).pack(side="left", anchor="w")
-            if option.id == self.option.id:
-                chip = self._chip(heading, "  SELECTED  ", ACCENT, "#33201a")
-            else:
-                chip = self._chip(heading, "  " + option.id.upper() + "  ", MUTED, PANEL_2)
-            chip.pack(side="right", anchor="n")
-            self._option_chips[option.id] = chip
+                anchor="w",
+            )
+            option_name.pack(side="left", anchor="w")
+            self._fit_wrap(option_name, heading, reserve=130, floor=140)
 
             tagline = tk.Label(
                 pad,
@@ -3124,6 +3220,8 @@ class RebirthApp:
             pass
 
     def show_ready(self) -> None:
+        if self._refuse_while_busy():
+            return
         if self.device is None:
             self.show_welcome()
             return
@@ -3469,7 +3567,7 @@ class RebirthApp:
         enabled = not missing and not blocked and not ambiguous
         label = "Start device" if self.queue_mode else "Start"
         if ambiguous:
-            label = "Unplug the extra Echo"
+            label = "Unplug the extra device"
         elif blocked:
             label = "Build 8848 - blocked"
         elif missing:
@@ -3494,7 +3592,7 @@ class RebirthApp:
             "Rebirth runs one PowerShell script: Android platform-tools, the "
             "bootloader and MediaTek drivers, the UsbDk filter driver and the "
             "libusb DLL.\n\nWindows will ask for Administrator. This changes "
-            "drivers on this PC; it does not touch the Echo.",
+            "drivers on this PC; it does not touch the device.",
             parent=self.root,
         ):
             return
@@ -3750,7 +3848,7 @@ class RebirthApp:
             self._log_line(jump_note, "ok")
             if self.status_label is not None:
                 self.status_label.configure(
-                    text="Tablet is in fastboot: earlier steps skipped.", fg=OK
+                    text="Device is in fastboot: earlier steps skipped.", fg=OK
                 )
         # One click starts the whole plan. Safe steps, downloads and console
         # scripts run by themselves; the run stops only at a real device
@@ -3823,6 +3921,8 @@ class RebirthApp:
 
     # ------------------------------------------------------------------ screen 4
     def show_steps(self) -> None:
+        if self._refuse_while_busy():
+            return
         if self.session is None:
             self.show_ready()
             return
@@ -3851,8 +3951,12 @@ class RebirthApp:
             pady=4,
         )
         self.step_pill.pack(side="left")
-        self.step_title = tk.Label(top, text="", bg=BG, fg=TEXT, font=self.f_h2)
-        self.step_title.pack(side="left", padx=12)
+        self.step_title = tk.Label(
+            top, text="", bg=BG, fg=TEXT, font=self.f_h2,
+            justify="left", anchor="w", wraplength=300,
+        )
+        self.step_title.pack(side="left", fill="x", expand=True, padx=12)
+        self._fit_wrap(self.step_title, top, reserve=230, floor=130)
         self.step_chip = tk.Label(
             top, text="", bg=PANEL_2, fg=MUTED, font=self.f_small_bold, padx=9, pady=4
         )
@@ -3872,12 +3976,19 @@ class RebirthApp:
         self.progress.pack(fill="x", pady=(14, 4))
         meta_row = tk.Frame(head, bg=BG)
         meta_row.pack(fill="x")
-        self.step_meta = tk.Label(meta_row, text="", bg=BG, fg=MUTED, font=self.f_small)
-        self.step_meta.pack(side="left")
-        # Drop-down that jumps to any step. It sits under the title so the
-        # footer stays uncluttered. Choosing a later step silently marks the
-        # steps before it done, the same as pressing Skip step on each one.
-        jump_wrap = tk.Frame(meta_row, bg=BG)
+        self.step_meta = tk.Label(
+            meta_row, text="", bg=BG, fg=MUTED, font=self.f_small,
+            justify="left", anchor="w", wraplength=420,
+        )
+        self.step_meta.pack(side="left", fill="x", expand=True)
+        self._fit_wrap(self.step_meta, meta_row, reserve=4)
+        # Drop-down that jumps to any step. It gets its own row below the
+        # device name so the two never fight for one line on a small window.
+        # Choosing a later step silently marks the steps before it done, the
+        # same as pressing Skip step on each one.
+        jump_row = tk.Frame(head, bg=BG)
+        jump_row.pack(fill="x", pady=(6, 0))
+        jump_wrap = tk.Frame(jump_row, bg=BG)
         jump_wrap.pack(side="right")
         tk.Label(
             jump_wrap,
@@ -3891,7 +4002,7 @@ class RebirthApp:
             jump_wrap,
             textvariable=self.jump_var,
             state="readonly",
-            width=42,
+            width=46,
             style="Rebirth.TCombobox",
         )
         self.jump_box.pack(side="left")
@@ -3973,6 +4084,8 @@ class RebirthApp:
             wraplength=620,
         )
         self.complete_note.pack(fill="x")
+        self._fit_wrap(self.complete_note, complete_text, reserve=4)
+
         self.complete_box.grid(row=2, column=0, sticky="ew", padx=44, pady=(10, 0))
         self.complete_box.grid_remove()
 
@@ -4010,6 +4123,7 @@ class RebirthApp:
             wraplength=620,
         )
         self.attention_note.pack(fill="x")
+        self._fit_wrap(self.attention_note, attention_text, reserve=4)
         self.attention_box.grid(row=2, column=0, sticky="ew", padx=44, pady=(10, 0))
         self.attention_box.grid_remove()
 
@@ -4027,6 +4141,7 @@ class RebirthApp:
             wraplength=640,
         )
         self.error_title.pack(fill="x", padx=16, pady=(12, 2))
+        self._fit_wrap(self.error_title, self.error_box, reserve=32)
         self.error_hint = tk.Label(
             self.error_box,
             text="",
@@ -4038,6 +4153,7 @@ class RebirthApp:
             wraplength=640,
         )
         self.error_hint.pack(fill="x", padx=16)
+        self._fit_wrap(self.error_hint, self.error_box, reserve=32)
         self.error_actions = tk.Frame(self.error_box, bg="#261a1d")
         self.error_actions.pack(fill="x", padx=12, pady=(6, 10))
 
@@ -4087,10 +4203,17 @@ class RebirthApp:
         divider.grid(row=5, column=0, sticky="ew", padx=44, pady=(10, 0))
         footer = tk.Frame(outer, bg=BG)
         footer.grid(row=6, column=0, sticky="ew", padx=44, pady=(12, 18))
+        # Two footer rows keep every control inside a narrow window. The tools
+        # row holds the optional actions; the actions row holds Back, the
+        # status line and the one primary button.
+        tools_row = tk.Frame(footer, bg=BG)
+        tools_row.pack(fill="x", pady=(0, 8))
+        actions_row = tk.Frame(footer, bg=BG)
+        actions_row.pack(fill="x")
         # Pack the primary button first so long labels or the extra Run again
         # button can never push Next or Run step off the right edge.
         self.primary = self._button(
-            footer,
+            actions_row,
             "Run step",
             self._on_primary,
             "primary",
@@ -4098,7 +4221,7 @@ class RebirthApp:
         )
         self.primary.pack(side="right")
         self.back_btn = self._button(
-            footer,
+            actions_row,
             "Back",
             self._go_back,
             "ghost",
@@ -4106,15 +4229,15 @@ class RebirthApp:
         )
         self.back_btn.pack(side="left")
         self.plan_btn = self._button(
-            footer,
+            tools_row,
             "View plan",
             self._show_plan,
             "subtle",
             tip="Read every step of this target in one window.",
         )
-        self.plan_btn.pack(side="left", padx=(8, 0))
+        self.plan_btn.pack(side="left")
         self.restart_btn = self._button(
-            footer,
+            tools_row,
             "Start over",
             self._reset_target,
             "ghost",
@@ -4125,25 +4248,25 @@ class RebirthApp:
         )
         self.restart_btn.pack(side="left", padx=(8, 0))
         self.rerun_btn = self._button(
-            footer,
+            actions_row,
             "Run again",
             self._rerun,
             "ghost",
             tip="Run this step again, for example after fixing the cause.",
         )
         self.skip_btn = self._button(
-            footer,
+            tools_row,
             "Skip step",
             self._skip_step,
             "subtle",
             tip=(
                 "Mark this step as done without running it, for when the "
-                "tablet is already past it."
+                "device is already past it."
             ),
         )
         self.skip_btn.pack(side="left", padx=(8, 0))
         self.auto_check = tk.Checkbutton(
-            footer,
+            tools_row,
             text="Auto-advance",
             variable=self.auto_var,
             command=self._toggle_auto_advance,
@@ -4164,7 +4287,7 @@ class RebirthApp:
             "Move to the next step by itself when this one finishes.",
         )
         self.runall_btn = self._small_button(
-            footer,
+            tools_row,
             "Run all",
             self._toggle_auto_run,
             "subtle",
@@ -4172,7 +4295,7 @@ class RebirthApp:
         )
         self.runall_btn.pack(side="left", padx=(8, 0))
         self.status_label = tk.Label(
-            footer, text="", bg=BG, fg=MUTED, font=self.f_body
+            actions_row, text="", bg=BG, fg=MUTED, font=self.f_body
         )
         self.status_label.pack(side="left", padx=14)
 
@@ -4234,6 +4357,8 @@ class RebirthApp:
         self._clear_log()
         self.complete_box.grid_remove()
         self.back_btn.configure(state="normal" if self.index > 0 else "disabled")
+        if getattr(self, "restart_btn", None) is not None:
+            self.restart_btn.configure(state="normal")
         self.rerun_btn.pack_forget()
         if self.skip_btn is not None:
             # Keep Skip usable even on a completed step: backwards navigation
@@ -4466,7 +4591,7 @@ class RebirthApp:
                 session.mark_pending(target_step)
             session.ctx.extra["fastboot"] = detect.find_tool("fastboot") or "fastboot"
             return (
-                "Tablet is in fastboot. Steps that need adb (unlock and files) "
+                "Device is in fastboot. Steps that need adb (unlock and files) "
                 "were already done, so Rebirth marked them complete and "
                 "starts at step %d: %s." % (target + 1, target_step.title)
             )
@@ -4500,7 +4625,7 @@ class RebirthApp:
                 session.mark_pending(target_step)
             session.ctx.extra["fastboot"] = detect.find_tool("fastboot") or "fastboot"
             return (
-                "Tablet is in fastboot. Rebirth marked the file step complete "
+                "Device is in fastboot. Rebirth marked the file step complete "
                 "and starts at step %d: %s." % (target + 1, target_step.title)
             )
         if option_id == "unlock" and "unlock" in ids:
@@ -4509,7 +4634,7 @@ class RebirthApp:
                 if not session.is_done(step):
                     session.mark_done(step)
             return (
-                "Tablet is in fastboot, so the unlock already happened. The "
+                "Device is in fastboot, so the unlock already happened. The "
                 "earlier steps were marked complete. Reboot to TWRP to finish "
                 "the last check."
             )
@@ -4601,6 +4726,8 @@ class RebirthApp:
             self.back_btn.configure(state="disabled")
         if self.skip_btn is not None:
             self.skip_btn.configure(state="disabled")
+        if getattr(self, "restart_btn", None) is not None:
+            self.restart_btn.configure(state="disabled")
         if self.jump_box is not None:
             self.jump_box.configure(state="disabled")
         if self.step_chip is not None:
@@ -4942,6 +5069,8 @@ class RebirthApp:
         # with auto-advance off (or a rerun of an old step) must give it back.
         if self.back_btn is not None:
             self.back_btn.configure(state="normal" if self.index > 0 else "disabled")
+        if getattr(self, "restart_btn", None) is not None:
+            self.restart_btn.configure(state="normal")
         if self.jump_box is not None:
             self.jump_box.configure(state="readonly")
         if self.complete_box is not None:
@@ -4978,6 +5107,8 @@ class RebirthApp:
         # return to the previous step and fix the cause.
         if self.back_btn is not None:
             self.back_btn.configure(state="normal" if self.index > 0 else "disabled")
+        if getattr(self, "restart_btn", None) is not None:
+            self.restart_btn.configure(state="normal")
         if self.jump_box is not None:
             self.jump_box.configure(state="readonly")
         self.error_title.configure(text=message)
@@ -5126,6 +5257,8 @@ class RebirthApp:
 
     # ------------------------------------------------------------------ done
     def show_done(self) -> None:
+        if self._refuse_while_busy():
+            return
         if self.screen == "done":
             return
         if self.queue_mode:
@@ -5185,15 +5318,18 @@ class RebirthApp:
             tk.Label(
                 row, text=label.upper(), bg=PANEL, fg="#6b7485", font=self.f_tag, width=7, anchor="w"
             ).pack(side="left")
-            tk.Label(
+            value_label = tk.Label(
                 row,
                 text=value,
                 bg=PANEL,
                 fg=TEXT if label != "Log" else MUTED,
                 font=self.f_body if label != "Log" else self.f_mono,
-                wraplength=620,
+                wraplength=460,
                 justify="left",
-            ).pack(side="left", anchor="w")
+                anchor="w",
+            )
+            value_label.pack(side="left", fill="x", expand=True)
+            self._fit_wrap(value_label, row, reserve=64, floor=140)
 
         self._subhead(body, "What now")
         notes = NEXT_STEPS.get(
@@ -5206,15 +5342,18 @@ class RebirthApp:
             tk.Label(bullet, text="\u2022", bg=BG, fg=ACCENT, font=self.f_bold).pack(
                 side="left", anchor="n"
             )
-            tk.Label(
+            bullet_text = tk.Label(
                 bullet,
                 text=note,
                 bg=BG,
                 fg=MUTED,
                 font=self.f_body,
-                wraplength=640,
+                wraplength=460,
                 justify="left",
-            ).pack(side="left", anchor="w", padx=(8, 0))
+                anchor="w",
+            )
+            bullet_text.pack(side="left", fill="x", expand=True, padx=(8, 0))
+            self._fit_wrap(bullet_text, bullet, reserve=24, floor=140)
         if self.device is not None:
             for note in self.device.notes:
                 bullet = tk.Frame(body, bg=BG)
@@ -5222,15 +5361,18 @@ class RebirthApp:
                 tk.Label(bullet, text="\u2022", bg=BG, fg="#4f5766", font=self.f_bold).pack(
                     side="left", anchor="n"
                 )
-                tk.Label(
+                bullet_note = tk.Label(
                     bullet,
                     text=note,
                     bg=BG,
                     fg="#6b7485",
                     font=self.f_small,
-                    wraplength=640,
+                    wraplength=460,
                     justify="left",
-                ).pack(side="left", anchor="w", padx=(8, 0))
+                    anchor="w",
+                )
+                bullet_note.pack(side="left", fill="x", expand=True, padx=(8, 0))
+                self._fit_wrap(bullet_note, bullet, reserve=24, floor=140)
 
         log_button = self._button(
             left, "View log", self._open_log, "ghost", tip="Open the run log file."
@@ -5394,6 +5536,8 @@ class RebirthApp:
             messagebox.showinfo("Rebirth", "No log file exists yet for this device.")
 
     def _start_over(self) -> None:
+        if self._refuse_while_busy():
+            return
         if self.session is not None:
             try:
                 ui.close_log()
@@ -5949,7 +6093,7 @@ class RebirthApp:
                 "Rebirth",
                 "A step is still running. Closing this window will not stop a console step "
                 "that is already open, and interrupting a boot-chain write can brick the "
-                "Echo.\n\nClose anyway?",
+                "device.\n\nClose anyway?",
                 parent=self.root,
                 icon="warning",
                 default="no",
@@ -5985,7 +6129,7 @@ class RebirthApp:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="rebirth-gui",
-        description="Rebirth desktop app: a click-through Echo jailbreak.",
+        description="Rebirth desktop app: a guided Amazon device unlock tool.",
     )
     parser.add_argument("--device", default=None, help="checkers or biscuit")
     parser.add_argument("--option", default=None, help="firmware option id")
