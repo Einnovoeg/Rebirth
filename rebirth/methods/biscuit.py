@@ -18,6 +18,7 @@ import glob
 import hashlib
 import os
 import shutil
+import subprocess
 import sys
 from typing import Dict, List, Optional
 
@@ -132,7 +133,21 @@ def gate_runner(ctx: Context) -> Optional[str]:
         winget = shutil.which("winget")
         if not winget:
             return "winget is not available. Install uv from https://docs.astral.sh/uv/ and run again."
-        code = os.system('"%s" install --id astral-sh.uv -e --accept-source-agreements --accept-package-agreements' % winget)
+        try:
+            code = subprocess.run(
+                [
+                    winget,
+                    "install",
+                    "--id",
+                    "astral-sh.uv",
+                    "-e",
+                    "--accept-source-agreements",
+                    "--accept-package-agreements",
+                ],
+                check=False,
+            ).returncode
+        except OSError as error:
+            return "Could not start winget: %s" % error
         if code != 0:
             return "uv installation did not complete. Install it manually and run again."
         preflight.refresh_path()

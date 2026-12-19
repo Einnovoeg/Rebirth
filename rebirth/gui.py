@@ -37,6 +37,7 @@ from . import (
     ui,
 )
 from . import wiki
+from . import settings as settings_store
 from .catalog import CHECKERS, Device, FirmwareOption, all_devices, firmware_verdict, resolve
 from .methods import checkers as checkers_method
 from .queue import DeviceQueue, FAILED, PASSED, PENDING, RUNNING, SKIPPED
@@ -68,6 +69,41 @@ OK = "#46d99b"
 WARN = "#ffc857"
 BAD = "#ff6b6b"
 LINK = "#79c0ff"
+
+THEMES = {
+    "dark": {
+        "BG": "#101217", "RAIL": "#0b0d11", "PANEL": "#191c24", "PANEL_2": "#222630",
+        "BORDER": "#2c313d", "GHOST_HOVER": "#2b313d", "TEXT": "#e7eaf1", "MUTED": "#98a2b4",
+        "ACCENT": "#ff6b35", "ACCENT_HOVER": "#ff8255", "ACCENT_INK": "#171310",
+        "OK": "#46d99b", "WARN": "#ffc857", "BAD": "#ff6b6b", "LINK": "#79c0ff",
+    },
+    "midnight": {
+        "BG": "#0c1420", "RAIL": "#080e17", "PANEL": "#131e2d", "PANEL_2": "#1b2a3d",
+        "BORDER": "#273a52", "GHOST_HOVER": "#243850", "TEXT": "#e6edf7", "MUTED": "#94a6bf",
+        "ACCENT": "#ff8a4c", "ACCENT_HOVER": "#ffa06b", "ACCENT_INK": "#17120e",
+        "OK": "#4adeaa", "WARN": "#ffd166", "BAD": "#ff7580", "LINK": "#7cc4ff",
+    },
+    "graphite": {
+        "BG": "#17181a", "RAIL": "#101113", "PANEL": "#202226", "PANEL_2": "#2a2d33",
+        "BORDER": "#383c44", "GHOST_HOVER": "#343840", "TEXT": "#eceef2", "MUTED": "#a0a7b3",
+        "ACCENT": "#ffb454", "ACCENT_HOVER": "#ffc57a", "ACCENT_INK": "#1a1510",
+        "OK": "#5ee0a5", "WARN": "#ffd166", "BAD": "#ff7a7a", "LINK": "#8ec5ff",
+    },
+    "contrast": {
+        "BG": "#000000", "RAIL": "#000000", "PANEL": "#0d0d0d", "PANEL_2": "#1c1c1c",
+        "BORDER": "#6b6b6b", "GHOST_HOVER": "#333333", "TEXT": "#ffffff", "MUTED": "#c7c7c7",
+        "ACCENT": "#ffd400", "ACCENT_HOVER": "#ffe14d", "ACCENT_INK": "#000000",
+        "OK": "#5cff9d", "WARN": "#ffd400", "BAD": "#ff5555", "LINK": "#7cc4ff",
+    },
+}
+
+
+def apply_theme(name: str) -> str:
+    """Set the module colour palette; unknown names fall back to Dark."""
+    key = name if name in THEMES else "dark"
+    globals().update(THEMES[key])
+    return key
+
 
 WINGET = {
     "adb": [
@@ -466,6 +502,7 @@ class Tooltip:
 
     _popup: Optional[tk.Toplevel] = None
     _label: Optional[tk.Label] = None
+    enabled = True
 
     def __init__(self, widget, text: str, delay: int = TIP_DELAY):
         self.widget = widget
@@ -480,6 +517,8 @@ class Tooltip:
     def _schedule(self, _event=None) -> None:
         """Start the delay again from zero on every fresh hover."""
         self._cancel()
+        if not Tooltip.enabled:
+            return
         try:
             self._job = self.widget.after(self.delay, self._show)
         except tk.TclError:
@@ -496,7 +535,7 @@ class Tooltip:
 
     def _show(self) -> None:
         self._job = None
-        if not self.text:
+        if not self.text or not Tooltip.enabled:
             return
         try:
             if not self.widget.winfo_exists():
@@ -563,11 +602,16 @@ class RebirthApp:
         if tk is None:
             raise RuntimeError("tkinter is not available")
         _enable_dpi_awareness()
+        self.settings = settings_store.load()
+        apply_theme(str(self.settings.get("theme", "dark")))
+        Tooltip.enabled = bool(self.settings.get("hover_tips", True))
         self.root = tk.Tk()
         self.root.title("%s %s  -  Amazon device unlock" % (__app_name__, __version__))
         self.root.configure(bg=BG)
         self._set_window_icon()
-        self.auto_var = tk.BooleanVar(master=self.root, value=True)
+        self.auto_var = tk.BooleanVar(
+            master=self.root, value=bool(self.settings.get("auto_advance", True))
+        )
         self.scale = self._apply_dpi()
         # The layout is designed at 900x520; scale that minimum with the display
         # so it still fits a 1366x768 laptop at 125% (where it becomes 1125x650).
@@ -614,7 +658,7 @@ class RebirthApp:
         # Unattended running and the live "still working" spinner. `manual`
         # steps pause the run; everything else is advanced automatically.
         self.auto_run = False
-        self.auto_advance = True
+        self.auto_advance = bool(self.settings.get("auto_advance", True))
         self._resume_auto = False
         self.launched_step = None
         self._advance_job = None
@@ -865,6 +909,17 @@ class RebirthApp:
             fg="#5b6474",
             font=self.f_small,
         ).pack(anchor="w")
+        settings_link = tk.Label(
+            bottom,
+            text="Settings",
+            bg=RAIL,
+            fg=MUTED,
+            font=self.f_small,
+            cursor="hand2",
+        )
+        settings_link.pack(anchor="w", pady=(6, 0))
+        settings_link.bind("<Button-1>", lambda event: self.show_settings())
+        Tooltip(settings_link, "Theme and behaviour choices for Rebirth.")
         sources = tk.Label(
             bottom,
             text="Sources & credits",
@@ -1337,6 +1392,264 @@ class RebirthApp:
         if self.device is None:
             return self.assets
         return os.path.join(self.assets, self.device.codename)
+
+    # ------------------------------------------------------------------ settings
+    def _save_settings(self) -> bool:
+        try:
+            self.settings = settings_store.save(self.settings)
+        except OSError as error:
+            messagebox.showerror(
+                "Settings",
+                "Could not save settings:\n\n%s" % error,
+                parent=self.root,
+            )
+            return False
+        return True
+
+    def _setting_toggle(self, parent, key: str, text: str, tip: str):
+        var = tk.BooleanVar(master=self.root, value=bool(self.settings.get(key, False)))
+
+        def changed():
+            self.settings[key] = bool(var.get())
+            self._save_settings()
+            if key == "hover_tips":
+                Tooltip.enabled = bool(var.get())
+                if not Tooltip.enabled and Tooltip._popup is not None:
+                    try:
+                        Tooltip._popup.withdraw()
+                    except tk.TclError:
+                        pass
+            elif key == "auto_advance":
+                self.auto_advance = bool(var.get())
+                try:
+                    self.auto_var.set(self.auto_advance)
+                except tk.TclError:
+                    pass
+
+        check = tk.Checkbutton(
+            parent,
+            text=text,
+            variable=var,
+            command=changed,
+            bg=PANEL,
+            fg=TEXT,
+            activebackground=PANEL,
+            activeforeground=TEXT,
+            selectcolor=PANEL_2,
+            font=self.f_body,
+            anchor="w",
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+            padx=2,
+            pady=4,
+        )
+        check.pack(anchor="w", fill="x")
+        Tooltip(check, tip)
+        return check
+
+    def _rebuild_ui(self) -> None:
+        """Redraw the window after a theme change, keeping saved progress."""
+        if self.busy:
+            messagebox.showinfo(
+                "Settings",
+                "A step is running. Change the theme after it finishes.",
+                parent=self.root,
+            )
+            return
+        self._pause_auto("")
+        for job in ("_advance_job", "_auto_job", "_spin_job"):
+            self._cancel_job(job)
+        if Tooltip._popup is not None:
+            try:
+                Tooltip._popup.withdraw()
+            except tk.TclError:
+                pass
+        for child in list(self.root.winfo_children()):
+            child.destroy()
+        self.stage_widgets = []
+        self.spinner = None
+        self._spin_arc = None
+        self.attention_box = None
+        self.auto_check = None
+        self.runall_btn = None
+        self.log = None
+        self.primary = None
+        self.back_btn = None
+        self.skip_btn = None
+        self.jump_box = None
+        self.jump_var = None
+        self.status_label = None
+        self.fetch_label = None
+        self.scan_label = None
+        self.firmware_label = None
+        self.diagnostics_link = None
+        self.recovery_link = None
+        self._chips = {}
+        self._style()
+        self._build_shell()
+        self.show_settings()
+
+    def _change_theme(self, name: str) -> None:
+        if name not in settings_store.THEMES or name == self.settings.get("theme"):
+            return
+        self.settings["theme"] = name
+        self._save_settings()
+        apply_theme(name)
+        try:
+            self.root.configure(bg=BG)
+        except tk.TclError:
+            pass
+        self._rebuild_ui()
+
+    def _reset_settings(self) -> None:
+        if not messagebox.askyesno(
+            "Reset settings",
+            "Return every setting to its default?\n\nThis does not touch the "
+            "device journal or any files.",
+            parent=self.root,
+            default="no",
+        ):
+            return
+        previous_theme = self.settings.get("theme")
+        self.settings = dict(settings_store.DEFAULTS)
+        self._save_settings()
+        Tooltip.enabled = True
+        self.auto_advance = True
+        try:
+            self.auto_var.set(True)
+        except tk.TclError:
+            pass
+        if previous_theme != self.settings["theme"]:
+            apply_theme(str(self.settings["theme"]))
+            try:
+                self.root.configure(bg=BG)
+            except tk.TclError:
+                pass
+            self._rebuild_ui()
+        else:
+            self.show_settings()
+
+    def show_settings(self) -> None:
+        if self.busy:
+            messagebox.showinfo(
+                "Settings",
+                "A step is running. Wait for it to finish, then open Settings again.",
+                parent=self.root,
+            )
+            return
+        self.screen = "settings"
+        self._set_stage(-1)
+        body, left, right = self._page(
+            "Settings",
+            "Make Rebirth yours",
+            "Changes save as you make them. Nothing here touches a connected device.",
+        )
+
+        self._subhead(body, "Appearance", "Pick a theme")
+        theme_row = tk.Frame(body, bg=BG)
+        theme_row.pack(fill="x", pady=(0, 8))
+        current = str(self.settings.get("theme", "dark"))
+        for key, label in settings_store.THEMES.items():
+            kind = "primary" if key == current else "ghost"
+            button = self._small_button(
+                theme_row,
+                label,
+                lambda name=key: self._change_theme(name),
+                kind=kind,
+                tip="Switch to the %s theme now." % label.lower(),
+            )
+            button.pack(side="left", padx=(0, 8))
+        tk.Label(
+            body,
+            text="The selected theme is saved for the next time you open Rebirth.",
+            bg=BG,
+            fg=MUTED,
+            font=self.f_small,
+        ).pack(anchor="w", pady=(0, 6))
+
+        self._subhead(body, "Behaviour", "Tick the options you want")
+        panel = self._panel(body)
+        self._setting_toggle(
+            panel,
+            "auto_scan",
+            "Scan for devices automatically",
+            "Check USB every few seconds and keep the mode bar current.",
+        )
+        self._setting_toggle(
+            panel,
+            "auto_advance",
+            "Move to the next step by itself",
+            "Start the next step when the current one finishes. Manual steps still wait for you.",
+        )
+        self._setting_toggle(
+            panel,
+            "remember_target",
+            "Reuse the last target for this device",
+            "Preselect the target you chose last time for the same device.",
+        )
+        self._setting_toggle(
+            panel,
+            "reduce_motion",
+            "Reduce motion",
+            "Stop the spinner animation. The timer still updates while a step runs.",
+        )
+        self._setting_toggle(
+            panel,
+            "hover_tips",
+            "Show hover tips",
+            "Show the short hint when the pointer rests on a button or field.",
+        )
+        self._setting_toggle(
+            panel,
+            "confirm_close",
+            "Ask before closing during a step",
+            "Warn before closing the window while a step is still running.",
+        )
+
+        self._subhead(body, "Files and help", "Settings are stored as plain JSON")
+        links = tk.Frame(body, bg=BG)
+        links.pack(fill="x", pady=(0, 8))
+        for text, command, tip in (
+            (
+                "Open settings folder",
+                lambda: self._open_path(os.path.dirname(settings_store.settings_path())),
+                "Open the folder that holds settings.json and the device journal.",
+            ),
+            (
+                "Open workspace",
+                self._open_workspace,
+                "Open the folder with downloaded files and logs.",
+            ),
+            (
+                "Recovery guide",
+                self._show_recovery,
+                "Read the last saved step and what to do next.",
+            ),
+            (
+                "Reset settings",
+                self._reset_settings,
+                "Put every option on this page back to its default.",
+            ),
+        ):
+            button = self._small_button(links, text, command, "subtle", tip=tip)
+            button.pack(side="left", padx=(0, 8))
+
+        tk.Label(
+            left,
+            text="Saved automatically. Rebirth stores no personal data in settings.",
+            bg=BG,
+            fg=MUTED,
+            font=self.f_small,
+        ).pack(side="left")
+        self._button(
+            right,
+            "Back to Home",
+            self.show_welcome,
+            "primary",
+            tip="Return to the device picker.",
+        ).pack(side="right")
+        self._update_rail()
 
     # ------------------------------------------------------------------ screen 1
     # ------------------------------------------------------------ welcome / wiki
@@ -2513,11 +2826,12 @@ class RebirthApp:
         )
 
         if self.option is None:
-            last = self._journal().last_option()
+            last = self._journal().last_option() if self.settings.get("remember_target", True) else ""
             self.option = self.device.options[0]
-            for option in self.device.options:
-                if option.id == last:
-                    self.option = option
+            if last:
+                for option in self.device.options:
+                    if option.id == last:
+                        self.option = option
 
         self._option_cards = {}
         self._option_chips = {}
@@ -2687,7 +3001,7 @@ class RebirthApp:
             raw = self._raw_serials()
             if len(raw) > 1:
                 text = (
-                    "More than one matching Echo is connected (%s). Unplug all but "
+                    "More than one matching device is connected (%s). Unplug all but "
                     "one; Rebirth will not guess which serial owns the progress."
                     % ", ".join(raw)
                 )
@@ -2696,22 +3010,22 @@ class RebirthApp:
                 serial = clean_serial(raw[0])
                 if serial:
                     text = (
-                        "Serial %s. Progress is saved for this physical Echo only."
+                        "Serial %s. Progress is saved for this device only."
                         % serial
                     )
                     color = OK
                 else:
                     text = (
                         "The serial reported (%s) is a generic bootloader value. "
-                        "Progress is kept for this run only, so another Echo cannot "
+                        "Progress is kept for this run only, so another device cannot "
                         "inherit it." % raw[0]
                     )
                     color = WARN
             else:
                 text = (
                     "No serial is readable yet. Progress is kept for this run only, "
-                    "so a second identical Echo cannot inherit it. Connect this Echo "
-                    "with adb or fastboot to enable resume."
+                    "so another identical device cannot inherit it. Connect the device "
+                    "in adb or fastboot to enable resume."
                 )
                 color = WARN
         try:
@@ -3214,7 +3528,7 @@ class RebirthApp:
         if confirm and not messagebox.askyesno(
             "Start over",
             "Forget every completed step for:\n\n%s\n\nA later run begins at step 1. "
-            "Nothing on the Echo is changed." % self.option.name,
+            "Nothing on the device is changed." % self.option.name,
             parent=self.root,
             default="no",
         ):
@@ -3282,9 +3596,9 @@ class RebirthApp:
                 serials = []
             if len(serials) > 1:
                 messagebox.showwarning(
-                    "More than one matching Echo",
+                    "More than one matching device",
                     "Rebirth sees these serials:\n\n%s\n\nUnplug all but one. It "
-                    "will not guess which Echo owns the saved progress."
+                    "will not guess which device owns the saved progress."
                     % "\n".join(serials),
                     parent=self.root,
                 )
@@ -3297,9 +3611,9 @@ class RebirthApp:
                 messagebox.showwarning(
                     "Serial not confirmed",
                     "Rebirth could not read a serial from adb or fastboot just now.\n\n"
-                    "This run can continue, but its progress will not be saved; a "
-                    "second identical Echo cannot inherit it. Reconnect the Echo in "
-                    "Fire OS, fastboot or TWRP to enable resume.",
+                    "This run can continue, but its progress will not be saved; "
+                    "another identical device cannot inherit it. Reconnect the device "
+                    "in Fire OS, fastboot or TWRP to enable resume.",
                     parent=self.root,
                 )
         extra = dict(self.files)
@@ -4307,6 +4621,8 @@ class RebirthApp:
 
     def _toggle_auto_advance(self) -> None:
         self.auto_advance = bool(self.auto_var.get())
+        self.settings["auto_advance"] = self.auto_advance
+        self._save_settings()
 
     def _toggle_auto_run(self) -> None:
         if self.auto_run:
@@ -4450,15 +4766,17 @@ class RebirthApp:
         try:
             if self.spinner is None or not self.spinner.winfo_exists():
                 return
-            self._spin_angle = (self._spin_angle - 18) % 360
-            if self._spin_arc is not None:
-                self.spinner.itemconfigure(self._spin_arc, start=self._spin_angle)
+            calm = bool(self.settings.get("reduce_motion", False))
+            if not calm:
+                self._spin_angle = (self._spin_angle - 18) % 360
+                if self._spin_arc is not None:
+                    self.spinner.itemconfigure(self._spin_arc, start=self._spin_angle)
             elapsed = int(time.monotonic() - self._busy_since)
             if self.status_label is not None and elapsed >= 1:
                 self.status_label.configure(
                     text="%s  %ds" % (self._busy_label, elapsed), fg=MUTED
                 )
-            self._spin_job = self.root.after(80, self._spin_tick)
+            self._spin_job = self.root.after(450 if calm else 80, self._spin_tick)
         except tk.TclError:
             return
 
@@ -5281,7 +5599,12 @@ class RebirthApp:
         """
         try:
             if self.root.winfo_exists():
-                if not self.scanning and not self.closing and not self.busy:
+                if (
+                    self.settings.get("auto_scan", True)
+                    and not self.scanning
+                    and not self.closing
+                    and not self.busy
+                ):
                     # Run in the background without redrawing the page first.
                     # The result handler redraws only when the USB data changes.
                     self._scan(silent=True)
@@ -5524,7 +5847,7 @@ class RebirthApp:
         return bool(self._queue_prompt("confirm", prompt, bool(default)))
 
     def _on_close(self) -> None:
-        if self.busy and not self.closing:
+        if self.busy and not self.closing and self.settings.get("confirm_close", True):
             if not messagebox.askyesno(
                 "Rebirth",
                 "A step is still running. Closing this window will not stop a console step "
