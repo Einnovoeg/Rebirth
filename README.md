@@ -6,10 +6,10 @@ e-readers, and Fire tablets and Fire TV.**
 Echoes use their public amonet/firebreak routes over micro-USB. Kindles use the
 software jailbreaks - SpiderCat, Véra, WinterBreak2, Nosebleed, Sanctuary,
 WinterBreak, SpringBreak and AdBreak - routed by firmware, with no bootloader
-work. Fire tablets and Fire TV
-get the no-root plan: Google Play with certification, a real install/update
-test, debloat and OTA blocking over adb. No case opening, no soldering and no
-test pads for the routes supported here.
+work. Fire tablets and Fire TV get the no-root plan: Google Play with
+certification, a real install/update test, debloat and OTA blocking over adb.
+Some Fire routes need a case opening or a pin short; the app says so in their
+steps.
 
 ```
   +--------------------------------------------------------------+
@@ -102,8 +102,8 @@ falls back to a FireISO Linux live USB), followed by LineageOS.
   `tank` (Stick 2nd gen), and the micro-USB Fire 7 models (`ford`, `austin`,
   `mustang`). The remaining Fire tablets and Fire TV models get the no-root
   plan.
-* **Not a magic wand.** The Show 5 and Echo unlocks rewrite the boot chain. If
-  one is interrupted, the device can brick. Read the warnings.
+* **Brick risk.** The Show 5 and Echo unlocks rewrite the boot chain. If one
+  is interrupted, the device can brick. Read the warnings.
 * **Not affiliated with Amazon.** Unlocking voids warranties and removes Amazon
   services from the device if you install LineageOS.
 
@@ -254,7 +254,7 @@ Data lives in `~/Library/Application Support/Rebirth`. See
 
 ---
 
-## Downloads: nothing to find by hand
+## Downloads and checks
 
 Every file a run needs is fetched into the workspace and checked before it is
 used. You do not open a forum, pick a mirror or move a file. Rebirth downloads
@@ -627,7 +627,7 @@ WSL run (amonet's `bootrom-step.sh`); Rebirth has no automatic unbrick target.
 
 ### Device wiki, search and live plug-in detection
 
-The first screen is now a searchable specification wiki:
+The first screen is a searchable list of supported devices:
 
 * **Search box**: type a device name, model number (for example `KFONWI`), codename, year, SoC or feature. Each row shows a badge: METHOD AVAILABLE, GUIDED (LINUX/MANUAL), LEGACY / LIMITED or NO PUBLIC METHOD. The panel above the list shows the selected model's image, display/RAM specs, method, available options, firmware notes and a source link. Nothing needs to be plugged in to search.
 * **Autodetect panel**: while the app is open it rescans USB every few seconds. When a device is found it appears at the top with its image, name, model/year/codename, serial/build, specs, **boot mode** (Fire OS normal, Recovery/TWRP, ADB unauthorized/offline, Fastboot, MediaTek BootROM, preloader or MTP storage) and the options available for it. Each option has a **Use** button that jumps straight to the ready check, so no scrolling through the device list is needed. Unknown USB devices and MTP Kindles also show their mode and what to do next.
@@ -885,8 +885,10 @@ Read [docs/METHODS.md](docs/METHODS.md) for the technical chain and
   private, and turn USB debugging off when you are done.
 * Do not share a diagnostics bundle without reading it first. It contains
   device serials and your local user name.
-* The repository has no personal data or credentials. The only personal link is
-  the optional Buy Me a Coffee link near the end of this file.
+* The repository publishes no real name, email address, local path or device
+  serial. The public GitHub account name is part of the repository URL and the
+  macOS bundle identifier. The only support link is the optional Buy Me a
+  Coffee link near the end of this file.
 
 ---
 
@@ -950,10 +952,11 @@ a plan with a device you care about.
   page.
 * **The Show 8 and Show 5 (2nd gen) LineageOS target does not make a restore
   point for you.** The Show 5 (1st gen) target does.
-* **CI is new.** `.github/workflows/build.yml` builds Windows and macOS
-  artifacts on pushes and pull requests. The test suite stays local and is not
-  uploaded to GitHub. The workflow was added while working on Windows, so its
-  first macOS run is still to be checked.
+* **Build checks do not cover every screen.** `.github/workflows/build.yml`
+  builds the Windows and macOS artifacts on pushes and pull requests. The
+  macOS job checks both CPU architectures and runs `RebirthCLI --version`. The
+  test suite stays local and is not uploaded to GitHub. The desktop GUI and
+  the device steps still need testing by hand.
 
 ---
 
@@ -998,8 +1001,9 @@ If Rebirth saved you time, you can buy me a coffee:
 
 The exploits are not mine. They are:
 
-* **R0rt1z2** - amonet (MediaTek BROM/preloader/LK exploit) and the Echo Show,
-  Echo Dot 2 and Echo 2 unlock threads on XDA.
+* **R0rt1z2** - amonet (MediaTek BROM/preloader/LK exploit), the Echo Show,
+  Echo Dot 2 and Echo 2 unlock threads on XDA, mali_jit_jm (CVE-2023-6241)
+  for onyx, GhostLock (CVE-2026-43499), and the TWRP device trees.
 * **bboe** - `firebreak`, the Windows-tested automation for the Echo Dot 2,
   Echo 2 and Echo Dot 3, built on R0rt1z2's work.
 * **bengris32** - the unofficial LineageOS 18.1 builds for the Echo Shows.
@@ -1020,7 +1024,14 @@ The exploits are not mine. They are:
 * **bengris32, R0rt1z2, amazon-oss** - the unofficial LineageOS builds,
   including LineageOS 24.0 for trona and onyx.
 * **Team Win Recovery Project** - TWRP, the recovery every unlock path installs.
-* **GhostLock contributors** - the temporary-root exploit for trona and karat.
+* **KindleModding and the Shadow authors** - the Kindle jailbreaks and the
+  Shadow USB/MTP tool.
+* **wjdob** - the WinUSB fastboot driver approach for the Fire HD 10.
+* **HuskerMinion, jxlarrea, adenta, derekseaman** - device notes, teardown facts
+  and setup guides used for the device pages.
+* **Other upstream authors** - the authors of SnuSnuRoot, firefu,
+  gazelle_unlock, saiyaku, Pinna and the firebreak community forks. Their
+  threads and repositories are linked in [docs/SOURCES.md](docs/SOURCES.md).
 
 ### Upstream projects and their licences
 
@@ -1033,18 +1044,25 @@ publishes its own terms and Rebirth does not restate them.
 |---|---|---|
 | amonet (checkers, crown, cronos, biscuit, trona, karat) | R0rt1z2, on xyz's and k4y0z's original work | mixed: `brom-payload` GPL-2.0, `pl-payload` and `modules` MIT, `idmetool` BSD-3-Clause or GPL-2.0+ (see docs/SOURCES.md) |
 | firebreak | bboe | BSD-2-Clause |
-| GhostLock (trona and karat temporary root) | the GhostLock authors, threads linked in docs/SOURCES.md | see upstream |
+| GhostLock (trona and karat temporary root) | R0rt1z2 and contributors | see upstream |
+| mali_jit_jm (CVE-2023-6241-JM) | R0rt1z2 | see upstream |
+| SnuSnuRoot and CVE-2024-31317 temp root | authors in the maverick thread | see upstream |
+| firefu, gazelle_unlock, saiyaku | authors in the linked XDA threads | see upstream |
 | TWRP | Team Win Recovery Project | GPL-2.0 for the recovery; device trees as published |
 | Magisk | topjohnwu | GPL-3.0 |
 | LineageOS 18.1 and 24.0 builds | bengris32, R0rt1z2, amazon-oss | Apache-2.0 for LineageOS; each build as published |
 | MindTheGapps | MindTheGapps maintainers | see upstream |
-| Kindle jailbreaks: SpiderCat, Véra, WinterBreak2, Nosebleed, Sanctuary, WinterBreak, SpringBreak, AdBreak, jb.sh | KindleModding and their authors | see upstream |
+| Kindle jailbreaks: SpiderCat, Véra, WinterBreak2, Nosebleed, Sanctuary, WinterBreak, SpringBreak, AdBreak, Shadow, jb.sh | KindleModding and their authors | see upstream |
 | LanguageBreak | notmarek | see upstream |
 | Fire-Tools | mrhaydendp | see upstream |
 | Fire Toolbox | Datastream33 | see upstream |
 | tv-tweak | 26zl | see upstream |
 | debloatfiretv | jannikloehr | see upstream |
-| echo-dot-assist, techo5 | Gamer92000, HuskerMinion | see upstream |
+| echo-dot-assist, techo5, echo-dot-codex, lineageos-echo-kiosk-satellite | Gamer92000, HuskerMinion, adenta, jxlarrea | documentation; see upstream |
+| firebreak community fork docs | Gamer92000 | see upstream |
+| Pinna device docs | Pinna contributors | see upstream |
+| WinUSB fastboot build | wjdob | see upstream |
+| FireISO | amonet-kamakiri contributors | see upstream |
 | EchoMuse / emOS | wilbowes | see upstream |
 | pmaports-biscuit | liamtw22 | see upstream |
 | firestick_firmware | Pro-me3us | see upstream |
@@ -1064,6 +1082,9 @@ Rebirth's own code, documentation and artwork are MIT: see [LICENSE](LICENSE).
 The MIT licence has its own warranty disclaimer and limitation of liability.
 [Who made this, and what you accept by using it](#who-made-this-and-what-you-accept-by-using-it)
 says the same in plain words, and says why the exploits are not mine.
-Upstream tools and firmware keep their own licences; none of it is bundled here.
-The credit table above records the licence where it is known, and points to the
-upstream project where it is not.
+Rebirth downloads and runs other people's tools; it bundles none of them.
+Upstream tools and firmware keep their own licences. The credit table above
+records the licence where it is known, and points to the upstream project
+where it is not. If a project asks for a specific attribution or notice, credit
+it here and in [docs/SOURCES.md](docs/SOURCES.md) before redistributing its
+work.

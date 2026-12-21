@@ -6,8 +6,9 @@ public release.
 
 ## 1.0.0 - 19 December 2026
 
-Rebirth 1.0 brings the Windows unlock and restore toolkit together with a
-Tkinter desktop wizard, a matching CLI and the first prepared macOS build path.
+Rebirth 1.0 includes the unlock and restore toolkit for Amazon devices, a
+Tkinter desktop app, a matching command-line app, and builds for Windows and
+macOS.
 
 ### Highlights
 
@@ -32,10 +33,10 @@ Tkinter desktop wizard, a matching CLI and the first prepared macOS build path.
 - **Root LineageOS 24.0 only target for `onyx`.** For a tablet that already
   runs LineageOS 24.0, this target has only `root-files`, `root-magisk` and
   `magisk-app`. It never asks for or checks Fire OS, TWRP or the unlock
-  package. The Fire OS target now stops with a clear message when it finds
+  package. The Fire OS target stops with a clear message when it finds
   LineageOS and points to this root-only target.
 - **Correct device targeting.** Echo Dot adb commands and onyx fastboot
-  commands now name the detected serial, so another connected device cannot
+  commands name the detected serial, so another connected device cannot
   answer or receive a ZIP by mistake.
 
 ### Devices and plans
@@ -82,33 +83,34 @@ Tkinter desktop wizard, a matching CLI and the first prepared macOS build path.
   `caffeinate` keep-awake, `system_profiler` USB detection, Homebrew doctor
   hints and a macOS GitHub Actions build job. The macOS GUI and hardware paths
   remain untested on a real Mac.
-- **macOS universal2 build.** The GitHub Actions macOS job now uses the
+- **macOS universal2 build.** The GitHub Actions macOS job uses the
   python.org universal2 Python, so `Rebirth.app` and `RebirthCLI` run on both
   Intel and Apple Silicon Macs. The app bundle carries version 1.0.0, a bundle
   identifier, a minimum macOS version and an ad-hoc signature. The job checks
   both CPU architectures, the app version and `RebirthCLI --version`. The
-  release now includes `Rebirth-macOS.zip` and `RebirthCLI-macOS.zip`.
+  release includes `Rebirth-macOS.zip` and `RebirthCLI-macOS.zip`.
 - Queue mode for several devices in one run with serial-keyed journals.
 - README, device dossiers, method notes, troubleshooting, Windows notes,
   restore-point notes, source credits and this changelog.
 
 ### Fixed
 
-- Extracted exploit ZIPs now keep their Unix execute permissions on macOS and
+- Extracted exploit ZIPs keep their Unix execute permissions on macOS and
   Linux, so bundled scripts and tools inside an archive can run.
-- macOS now keeps its data folder in `~/Library/Application Support/Rebirth`
-  and uses macOS fonts (SF Pro Text or Helvetica Neue, Menlo) in the desktop
-  app. The ready-check note on macOS no longer talks about Windows drivers.
-- Trona LineageOS boot loop: Magisk now gets `PREINITDEVICE=metadata` from the
-  boot image fstab, and the trona `skip_initramfs` rename is applied inside
+- macOS keeps its data folder in `~/Library/Application Support/Rebirth` and
+  uses macOS fonts (SF Pro Text or Helvetica Neue, Menlo) in the desktop app.
+  The ready-check note on macOS talks about Terminal and passwords, not Windows
+  drivers.
+- Trona LineageOS boot loop: Magisk gets `PREINITDEVICE=metadata` from the boot
+  image fstab, and the trona `skip_initramfs` rename is applied inside
   `magiskinit`.
 - Trona LineageOS recovery sideload: each PC patches a local recovery copy to
   turn off broken recovery ADB authorization and add its own ADB public key.
-- GApps signature prompt instructions now tell you to press Volume Down once
-  for Yes, then Power. Power on No causes Error 21.
+- GApps signature prompt instructions tell you to press Volume Down once for
+  Yes, then Power. Power on No causes Error 21.
 - Wrong-device operations when two devices are connected: Echo Dot adb
-  commands and onyx fastboot commands now pass `-s <serial>`.
-- Onyx Fire OS target now reports LineageOS clearly instead of failing with a
+  commands and onyx fastboot commands pass `-s <serial>`.
+- Onyx Fire OS target reports LineageOS clearly instead of failing with a
   generic Fire OS version error.
 - Desktop controls: Back works after a finished or failed step; Skip step needs
   no confirmation; Go to step works in both directions; comboboxes follow the
@@ -117,8 +119,10 @@ Tkinter desktop wizard, a matching CLI and the first prepared macOS build path.
 
 ### Security and privacy
 
-- No personal information is published except the optional
-  <https://buymeacoffee.com/einnovoeg> support link.
+- No real name, email address, local path or device serial is published. The
+  public GitHub account name appears in repository links and the macOS bundle
+  identifier. The only support link is the optional
+  <https://buymeacoffee.com/einnovoeg> link.
 - No telemetry, credentials, PC keys or device serials are stored in the
   repository. ADB keys used for recovery patching are generated and kept on
   the PC that flashes the device.
@@ -127,7 +131,7 @@ Tkinter desktop wizard, a matching CLI and the first prepared macOS build path.
   credited in the README and `docs/SOURCES.md`.
 - Rebirth's own code, documentation and artwork use the MIT License. Upstream
   tools keep their own licenses.
-- Test files, local session notes and `AGENTS.md` stay out of the repository.
+- Test files and local notes stay out of the repository.
 - The Windows installer helper calls winget with an argument list instead of a
   shell string.
 
@@ -140,7 +144,8 @@ list. The main gaps are:
 - The onyx and raspite unlock plans, the onyx LineageOS and root steps, the
   Echo Magisk root targets and the Karat restore point still need real-hardware
   verification.
-- Windows and macOS executables are unsigned.
+- The Windows executables are unsigned. The macOS app has an ad-hoc signature
+  only and is not notarized.
 - Some upstream downloads depend on XDA attachments and their archive mirrors.
 - Unbricking remains a manual Linux or FireISO task.
 
