@@ -915,22 +915,25 @@ class RebirthApp:
             darkcolor=ACCENT,
             thickness=6,
         )
-        style.configure(
-            "Vertical.TScrollbar",
-            background=PANEL_2,
-            troughcolor=BG,
-            bordercolor=BG,
-            arrowcolor=MUTED,
-            darkcolor=PANEL_2,
-            lightcolor=PANEL_2,
-            relief="flat",
-            borderwidth=0,
-            arrowsize=10,
-        )
-        style.map(
-            "Vertical.TScrollbar",
-            background=[("active", BORDER), ("!active", PANEL_2)],
-        )
+        # Scrollbar thumbs use BORDER and brighten to MUTED on hover, so the
+        # bar and its arrows stay visible on every theme background.
+        for scrollbar in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
+            style.configure(
+                scrollbar,
+                background=BORDER,
+                troughcolor=BG,
+                bordercolor=BG,
+                arrowcolor=MUTED,
+                darkcolor=BORDER,
+                lightcolor=BORDER,
+                relief="flat",
+                borderwidth=0,
+                arrowsize=10,
+            )
+            style.map(
+                scrollbar,
+                background=[("active", MUTED), ("!active", BORDER)],
+            )
         # Themed drop-down used by the step picker. The option database colours
         # the popup list too; ttk's clam theme otherwise draws a white list.
         style.configure(
@@ -2544,7 +2547,10 @@ class RebirthApp:
             height=9,
         )
         device_list.grid(row=1, column=0, sticky="nsew")
-        Tooltip(device_list, "Pick the Amazon device to work on.")
+        Tooltip(
+            device_list,
+            "Pick the Amazon device to work on. Scroll sideways to read a long name.",
+        )
         option_list = tk.Listbox(
             body,
             exportselection=False,
@@ -2562,9 +2568,24 @@ class RebirthApp:
             height=9,
         )
         option_list.grid(row=1, column=1, sticky="nsew", padx=(16, 0))
-        Tooltip(option_list, "Pick what this device should end up as.")
+        Tooltip(
+            option_list,
+            "Pick what this device should end up as. Scroll sideways to read a long name.",
+        )
         for device in devices:
             device_list.insert("end", "%s  (%s)" % (device.name, device.codename))
+        # Long names are wider than one column, so each list gets a horizontal
+        # scrollbar. The full selected device and target also print below.
+        device_scroll = ttk.Scrollbar(
+            body, orient="horizontal", command=device_list.xview
+        )
+        device_scroll.grid(row=2, column=0, sticky="ew")
+        device_list.configure(xscrollcommand=device_scroll.set)
+        option_scroll = ttk.Scrollbar(
+            body, orient="horizontal", command=option_list.xview
+        )
+        option_scroll.grid(row=2, column=1, sticky="ew", padx=(16, 0))
+        option_list.configure(xscrollcommand=option_scroll.set)
 
         detail = tk.Label(
             body,
@@ -2576,7 +2597,7 @@ class RebirthApp:
             wraplength=700,
             anchor="w",
         )
-        detail.grid(row=2, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        detail.grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
 
         def selected_plan():
             device_choice = device_list.curselection()
@@ -2586,6 +2607,22 @@ class RebirthApp:
             device = devices[device_choice[0]]
             option = device.options[option_choice[0]]
             return device, option
+
+        def sync_detail(_event=None):
+            """Print the full selected device and target under the lists."""
+            device_choice = device_list.curselection()
+            option_choice = option_list.curselection()
+            if not device_choice:
+                detail.configure(text="")
+                return
+            device = devices[device_choice[0]]
+            lines = [
+                "%s  \u00b7  %s  \u00b7  %s"
+                % (device.name, device.transport, device.unlock_short)
+            ]
+            if option_choice:
+                lines.append("Target: " + device.options[option_choice[0]].name)
+            detail.configure(text="\n".join(lines))
 
         def sync_options(_event=None):
             choice = device_list.curselection()
@@ -2597,10 +2634,8 @@ class RebirthApp:
                 option_list.insert("end", option.name)
             if device.options:
                 option_list.selection_set(0)
-            detail.configure(
-                text="%s  \u00b7  %s  \u00b7  %s"
-                % (device.name, device.transport, device.unlock_short)
-            )
+            option_list.xview_moveto(0)
+            sync_detail()
 
         def add():
             device, option = selected_plan()
@@ -2621,6 +2656,7 @@ class RebirthApp:
             window.destroy()
 
         device_list.bind("<<ListboxSelect>>", sync_options)
+        option_list.bind("<<ListboxSelect>>", sync_detail)
         device_list.selection_set(0)
         sync_options()
 
