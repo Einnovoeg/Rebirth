@@ -38,6 +38,7 @@ from ..catalog import FirmwareOption, firmware_verdict
 from ..runner import Context, Step, Stop
 from ..shellquote import device_name, quote
 from . import magisk
+from .packages import restore_zip_modes
 
 LINEAGE_PAGE = "https://github.com/amazon-oss/releases/releases"
 
@@ -140,6 +141,7 @@ def _safe_extract(archive: zipfile.ZipFile, destination: str) -> None:
         if target != root and not target.startswith(root + os.sep):
             raise Stop("The ZIP contains an unsafe path: %s" % member.filename)
     archive.extractall(destination)
+    restore_zip_modes(archive, destination)
 
 
 def _find(root: str, names) -> Optional[str]:

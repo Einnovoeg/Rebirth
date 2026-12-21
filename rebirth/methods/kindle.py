@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 from .. import downloads, ui
+from .packages import restore_zip_modes
 from ..catalog import Device, FirmwareOption
 from ..runner import Context, Step, Stop
 from ..shellquote import quote
@@ -383,6 +384,7 @@ def _safe_unzip(archive: zipfile.ZipFile, destination: str) -> None:
         if target != root and not target.startswith(root + os.sep):
             raise Stop("The archive contains an unsafe path: %s" % member.filename)
     archive.extractall(destination)
+    restore_zip_modes(archive, destination)
 
 
 def _mount_candidates() -> List[str]:

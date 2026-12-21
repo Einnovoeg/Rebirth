@@ -41,6 +41,30 @@ def safe_unzip(
                 "run this step again so Rebirth downloads the right archive.",
             )
     archive.extractall(destination)
+    restore_zip_modes(archive, destination)
+
+
+def restore_zip_modes(archive: zipfile.ZipFile, destination: str) -> None:
+    """Restore the Unix mode bits that zipfile.extractall does not apply.
+
+    Windows ignores execute bits, but macOS and Linux do not: a script or a
+    bundled tool unpacked from a ZIP can lose +x and then fail with
+    "Permission denied". Only plain files inside `destination` are changed.
+    """
+    root = os.path.abspath(destination)
+    for member in archive.infolist():
+        mode = (member.external_attr >> 16) & 0o777
+        if not mode or member.is_dir():
+            continue
+        target = os.path.abspath(os.path.join(destination, member.filename))
+        if target == root or not target.startswith(root + os.sep):
+            continue
+        if not os.path.isfile(target):
+            continue
+        try:
+            os.chmod(target, mode)
+        except OSError:
+            pass
 
 
 def find_file(root: str, name: str) -> str:

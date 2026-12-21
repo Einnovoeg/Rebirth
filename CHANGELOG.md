@@ -82,12 +82,23 @@ Tkinter desktop wizard, a matching CLI and the first prepared macOS build path.
   `caffeinate` keep-awake, `system_profiler` USB detection, Homebrew doctor
   hints and a macOS GitHub Actions build job. The macOS GUI and hardware paths
   remain untested on a real Mac.
+- **macOS universal2 build.** The GitHub Actions macOS job now uses the
+  python.org universal2 Python, so `Rebirth.app` and `RebirthCLI` run on both
+  Intel and Apple Silicon Macs. The app bundle carries version 1.0.0, a bundle
+  identifier, a minimum macOS version and an ad-hoc signature. The job checks
+  both CPU architectures, the app version and `RebirthCLI --version`. The
+  release now includes `Rebirth-macOS.zip` and `RebirthCLI-macOS.zip`.
 - Queue mode for several devices in one run with serial-keyed journals.
 - README, device dossiers, method notes, troubleshooting, Windows notes,
   restore-point notes, source credits and this changelog.
 
 ### Fixed
 
+- Extracted exploit ZIPs now keep their Unix execute permissions on macOS and
+  Linux, so bundled scripts and tools inside an archive can run.
+- macOS now keeps its data folder in `~/Library/Application Support/Rebirth`
+  and uses macOS fonts (SF Pro Text or Helvetica Neue, Menlo) in the desktop
+  app. The ready-check note on macOS no longer talks about Windows drivers.
 - Trona LineageOS boot loop: Magisk now gets `PREINITDEVICE=metadata` from the
   boot image fstab, and the trona `skip_initramfs` rename is applied inside
   `magiskinit`.

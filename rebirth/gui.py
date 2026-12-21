@@ -884,8 +884,8 @@ class RebirthApp:
             families = set(tkfont.families(self.root))
         except Exception:
             families = set()
-        family = "Segoe UI" if "Segoe UI" in families else "Helvetica"
-        mono = "Consolas" if "Consolas" in families else "Courier New"
+        family = next((name for name in ("Segoe UI", "SF Pro Text", "Helvetica Neue", "Helvetica") if name in families), "Helvetica")
+        mono = next((name for name in ("Consolas", "Menlo", "Courier New") if name in families), "Courier New")
         self.family = family
         self.f_small = (family, 9)
         self.f_small_bold = (family, 9, "bold")
@@ -3582,7 +3582,7 @@ class RebirthApp:
             text=(
                 "Rebirth is running as Administrator."
                 if elevated
-                else "Driver installs and firebreak's Windows setup want Administrator."
+                else ("USB steps that need root ask for your password in Terminal." if sys.platform == "darwin" else ("Driver installs and firebreak's Windows setup want Administrator." if os.name == "nt" else "USB steps that need root ask for your password with sudo."))
             ),
             bg=PANEL,
             fg=MUTED if elevated else WARN_TEXT,

@@ -25,26 +25,49 @@ python3.13 -m rebirth
 
 `python3 -m rebirth` also works without installing the package.
 
+The Rebirth data folder on macOS is `~/Library/Application Support/Rebirth`
+(or the folder named by `REBIRTH_HOME`).
+
 ## Build the macOS app
 
 PyInstaller cannot build a macOS app from Windows. Build on a Mac, or use the
 macOS job in `.github/workflows/build.yml` (GitHub Actions `macos-latest`).
 
+The release files `Rebirth-macOS.zip` and `RebirthCLI-macOS.zip` are universal2
+binaries: they run on both Intel and Apple Silicon Macs.
+
+For a universal2 build, use the python.org macOS installer. Its Python includes
+Tk and both CPU architectures. Homebrew Python builds for one CPU only.
+
 ```sh
-./build-macos.sh
+curl -fsSLO https://www.python.org/ftp/python/3.13.14/python-3.13.14-macos11.pkg
+sudo installer -pkg python-3.13.14-macos11.pkg -target /
+PYTHON=/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13 ./build-macos.sh
 ```
 
 The script creates `.venv`, installs the pinned PyInstaller, makes
-`build/icon.icns` from `rebirth/assets/icon.png` with `sips` and `iconutil`, and
-writes:
+`build/icon.icns` from `rebirth/assets/icon.png` with `sips` and `iconutil`. It
+passes `--target-arch universal2` when the Python has both architectures,
+writes the version and bundle details into the app's `Info.plist`, and signs the
+app again with an ad-hoc signature. It writes:
 
 * `dist/Rebirth.app` - the desktop wizard
 * `dist/RebirthCLI` - the terminal version
 * `dist/Rebirth-macOS.zip` and `dist/RebirthCLI-macOS.zip` - the same files
   packed for upload and release
 
-The builds are unsigned, so macOS Gatekeeper asks for approval the first time
-you open them.
+The GitHub Actions macOS job installs the same universal2 Python, builds, checks
+that both binaries hold the `x86_64` and `arm64` code, checks the app version in
+`Info.plist`, and runs `RebirthCLI --version`.
+
+The builds have an ad-hoc signature only. They are not signed with an Apple
+Developer ID and not notarized. Gatekeeper asks for approval the first time you
+open the app. If the download carries a quarantine flag, right-click the app and
+choose **Open**, or run:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Rebirth.app
+```
 
 ## What is wired for macOS
 
@@ -57,18 +80,23 @@ you open them.
   the app forever.
 * Flash and console steps keep the Mac awake with `caffeinate` while they run.
 * `fastbrick.sh` is run through `sh`, so a ZIP that lost its execute bit still
-  starts.
+  starts. All ZIP extraction also restores the Unix mode bits from the archive,
+  so scripts and tools inside an exploit ZIP keep their execute permission.
+* The desktop app uses macOS fonts (SF Pro Text or Helvetica Neue, and Menlo)
+  when they are available.
+* Crash logs and settings live in `~/Library/Application Support/Rebirth`.
 * The pre-flight check skips the Windows USB driver block.
 
 ## Known gaps on macOS
 
-* No part of the macOS build has been tested on real Echo, Fire or Kindle
+* No part of the macOS build has run on a real Mac or real Echo, Fire or Kindle
   hardware yet. Treat the first runs as tests.
 * Windows `.bat` and `.ps1` scripts (GhostLock, Fire tablet unlock helpers and
   the WSL 2 BootROM path) do not run on macOS. The plans that depend on WSL
   stay Windows-only; Linux scripts and libusb need their upstream Mac support.
-* The desktop layout, fonts and high-DPI screens on macOS are not checked.
-* The GitHub Actions workflow was added while working from Windows. Its first
-  macOS run and build still need to be checked. The workflow builds artifacts
-  only; the local test suite is not uploaded to the repository.
-* Builds are not signed or notarized.
+* The desktop layout, fonts and high-DPI screens on macOS are not checked by a
+  person yet. The window opens and the build checks pass in GitHub Actions, but
+  no automation checks the screen on macOS.
+* The workflow builds artifacts only; the local test suite is not uploaded to
+  the repository.
+* Builds are ad-hoc signed only and not notarized.

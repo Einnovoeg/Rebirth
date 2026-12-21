@@ -192,11 +192,13 @@ page, or run `build-exe.cmd` to produce them in `dist\`. They need no Python.
 adb, fastboot and the USB driver are still separate; `rebirth doctor` names
 what is missing.
 
-**macOS build (work in progress).** Run `./build-macos.sh` on a Mac, or use the
-macOS job in `.github/workflows/build.yml`, to produce `dist/Rebirth.app` and
-`dist/RebirthCLI`. See [docs/MACOS.md](docs/MACOS.md) for setup, progress and
-the remaining macOS gaps. The macOS build is unsigned and not yet tested on
-real hardware.
+**macOS build (work in progress).** `Rebirth-macOS.zip` and
+`RebirthCLI-macOS.zip` are attached to the Releases page (universal2: Intel and
+Apple Silicon), and the macOS job in `.github/workflows/build.yml` rebuilds
+them. Run `./build-macos.sh` on a Mac to build locally. See
+[docs/MACOS.md](docs/MACOS.md) for setup, progress and the remaining macOS
+gaps. The macOS build is ad-hoc signed only and not yet tested on real
+hardware.
 
 **First run.** Connect the device, then start with `rebirth doctor`, follow
 with `rebirth detect`, and run the target with `rebirth unlock <device>`. The
@@ -240,12 +242,15 @@ the executables.
 
 ### macOS build (work in progress)
 
-Run `./build-macos.sh` on a Mac, or download the artifacts from the macOS job in
-GitHub Actions. The script writes `dist/Rebirth.app` and `dist/RebirthCLI`.
-The script also packs them as `Rebirth-macOS.zip` and `RebirthCLI-macOS.zip`.
-The app is unsigned and has not been tested on real hardware yet. Interactive
-scripts open in Terminal.app and `caffeinate` keeps the Mac awake during flash
-steps. See [docs/MACOS.md](docs/MACOS.md).
+Download `Rebirth-macOS.zip` (the desktop app) or `RebirthCLI-macOS.zip` (the
+terminal version) from the Releases page, or run `./build-macos.sh` on a Mac.
+Both files are universal2 builds for Intel and Apple Silicon Macs. The app has
+an ad-hoc signature only and has not been tested on real hardware yet. On first
+open, right-click the app and choose **Open**, or clear the quarantine flag:
+`xattr -dr com.apple.quarantine /Applications/Rebirth.app`. Interactive scripts
+open in Terminal.app and `caffeinate` keeps the Mac awake during flash steps.
+Data lives in `~/Library/Application Support/Rebirth`. See
+[docs/MACOS.md](docs/MACOS.md).
 
 ---
 
@@ -922,11 +927,13 @@ a plan with a device you care about.
   checks the contents. If both sources fail, check the connection and run the
   step again; a valid local copy is also accepted.
 * **The desktop app is checked on Windows only.** Fonts, sizing and high-DPI
-  screens on macOS and Linux desktops are untested. The macOS build path is
-  added, but its GUI, Terminal.app launch and `caffeinate` step have not been
-  run on a Mac yet; see [docs/MACOS.md](docs/MACOS.md).
-* **No code signing.** The executables and macOS app are unsigned, so Windows
-  SmartScreen, some antivirus products and macOS Gatekeeper warn on first run.
+  screens on macOS and Linux desktops are untested. The macOS universal2 build
+  is checked in GitHub Actions, but its GUI, Terminal.app launch and
+  `caffeinate` step have not been run on a Mac yet; see
+  [docs/MACOS.md](docs/MACOS.md).
+* **No code signing.** The executables and macOS app have no publisher
+  signature, so Windows SmartScreen, some antivirus products and macOS
+  Gatekeeper warn on first run. The macOS app has an ad-hoc signature only.
   Build them yourself if that matters to you.
 * **Unbricking is not automated.** A failed trona or karat write needs amonet's
   `bootrom-step.sh` and `fastboot-step.sh`. The WSL runner can run a standard

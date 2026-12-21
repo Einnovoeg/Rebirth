@@ -30,6 +30,7 @@ from ..catalog import CHECKERS, FirmwareOption, firmware_verdict
 from ..runner import Context, Step, Stop
 from ..shellquote import device_name, quote
 from . import magisk
+from .packages import restore_zip_modes
 
 AMONET_ZIP = "amonet-checkers-v2.0.2.zip"
 AMONET_PATTERN = "amonet-checkers-v*.zip"
@@ -104,6 +105,7 @@ def _safe_extract(archive: zipfile.ZipFile, destination: str) -> None:
         if target != root and not target.startswith(root + os.sep):
             raise Stop("The ZIP contains an unsafe path: %s" % member.filename)
     archive.extractall(destination)
+    restore_zip_modes(archive, destination)
 
 
 def _find(root: str, names) -> Optional[str]:

@@ -32,12 +32,29 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Python with Tk
-        run: brew install python-tk@3.13
+      - name: Install universal2 Python with Tk
+        run: |
+          curl -fsSLO https://www.python.org/ftp/python/3.13.14/python-3.13.14-macos11.pkg
+          echo "8e58affb218c155a1dfdc27b291f817129669f8760e7a297adb2e4439ba5d2e8  python-3.13.14-macos11.pkg" | shasum -a 256 -c -
+          sudo installer -pkg python-3.13.14-macos11.pkg -target /
       - name: Build macOS app and CLI
         run: |
           chmod +x build-macos.sh
-          PYTHON="$(brew --prefix)/bin/python3.13" ./build-macos.sh
+          PYTHON=/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13 ./build-macos.sh
+      - name: Verify macOS artifacts
+        run: |
+          APP_ARCHS="$(lipo -archs dist/Rebirth.app/Contents/MacOS/Rebirth)"
+          CLI_ARCHS="$(lipo -archs dist/RebirthCLI)"
+          echo "app: $APP_ARCHS"
+          echo "cli: $CLI_ARCHS"
+          for archs in "$APP_ARCHS" "$CLI_ARCHS"; do
+            case " $archs " in
+              *" x86_64 "*arm64*|*" arm64 "*x86_64*) ;;
+              *) echo "Not a universal2 binary: $archs"; exit 1 ;;
+            esac
+          done
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" dist/Rebirth.app/Contents/Info.plist | grep -qx "1.0.0"
+          dist/RebirthCLI --version
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:

@@ -40,6 +40,7 @@ from ..runner import Context, Step, Stop
 from ..shellquote import quote
 from ..state import serial_token
 from . import magisk
+from .packages import restore_zip_modes
 
 UNLOCK_PAGE = (
     "https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-fire-hd-10-hd-10-plus-11th-gen-2021-trona.4805805/"
@@ -162,6 +163,7 @@ def _safe_extract(archive: zipfile.ZipFile, destination: str) -> None:
         if target != root and not target.startswith(root + os.sep):
             raise Stop("The ZIP contains an unsafe path: %s" % member.filename)
     archive.extractall(destination)
+    restore_zip_modes(archive, destination)
 
 
 def _find(root: str, names) -> Optional[str]:
