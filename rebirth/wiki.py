@@ -147,8 +147,8 @@ def detected_for(item: object, devices: Optional[Iterable[Device]] = None) -> di
             )
         else:
             hint = (
-                "No catalogue entry matches yet. Search the wiki by model "
-                "number; unsupported models are listed with a clear status."
+                "No Amazon catalogue entry matches this USB device. Pick your "
+                "device from the list below to see its specs and options."
             )
     return {
         "codename": codename,

@@ -967,6 +967,136 @@ class RebirthApp:
         self.root.option_add("*TCombobox*Listbox.selectForeground", ACCENT_INK)
         self.root.option_add("*TCombobox*Listbox.font", self.f_small)
 
+        # macOS Tk draws plain tk.Button and tk.Checkbutton with native Aqua
+        # controls, which ignore the app palette. ttk's clam theme is drawn by
+        # Tk itself, so the same styles and colours work on every platform.
+        # Each button kind has a normal and a compact style; disabled, hover
+        # and pressed states are mapped so every control stays readable.
+        button_styles = {
+            "Primary": (ACCENT, ACCENT_INK, ACCENT_HOVER, PANEL_2),
+            "Ghost": (PANEL_2, TEXT, GHOST_HOVER, PANEL_2),
+            "Subtle": (PANEL, MUTED, PANEL_2, PANEL),
+        }
+        for label, (base_bg, base_fg, hover_bg, disabled_bg) in button_styles.items():
+            for prefix, padding, font in (
+                ("Rebirth.", (16, 8), self.f_medium_bold),
+                ("Rebirth.Small.", (10, 5), self.f_small_bold),
+            ):
+                name = prefix + label + ".TButton"
+                style.configure(
+                    name,
+                    background=base_bg,
+                    foreground=base_fg,
+                    padding=padding,
+                    font=font,
+                    relief="flat",
+                    borderwidth=0,
+                    bordercolor=base_bg,
+                    lightcolor=base_bg,
+                    darkcolor=base_bg,
+                    focuscolor=base_fg,
+                    anchor="center",
+                )
+                style.map(
+                    name,
+                    background=[
+                        ("disabled", disabled_bg),
+                        ("pressed", hover_bg),
+                        ("active", hover_bg),
+                    ],
+                    foreground=[("disabled", DISABLED), ("!disabled", base_fg)],
+                    bordercolor=[
+                        ("disabled", disabled_bg),
+                        ("pressed", hover_bg),
+                        ("active", hover_bg),
+                        ("!disabled", base_bg),
+                    ],
+                    lightcolor=[
+                        ("disabled", disabled_bg),
+                        ("pressed", hover_bg),
+                        ("active", hover_bg),
+                        ("!disabled", base_bg),
+                    ],
+                    darkcolor=[
+                        ("disabled", disabled_bg),
+                        ("pressed", hover_bg),
+                        ("active", hover_bg),
+                        ("!disabled", base_bg),
+                    ],
+                )
+        # The Next button after a completed step keeps the accent fill and
+        # gets a green edge, matching the complete box below the step.
+        complete = "Rebirth.Complete.TButton"
+        style.configure(
+            complete,
+            background=ACCENT,
+            foreground=ACCENT_INK,
+            padding=(16, 8),
+            font=self.f_medium_bold,
+            relief="flat",
+            borderwidth=2,
+            bordercolor=OK,
+            lightcolor=OK,
+            darkcolor=OK,
+            focuscolor=ACCENT_INK,
+            anchor="center",
+        )
+        style.map(
+            complete,
+            background=[
+                ("disabled", PANEL_2),
+                ("pressed", ACCENT_HOVER),
+                ("active", ACCENT_HOVER),
+            ],
+            foreground=[("disabled", DISABLED), ("!disabled", ACCENT_INK)],
+            bordercolor=[("disabled", PANEL_2), ("!disabled", OK)],
+            lightcolor=[("disabled", PANEL_2), ("!disabled", OK)],
+            darkcolor=[("disabled", PANEL_2), ("!disabled", OK)],
+        )
+        # Checkboxes use the same drawn theme: the box fills with the accent
+        # colour when ticked, and the tick itself uses the accent ink colour.
+        for name, background, foreground, font, padding in (
+            ("Rebirth.TCheckbutton", PANEL, TEXT, self.f_body, (2, 4)),
+            ("RebirthBar.TCheckbutton", BG, MUTED, self.f_small, (4, 2)),
+        ):
+            style.configure(
+                name,
+                background=background,
+                foreground=foreground,
+                font=font,
+                padding=padding,
+                focuscolor=background,
+                indicatorbackground=PANEL_2,
+                indicatorforeground=ACCENT,
+                indicatormargin=(1, 1, 8, 1),
+                upperbordercolor=BORDER,
+                lowerbordercolor=BORDER,
+            )
+            style.map(
+                name,
+                background=[("active", background)],
+                foreground=[("disabled", DISABLED), ("!disabled", foreground)],
+                indicatorbackground=[
+                    ("selected", ACCENT),
+                    ("pressed", PANEL_2),
+                    ("!selected", PANEL_2),
+                ],
+                indicatorforeground=[
+                    ("selected", ACCENT_INK),
+                    ("!selected", foreground),
+                ],
+                upperbordercolor=[
+                    ("selected", ACCENT),
+                    ("disabled", BORDER),
+                    ("!selected", BORDER),
+                ],
+                lowerbordercolor=[
+                    ("selected", ACCENT),
+                    ("disabled", BORDER),
+                    ("!selected", BORDER),
+                ],
+            )
+
     def _build_shell(self) -> None:
         self.root.grid_rowconfigure(0, weight=0)
         self.root.grid_rowconfigure(1, weight=1)
@@ -1089,36 +1219,26 @@ class RebirthApp:
         self.content.grid(row=1, column=1, sticky="nsew")
 
     # ------------------------------------------------------------------ helpers
-    def _button(self, parent, text, command, kind="ghost", tip="", **kwargs):
+    def _button(self, parent, text, command, kind="ghost", tip="", small=False, **kwargs):
         """Make one flat button in the app's palette.
 
-        `tip` is a short hover hint; it is attached here so every button gets
-        the same delay and popup. `kind` picks the colours: primary for the one
-        orange call to action on a page, ghost for a normal grey action, subtle
-        for a quiet one.
+        The ttk clam styles keep the palette on macOS, where a plain Tk button
+        would turn into a native grey Aqua button. `tip` is a short hover hint;
+        it is attached here so every button gets the same delay and popup.
+        `kind` picks the colours: primary for the one orange call to action on
+        a page, ghost for a normal grey action, subtle for a quiet one.
         """
-        colors = {
-            "primary": (ACCENT, ACCENT_INK, ACCENT_HOVER),
-            "ghost": (PANEL_2, TEXT, GHOST_HOVER),
-            "subtle": (PANEL, MUTED, PANEL_2),
-        }
-        bg, fg, active = colors.get(kind, colors["ghost"])
-        button = tk.Button(
+        label = {"primary": "Primary", "ghost": "Ghost", "subtle": "Subtle"}.get(
+            kind, "Ghost"
+        )
+        prefix = "Rebirth.Small." if small else "Rebirth."
+        button = ttk.Button(
             parent,
             text=text,
             command=command,
-            bg=bg,
-            fg=fg,
-            activebackground=active,
-            activeforeground=fg,
-            disabledforeground=DISABLED,
-            relief="flat",
-            bd=0,
-            highlightthickness=0,
-            font=self.f_medium_bold,
+            style=prefix + label + ".TButton",
             cursor="hand2",
-            padx=16,
-            pady=8,
+            takefocus=True,
             **kwargs,
         )
         if tip:
@@ -1126,10 +1246,8 @@ class RebirthApp:
         return button
 
     def _small_button(self, parent, text, command, kind="ghost", tip=""):
-        """A compact button for dense rows; the font and padding are smaller."""
-        button = self._button(parent, text, command, kind, tip=tip)
-        button.configure(font=self.f_small_bold, padx=10, pady=5)
-        return button
+        """A compact button for dense rows; the style uses a smaller font and padding."""
+        return self._button(parent, text, command, kind, tip=tip, small=True)
 
     def _set_primary(self, text, command, enabled=True):
         """Re-label and re-point the primary button, or grey it out."""
@@ -1139,13 +1257,8 @@ class RebirthApp:
             text=text,
             command=command,
             state="normal" if enabled else "disabled",
-            bg=ACCENT if enabled else PANEL_2,
-            fg=ACCENT_INK if enabled else MUTED,
-            activebackground=ACCENT_HOVER,
+            style="Rebirth.Primary.TButton",
             cursor="hand2" if enabled else "arrow",
-            highlightthickness=0,
-            highlightbackground=BG,
-            highlightcolor=BG,
         )
 
     def _chip(self, parent, text, fg=MUTED, bg=PANEL_2):
@@ -1175,6 +1288,7 @@ class RebirthApp:
 
     def _clear(self) -> None:
         """Destroy the current page and forget the widget handles it owned."""
+        self._page_scroll = None
         self._cancel_job("_advance_job")
         self._cancel_job("_auto_job")
         self._cancel_job("_spin_job")
@@ -1217,6 +1331,11 @@ class RebirthApp:
         if not items:
             if getattr(self, "scanning", False):
                 return "Scanning USB..."
+            if active is not None and active.codename == "biscuit":
+                return (
+                    "No Echo Dot 2 detected. Use the back micro-USB port and a data "
+                    "cable; hold MUTE while plugging in for BootROM."
+                )
             return "No supported device detected. Plug the device in and turn it on."
         parts = []
         for item in items[:4]:
@@ -1259,7 +1378,7 @@ class RebirthApp:
         head = tk.Frame(inner, bg=PANEL)
         head.pack(fill="x")
         tk.Label(
-            head, text="CURRENT MODE", bg=PANEL, fg=ACCENT, font=self.f_tag
+            head, text="Current mode", bg=PANEL, fg=ACCENT, font=self.f_tag
         ).pack(side="left", anchor="n")
         has_device = bool(getattr(self, "detected_items", []) or [])
         status = tk.Label(
@@ -1313,7 +1432,7 @@ class RebirthApp:
     def _header(self, parent, kicker, title, subtitle=""):
         """The kicker, title and optional wrapped subtitle at the top of a page."""
         box = tk.Frame(parent, bg=BG)
-        tk.Label(box, text=kicker.upper(), bg=BG, fg=ACCENT, font=self.f_tag).pack(anchor="w")
+        tk.Label(box, text=kicker, bg=BG, fg=ACCENT, font=self.f_tag).pack(anchor="w")
         tk.Label(box, text=title, bg=BG, fg=TEXT, font=self.f_h1).pack(anchor="w", pady=(2, 4))
         if subtitle:
             note = tk.Label(
@@ -1344,6 +1463,9 @@ class RebirthApp:
 
         scroll = ScrollFrame(outer, BG)
         scroll.pack(fill="both", expand=True, padx=(44, 26), pady=(0, 0))
+        # Keep the current scroll frame so the welcome page can pin its search
+        # bar above the scrolling area and return to the top on new devices.
+        self._page_scroll = scroll
         inner = tk.Frame(scroll.body, bg=BG)
         inner.pack(fill="both", expand=True, padx=(0, 12), pady=(10, 16))
 
@@ -1448,7 +1570,7 @@ class RebirthApp:
         if self.device is None:
             tk.Label(
                 self.rail_summary,
-                text="NO DEVICE SELECTED",
+                text="No device selected",
                 bg=RAIL,
                 fg=FAINT,
                 font=self.f_tag,
@@ -1577,23 +1699,14 @@ class RebirthApp:
                 except tk.TclError:
                     pass
 
-        check = tk.Checkbutton(
+        check = ttk.Checkbutton(
             parent,
             text=text,
             variable=var,
             command=changed,
-            bg=PANEL,
-            fg=TEXT,
-            activebackground=PANEL,
-            activeforeground=TEXT,
-            selectcolor=PANEL_2,
-            font=self.f_body,
-            anchor="w",
-            bd=0,
-            highlightthickness=0,
+            style="Rebirth.TCheckbutton",
             cursor="hand2",
-            padx=2,
-            pady=4,
+            takefocus=True,
         )
         check.pack(anchor="w", fill="x")
         Tooltip(check, tip)
@@ -1873,11 +1986,22 @@ class RebirthApp:
             "and available options appear at the top automatically.",
         )
 
+        # Keep the search bar above the scroll area so it never scrolls away
+        # while the device list is long. It uses the same margins as the
+        # scrolling content inside the page.
+        scroll = getattr(self, "_page_scroll", None)
+        if scroll is not None:
+            pinned = tk.Frame(scroll.frame.master, bg=BG)
+            pinned.pack(fill="x", padx=(44, 38), pady=(4, 0), before=scroll.frame)
+            search_parent = pinned
+        else:
+            search_parent = body
+
         # Search bar: matches name, model number (KFONWI), codename, year,
         # SoC, method text and notes. The list below filters as you type.
-        search_row = tk.Frame(body, bg=BG)
-        search_row.pack(fill="x", pady=(10, 8))
-        tk.Label(search_row, text="SEARCH WIKI", bg=BG, fg=ACCENT, font=self.f_tag).pack(
+        search_row = tk.Frame(search_parent, bg=BG)
+        search_row.pack(fill="x", pady=(8, 10))
+        tk.Label(search_row, text="Search devices", bg=BG, fg=ACCENT, font=self.f_tag).pack(
             side="left", padx=(0, 10)
         )
         self.search_var = tk.StringVar(value=getattr(self, "search_text", ""))
@@ -2181,7 +2305,7 @@ class RebirthApp:
             return
         if not items:
             return
-        tk.Label(panel, text="DETECTED ON USB", bg=BG, fg=OK, font=self.f_tag).pack(
+        tk.Label(panel, text="Detected on USB", bg=BG, fg=OK, font=self.f_tag).pack(
             anchor="w", pady=(0, 4)
         )
         for item in items[:4]:
@@ -2257,10 +2381,26 @@ class RebirthApp:
                     tip="Show this device and all its options on the next screen.",
                 ).pack(anchor="w", pady=(8, 0))
             elif view["hint"]:
+                hint = view["hint"]
+                mode_unknown = view.get("kind") in ("bootrom", "preloader", "fastboot")
+                if mode_unknown:
+                    hint = (
+                        "This mode does not report the device model. If this is an "
+                        "Echo Dot (2nd gen), choose it to continue. BootROM is "
+                        "0e8d:0003 and fastboot is 0bb4:0c01."
+                    )
                 tk.Label(
-                    text, text=view["hint"], bg=PANEL, fg=MUTED, font=self.f_small,
+                    text, text=hint, bg=PANEL, fg=MUTED, font=self.f_small,
                     justify="left", wraplength=560,
                 ).pack(anchor="w", pady=(4, 0))
+                if mode_unknown:
+                    self._small_button(
+                        text,
+                        "Choose Echo Dot 2",
+                        lambda: self._select_device_and_continue("biscuit"),
+                        "ghost",
+                        tip="Open the Echo Dot (2nd gen) targets for this USB device.",
+                    ).pack(anchor="w", pady=(8, 0))
 
     def _select_device_and_continue(self, codename: str) -> None:
         self._select_device(codename)
@@ -2289,6 +2429,16 @@ class RebirthApp:
             return
         self.show_target()
 
+    def _scroll_welcome_top(self) -> None:
+        """Bring the detected device card back into view when USB changes."""
+        scroll = getattr(self, "_page_scroll", None)
+        if scroll is None:
+            return
+        try:
+            scroll.canvas.yview_moveto(0.0)
+        except tk.TclError:
+            pass
+
     def _refresh_scan_label(self) -> None:
         """Update only the small USB status line, without rebuilding the page."""
         if self.scan_label is not None and self.screen == "welcome":
@@ -2308,9 +2458,15 @@ class RebirthApp:
                     else:
                         found_text = "Found %d devices" % len(names)
                     self.scan_label.configure(text=found_text, fg=OK)
+                elif getattr(self, "detected_items", None):
+                    self.scan_label.configure(
+                        text="USB device found, but no supported Amazon model matches it.",
+                        fg=WARN,
+                    )
                 else:
                     self.scan_label.configure(
-                        text="No supported device detected. Plug one in and rescan.", fg=MUTED
+                        text="No supported Amazon device detected. Plug one in and rescan.",
+                        fg=MUTED,
                     )
             except tk.TclError:
                 pass
@@ -2329,7 +2485,7 @@ class RebirthApp:
         self._refresh_scan_label()
         if getattr(self, "_detection_note", None) is not None and self.screen == "welcome":
             try:
-                if self.detected_items:
+                if self.detected:
                     modes = []
                     for item in self.detected_items:
                         mode = item.get("mode") if isinstance(item, dict) else getattr(item, "mode", "")
@@ -2343,15 +2499,30 @@ class RebirthApp:
                         ),
                         fg=OK,
                     )
-                else:
+                elif self.detected_items:
                     self._detection_note.configure(
                         text=(
+                            "USB device found, but it does not match an Amazon model. "
+                            "Pick your device from the list below."
+                        ),
+                        fg=WARN,
+                    )
+                else:
+                    device = self._mode_device()
+                    if device is not None and device.codename == "biscuit":
+                        text = (
+                            "No Echo Dot 2 USB mode found. Stock firmware shows no USB "
+                            "device. Use the back micro-USB port with a data cable and "
+                            "connect the power adapter. To reflash, unplug it, hold MUTE, "
+                            "then plug the micro-USB cable back in to enter BootROM mode."
+                        )
+                    else:
+                        text = (
                             "Use a data cable and keep the device connected. A device "
                             "in fastboot, recovery, BootROM or MTP is identified by its "
                             "USB mode. A Kindle is picked by hand after it mounts as a drive."
-                        ),
-                        fg=MUTED,
-                    )
+                        )
+                    self._detection_note.configure(text=text, fg=MUTED)
             except tk.TclError:
                 pass
         self._render_mode_bar()
@@ -4382,21 +4553,14 @@ class RebirthApp:
             ),
         )
         self.skip_btn.pack(side="left", padx=(8, 0))
-        self.auto_check = tk.Checkbutton(
+        self.auto_check = ttk.Checkbutton(
             tools_row,
             text="Auto-advance",
             variable=self.auto_var,
             command=self._toggle_auto_advance,
-            bg=BG,
-            fg=MUTED,
-            activebackground=BG,
-            activeforeground=TEXT,
-            selectcolor=PANEL_2,
-            font=self.f_small,
-            bd=0,
-            highlightthickness=0,
+            style="RebirthBar.TCheckbutton",
             cursor="hand2",
-            padx=4,
+            takefocus=True,
         )
         self.auto_check.pack(side="left", padx=(12, 0))
         Tooltip(
@@ -5202,9 +5366,7 @@ class RebirthApp:
             self.status_label.configure(text="", fg=OK, font=self.f_body)
         self._set_primary("Next", self._on_primary, True)
         if self.primary is not None:
-            self.primary.configure(
-                highlightthickness=2, highlightbackground=OK, highlightcolor=OK
-            )
+            self.primary.configure(style="Rebirth.Complete.TButton")
 
     def _show_error(self, message: str, hint: str) -> None:
         self._spinner_stop()
@@ -6051,16 +6213,15 @@ class RebirthApp:
             serials = message[2] if len(message) > 2 else {}
             infos = message[3] if len(message) > 3 else []
             silent = bool(message[4]) if len(message) > 4 else False
-            changed = (
-                names != self.detected
-                or serials != self.serials
-                or infos != self.detected_items
-            )
+            new_usb = names != self.detected or infos != self.detected_items
+            changed = new_usb or serials != self.serials
             self.detected = names
             self.serials = serials
             self.detected_items = infos
             if changed or not silent:
                 self._update_detection_ui()
+            if new_usb and self.screen == "welcome":
+                self._scroll_welcome_top()
             if self.screen == "ready" and (changed or not silent):
                 self._update_identity()
                 self._refresh_begin()

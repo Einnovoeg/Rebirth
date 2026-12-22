@@ -139,6 +139,13 @@ class Detected:
             return self.device.name
         if self.name:
             return self.name
+        # An unsupported Android device still has a product model in its adb
+        # properties (for example "moto_g___2025"). Show that instead of a
+        # vague "Unknown USB device" so the card tells the user what is attached.
+        if self.model:
+            model = " ".join(self.model.replace("_", " ").split())
+            if model:
+                return model
         return "Unknown USB device"
 
 
