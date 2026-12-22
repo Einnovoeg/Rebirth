@@ -43,7 +43,7 @@ from .methods import checkers as checkers_method
 from .queue import DeviceQueue, FAILED, PASSED, PENDING, RUNNING, SKIPPED
 from .runner import Stop
 from .session import FileSlot, Session, default_assets, fetch_slot, file_slots, slot_path
-from .state import JournalError, State, clean_serial, serial_token
+from .state import JournalError, State, clean_serial, serial_token, serials_match
 
 try:
     import tkinter as tk
@@ -813,6 +813,12 @@ class RebirthApp:
         self.detected = set()
         self.serials: Dict[str, List[str]] = {}
         self.detected_items: List[dict] = []
+        self.device_choices: List[dict] = []
+        self.selected_serial = ""
+        self._device_choice_missing = False
+        self.device_choice_box = None
+        self.device_choice_var = None
+        self.device_choice_note = None
         self.search_text = ""
         self.scanning = False
         self.pending_asks = []
@@ -1297,6 +1303,9 @@ class RebirthApp:
         self.attention_box = None
         self.auto_check = None
         self.runall_btn = None
+        self.device_choice_box = None
+        self.device_choice_var = None
+        self.device_choice_note = None
         self.log = None
         self.primary = None
         self.back_btn = None
@@ -1399,7 +1408,10 @@ class RebirthApp:
         )
         mode_button.pack(side="right", padx=(10, 0), anchor="n")
         status.pack(side="left", fill="x", expand=True, padx=(10, 0))
-        self._fit_wrap(status, head, reserve=214, floor=160)
+        # Reserve room for the "Current mode" label, the Mode guide button and
+        # their gaps. The old 214 px reserve let a long status line wrap a few
+        # pixels too late, so the last word was clipped at the label edge.
+        self._fit_wrap(status, head, reserve=270, floor=160)
 
     def _show_mode_guide(self) -> None:
         """Open the compact button and light guide for the active device."""
@@ -2197,12 +2209,17 @@ class RebirthApp:
                 continue
 
     def _select_device(self, codename: Optional[str]) -> None:
+        previous = self.device.codename if self.device is not None else None
         self.device = None
         if codename:
             for device in all_devices():
                 if device.codename == codename:
                     self.device = device
                     break
+        if codename != previous:
+            self.selected_serial = ""
+            self._device_choice_missing = False
+            self.device_choices = []
         self.option = None if self.device is not None else self.option
         self._highlight_wiki_row()
         self._update_wiki_detail()
@@ -3428,21 +3445,179 @@ class RebirthApp:
         return values
 
     def _matching_serials(self) -> List[str]:
-        raw = self._raw_serials()
-        if len(raw) != 1:
-            return []
-        serial = clean_serial(raw[0])
+        serial = clean_serial(self._selected_serial())
         return [serial] if serial else []
 
+    def _connection_choices(self) -> List[dict]:
+        """Every connected adb/fastboot target for this model, including Wi-Fi ADB."""
+        if self.device is None:
+            return []
+        codename = self.device.codename
+        choices: List[dict] = []
+        seen = set()
+        for item in getattr(self, "detected_items", []) or []:
+            if not isinstance(item, dict) or item.get("codename") != codename:
+                continue
+            kind = item.get("kind", "")
+            if kind not in ("adb", "fastboot"):
+                continue
+            serial = serial_token(item.get("serial"))
+            if not serial:
+                continue
+            key = serial.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            choices.append(
+                {
+                    "serial": serial,
+                    "key": key,
+                    "kind": kind,
+                    "state": item.get("state") or "",
+                    "mode": item.get("mode") or kind,
+                    "wireless": ":" in serial,
+                    "trusted": bool(clean_serial(serial)),
+                }
+            )
+        choices.sort(
+            key=lambda choice: (
+                choice["wireless"],
+                0 if choice["kind"] == "adb" else 1,
+                choice["key"],
+            )
+        )
+        return choices
+
+    @staticmethod
+    def _choice_label(choice: dict) -> str:
+        if choice["wireless"]:
+            transport = "Wi-Fi ADB"
+        elif choice["kind"] == "fastboot":
+            transport = "USB fastboot"
+        else:
+            transport = "USB"
+        serial = choice["serial"]
+        if not choice["trusted"]:
+            serial += " (network address)" if choice["wireless"] else " (generic serial)"
+        return "%s  |  %s  |  %s" % (transport, serial, choice["mode"])
+
+    def _sync_device_choice(self) -> List[dict]:
+        """Refresh the picker state. Never silently switch to a different device."""
+        choices = self._connection_choices()
+        self.device_choices = choices
+        match = None
+        if self.selected_serial:
+            match = next(
+                (
+                    choice
+                    for choice in choices
+                    if serials_match(choice["serial"], self.selected_serial)
+                ),
+                None,
+            )
+        if self.selected_serial and match is None:
+            self.selected_serial = ""
+            self._device_choice_missing = True
+        elif match is not None:
+            self.selected_serial = match["serial"]
+            self._device_choice_missing = False
+        elif not self._device_choice_missing and len(choices) == 1:
+            self.selected_serial = choices[0]["serial"]
+        return choices
+
+    def _selected_connection(self) -> Optional[dict]:
+        if not self.selected_serial:
+            return None
+        return next(
+            (
+                choice
+                for choice in self.device_choices
+                if serials_match(choice["serial"], self.selected_serial)
+            ),
+            None,
+        )
+
     def _selected_serial(self) -> str:
-        values = self._matching_serials()
-        return values[0] if len(values) == 1 else ""
+        self._sync_device_choice()
+        return self.selected_serial if self._selected_connection() is not None else ""
+
+    def _update_device_choice_ui(self) -> None:
+        choices = self._sync_device_choice()
+        box = getattr(self, "device_choice_box", None)
+        var = getattr(self, "device_choice_var", None)
+        note = getattr(self, "device_choice_note", None)
+        labels = [self._choice_label(choice) for choice in choices]
+        selected = self._selected_connection()
+        if box is not None and var is not None:
+            try:
+                box.configure(values=labels, state="readonly")
+                var.set(self._choice_label(selected) if selected is not None else "")
+            except tk.TclError:
+                pass
+        if note is not None:
+            try:
+                if selected is not None and selected["wireless"]:
+                    text = (
+                        "Selected over Wi-Fi ADB. Every command is pinned to this "
+                        "network address; check that it is the right device."
+                    )
+                    color = WARN
+                elif selected is not None and not selected["trusted"]:
+                    text = (
+                        "Selected. This serial is generic, so progress is kept for "
+                        "this run only. Commands still target it."
+                    )
+                    color = WARN
+                elif selected is not None:
+                    text = "Selected. Every command is pinned to this device."
+                    color = OK
+                elif self._device_choice_missing:
+                    text = (
+                        "The device you picked is no longer connected. Reconnect it "
+                        "or pick another device."
+                    )
+                    color = BAD
+                elif len(choices) > 1:
+                    text = (
+                        "%d matching devices are connected. Pick the exact one "
+                        "before starting." % len(choices)
+                    )
+                    color = WARN
+                elif getattr(self, "scanning", False):
+                    text = "Scanning USB and Wi-Fi ADB..."
+                    color = MUTED
+                else:
+                    text = "No matching adb or fastboot device detected yet."
+                    color = MUTED
+                note.configure(text=text, fg=color)
+            except tk.TclError:
+                pass
+
+    def _on_device_choice(self, _event=None) -> None:
+        var = getattr(self, "device_choice_var", None)
+        if var is None:
+            return
+        try:
+            label = var.get()
+        except tk.TclError:
+            return
+        choice = next(
+            (item for item in self.device_choices if self._choice_label(item) == label),
+            None,
+        )
+        if choice is None:
+            return
+        self.selected_serial = choice["serial"]
+        self._device_choice_missing = False
+        self._update_device_choice_ui()
+        self._update_identity()
+        self._refresh_begin()
 
     def _journal(self):
         if self.device is None:
             raise RuntimeError("no device selected")
         serial = self.queue_serial if self.queue_mode else self._selected_serial()
-        return self.state.journal(self.device.codename, serial)
+        return self.state.journal(self.device.codename, clean_serial(serial))
 
     def _update_identity(self) -> None:
         label = getattr(self, "identity_label", None)
@@ -3470,36 +3645,62 @@ class RebirthApp:
             )
             color = WARN
         else:
-            raw = self._raw_serials()
-            if len(raw) > 1:
+            choices = self._sync_device_choice()
+            selected = self._selected_connection()
+            if selected is not None and selected["wireless"]:
                 text = (
-                    "More than one matching device is connected (%s). Unplug all but "
-                    "one; Rebirth will not guess which serial owns the progress."
-                    % ", ".join(raw)
-                )
-                color = BAD
-            elif raw:
-                serial = clean_serial(raw[0])
-                if serial:
-                    text = (
-                        "Serial %s. Progress is saved for this device only."
-                        % serial
-                    )
-                    color = OK
-                else:
-                    text = (
-                        "The serial reported (%s) is a generic bootloader value. "
-                        "Progress is kept for this run only, so another device cannot "
-                        "inherit it." % raw[0]
-                    )
-                    color = WARN
-            else:
-                text = (
-                    "No serial is readable yet. Progress is kept for this run only, "
-                    "so another identical device cannot inherit it. Connect the device "
-                    "in adb or fastboot to enable resume."
+                    "Selected %s at %s over Wi-Fi ADB. Every command uses -s to "
+                    "target this address. Progress is kept for this run only, "
+                    "because a network address can later belong to another device."
+                    % (selected["mode"], selected["serial"])
                 )
                 color = WARN
+            elif selected is not None and not selected["trusted"]:
+                text = (
+                    "Selected serial %s (%s). Every command uses -s to target it, "
+                    "but this generic value cannot key a saved journal; progress "
+                    "is kept for this run only."
+                    % (selected["serial"], selected["mode"])
+                )
+                color = WARN
+            elif selected is not None:
+                text = (
+                    "Selected serial %s over USB. Every command uses -s to target "
+                    "this device only. Progress is saved for it."
+                    % selected["serial"]
+                )
+                color = OK
+            elif self._device_choice_missing:
+                text = (
+                    "The selected device is no longer connected. Reconnect that "
+                    "exact device, or pick another one in the Connected device list "
+                    "before starting."
+                )
+                color = BAD
+            elif len(choices) > 1:
+                text = (
+                    "%d matching devices are connected (%s). Pick the exact one in "
+                    "the Connected device list. Rebirth will not guess which device "
+                    "receives the commands."
+                    % (len(choices), ", ".join(item["serial"] for item in choices))
+                )
+                color = BAD
+            else:
+                raw = self._raw_serials()
+                if raw:
+                    text = (
+                        "The connected device reports a serial that cannot be used "
+                        "as a command target (%s). Reconnect it or pick another "
+                        "device." % ", ".join(raw)
+                    )
+                    color = WARN
+                else:
+                    text = (
+                        "No matching adb or fastboot device is connected yet. For "
+                        "a device in BootROM or preloader, continue when its step "
+                        "asks; otherwise connect it in Fire OS, TWRP or fastboot."
+                    )
+                    color = WARN
         try:
             if not label.winfo_exists():
                 return
@@ -3530,8 +3731,47 @@ class RebirthApp:
             "Rebirth checks the PC, the firmware and the files before it touches the device.",
         )
 
-        self._subhead(body, "This device", "progress is tied to its serial")
+        self._subhead(body, "This device", "pick the exact device; progress is tied to its serial")
         panel = self._panel(body)
+        self.device_choice_box = None
+        self.device_choice_var = None
+        self.device_choice_note = None
+        if not self.queue_mode:
+            tk.Label(
+                panel,
+                text="Connected device",
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_tag,
+            ).pack(anchor="w", pady=(0, 4))
+            self.device_choice_var = tk.StringVar(master=self.root, value="")
+            self.device_choice_box = ttk.Combobox(
+                panel,
+                textvariable=self.device_choice_var,
+                state="readonly",
+                width=64,
+                style="Rebirth.TCombobox",
+            )
+            self.device_choice_box.pack(fill="x", pady=(0, 5))
+            self.device_choice_box.bind("<<ComboboxSelected>>", self._on_device_choice)
+            Tooltip(
+                self.device_choice_box,
+                "Pick the exact device for this run. Wi-Fi ADB entries show the "
+                "network address; USB entries show the serial. Every command is "
+                "pinned to the selected device with -s.",
+            )
+            self.device_choice_note = tk.Label(
+                panel,
+                text="",
+                bg=PANEL,
+                fg=MUTED,
+                font=self.f_small,
+                justify="left",
+                wraplength=640,
+            )
+            self.device_choice_note.pack(anchor="w", pady=(0, 8))
+            self._fit_wrap(self.device_choice_note, panel)
+            self._update_device_choice_ui()
         self.identity_label = tk.Label(
             panel,
             text="",
@@ -3844,7 +4084,15 @@ class RebirthApp:
             for check in getattr(self, "checks", [])
             if not check.ok and check.key in preflight.HARD_REQUIREMENTS
         ]
-        ambiguous = False if self.queue_mode else len(self._raw_serials()) > 1
+        choosing = False
+        if not self.queue_mode and self.device is not None:
+            choices = self._sync_device_choice()
+            choosing = len(choices) > 1 and not self.selected_serial
+        ambiguous = (
+            False
+            if self.queue_mode
+            else (choosing or self._device_choice_missing)
+        )
         blocked = False
         if self.device is not None and self.device.codename in (
             "checkers",
@@ -3855,7 +4103,7 @@ class RebirthApp:
         enabled = not missing and not blocked and not ambiguous
         label = "Start device" if self.queue_mode else "Start"
         if ambiguous:
-            label = "Unplug the extra device"
+            label = "Choose the device" if choosing else "Reconnect the device"
         elif blocked:
             label = "Build 8848 - blocked"
         elif missing:
@@ -3863,9 +4111,17 @@ class RebirthApp:
         self._set_primary(label, self._begin, enabled)
 
     def _read_build_async(self) -> None:
+        serial = self._selected_serial()
+        choices = self._connection_choices()
+        if not serial and len(choices) > 1:
+            # Several matching devices are connected and none is picked yet.
+            # Do not read a build from an arbitrary one.
+            self.queue.put(("build", None))
+            return
+
         def work():
             try:
-                value = checkers_method.read_build()
+                value = checkers_method.read_build(serial)
             except Exception:
                 value = None
             self.queue.put(("build", value))
@@ -4064,27 +4320,83 @@ class RebirthApp:
                     )
                     return
         else:
+            # A fresh check before any write: the exact device picked in the
+            # drop-down must still be present. Never fall back to another one
+            # just because it is the only device left.
             try:
-                serials = detect.tool_serials(self.device.codename)
+                targets = detect.tool_targets(self.device.codename)
             except Exception:
-                serials = []
-            if len(serials) > 1:
+                targets = []
+            picked = self.selected_serial
+            match = None
+            if picked:
+                match = next(
+                    (
+                        item
+                        for item in targets
+                        if serials_match(item.serial, picked)
+                    ),
+                    None,
+                )
+            if picked and match is None:
+                self._device_choice_missing = True
+                self.selected_serial = ""
+                self._update_device_choice_ui()
+                self._update_identity()
+                self._refresh_begin()
                 messagebox.showwarning(
-                    "More than one matching device",
-                    "Rebirth sees these serials:\n\n%s\n\nUnplug all but one. It "
-                    "will not guess which device owns the saved progress."
-                    % "\n".join(serials),
+                    "Selected device not found",
+                    "Rebirth can no longer see the device you picked (%s) on "
+                    "adb or fastboot.\n\nReconnect that exact device, or pick "
+                    "another one in the Connected device list. Nothing was started."
+                    % picked,
                     parent=self.root,
                 )
                 return
-            raw_serial = serials[0].strip() if serials else ""
-            # Keep the exact serial the tool reported so `-s` matches it, and
-            # keep it safe for command strings.
-            serial = serial_token(raw_serial)
-            if not clean_serial(raw_serial):
+            if picked:
+                serial = serial_token(match.serial)
+                if not clean_serial(serial):
+                    if ":" in serial:
+                        messagebox.showwarning(
+                            "Wi-Fi ADB device selected",
+                            "This run targets %s over Wi-Fi ADB.\n\nEvery command "
+                            "uses -s %s, so only that network endpoint receives "
+                            "it. A network address can change owner, so progress "
+                            "will not be saved for resume." % (serial, serial),
+                            parent=self.root,
+                        )
+                    else:
+                        messagebox.showwarning(
+                            "Generic serial selected",
+                            "The selected device reports the generic serial %s.\n\n"
+                            "Every command uses -s %s to stay on this device, but "
+                            "progress will not be saved; another identical device "
+                            "cannot inherit it." % (serial, serial),
+                            parent=self.root,
+                        )
+            else:
+                fresh = [
+                    serial_token(item.serial)
+                    for item in targets
+                    if serial_token(item.serial)
+                ]
+                if fresh:
+                    self.selected_serial = ""
+                    self._update_device_choice_ui()
+                    self._update_identity()
+                    self._refresh_begin()
+                    messagebox.showwarning(
+                        "Choose the device",
+                        "Rebirth now sees a matching device on adb or fastboot. "
+                        "Pick the exact device in the Connected device list "
+                        "before starting.\n\nNothing was started.",
+                        parent=self.root,
+                    )
+                    return
+                serial = ""
                 messagebox.showwarning(
-                    "Serial not confirmed",
-                    "Rebirth could not read a serial from adb or fastboot just now.\n\n"
+                    "No adb or fastboot serial read",
+                    "Rebirth could not read an adb or fastboot serial just now.\n\n"
                     "This run can continue, but its progress will not be saved; "
                     "another identical device cannot inherit it. Reconnect the device "
                     "in Fire OS, fastboot or TWRP to enable resume.",
@@ -6223,6 +6535,7 @@ class RebirthApp:
             if new_usb and self.screen == "welcome":
                 self._scroll_welcome_top()
             if self.screen == "ready" and (changed or not silent):
+                self._update_device_choice_ui()
                 self._update_identity()
                 self._refresh_begin()
         elif kind == "build":

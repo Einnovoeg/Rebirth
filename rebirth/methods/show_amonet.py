@@ -37,6 +37,7 @@ from .. import detect, downloads, drivers, guides, modes, ui
 from ..catalog import FirmwareOption, firmware_verdict
 from ..runner import Context, Step, Stop
 from ..shellquote import device_name, quote
+from ..state import serial_token
 from . import magisk
 from .packages import restore_zip_modes
 
@@ -382,11 +383,17 @@ def _find_ota(ctx: Context) -> str:
 
 
 # --------------------------------------------------------------------------- checks
-def read_build() -> Optional[int]:
+def read_build(serial: str = "") -> Optional[int]:
     adb = detect.find_tool("adb")
     if not adb:
         return None
-    code, out, _ = detect.run([adb, "shell", "getprop", "ro.build.version.number"], timeout=10)
+    args = [adb]
+    token = serial_token(serial)
+    if token:
+        args += ["-s", token]
+    code, out, _ = detect.run(
+        args + ["shell", "getprop", "ro.build.version.number"], timeout=10
+    )
     if code != 0:
         return None
     digits = re.sub(r"\D", "", out or "")
@@ -498,6 +505,26 @@ def _fastboot_tool(ctx: Context) -> str:
     return detect.find_tool("fastboot") or "fastboot"
 
 
+def _serial_args(ctx: Context) -> List[str]:
+    serial = serial_token(ctx.serial)
+    return ["-s", serial] if serial else []
+
+
+def _adb_command(ctx: Context, *args: str) -> List[str]:
+    adb = detect.find_tool("adb") or "adb"
+    return [adb] + _serial_args(ctx) + list(args)
+
+
+def _adb_prefix(ctx: Context) -> str:
+    prefix = quote(detect.find_tool("adb") or "adb")
+    serial = serial_token(ctx.serial)
+    return "%s -s %s" % (prefix, serial) if serial else prefix
+
+
+def _fastboot_command(ctx: Context, *args: str) -> List[str]:
+    return [_fastboot_tool(ctx)] + _serial_args(ctx) + list(args)
+
+
 def _kaeru_marker(ctx: Context) -> Optional[str]:
     """The kaeru build, when the Show is in amonet's hacked fastboot."""
     for tool in _fastboot_candidates(ctx):
@@ -586,7 +613,7 @@ def _twrp_present(ctx: Context) -> Optional[str]:
 def gate_firmware(ctx: Context) -> Optional[str]:
     # The device itself wins over anything typed in: a typo must not talk the
     # gate past a build the bootloader is really on.
-    build = read_build()
+    build = read_build(ctx.serial)
     if build is None:
         supplied = ctx.extra.get("build")
         if supplied:
@@ -840,12 +867,9 @@ def steps(device, option: FirmwareOption, ctx: Context) -> List[Step]:
             risk="None.",
             source=profile.amonet_page,
             gate=_twrp_present,
-            command=lambda ctx: [
-                detect.find_tool("adb") or "adb",
-                "shell",
-                "getprop",
-                "ro.twrp.version",
-            ],
+            command=lambda ctx: _adb_command(
+                ctx, "shell", "getprop", "ro.twrp.version"
+            ),
         ),
     ]
 
@@ -926,7 +950,7 @@ def steps(device, option: FirmwareOption, ctx: Context) -> List[Step]:
                     expect="TWRP reports the wipe finished.",
                     risk="Erases everything on the Show. That is intended here.",
                     source=profile.lineage_page,
-                    command=lambda ctx: " && ".join(_twrp_wipe_commands()),
+                    command=lambda ctx: " && ".join(_twrp_wipe_commands(ctx)),
                     destructive=True,
                 ),
                 Step(
@@ -963,7 +987,7 @@ def steps(device, option: FirmwareOption, ctx: Context) -> List[Step]:
                     expect="The Android setup screen appears.",
                     risk="None.",
                     source=profile.lineage_page,
-                    command=lambda ctx: [detect.find_tool("adb") or "adb", "reboot"],
+                    command=lambda ctx: _adb_command(ctx, "reboot"),
                 ),
                 magisk.magisk_app_step(),
                 magisk.magisk_verify_step(),
@@ -1064,25 +1088,25 @@ def _find_rom_for(ctx: Context, key: str) -> str:
 
 
 def _push_command(ctx: Context):
-    adb = detect.find_tool("adb") or "adb"
+    prefix = _adb_prefix(ctx)
     rom = _find_rom_for(ctx, "rom")
     gapps = _find_rom_for(ctx, "gapps")
     return " && ".join(
-        "%s push %s /sdcard/%s" % (quote(adb), quote(path), device_name(path))
+        "%s push %s /sdcard/%s" % (prefix, quote(path), device_name(path))
         for path in (rom, gapps)
     )
 
 
-def _twrp_wipe_commands():
-    adb = quote(detect.find_tool("adb") or "adb")
+def _twrp_wipe_commands(ctx: Context):
+    prefix = _adb_prefix(ctx)
     return [
-        "%s shell twrp wipe data" % adb,
-        "%s shell twrp wipe cache" % adb,
+        "%s shell twrp wipe data" % prefix,
+        "%s shell twrp wipe cache" % prefix,
     ]
 
 
 def _twrp_install_command(ctx: Context, key: str):
-    adb = quote(detect.find_tool("adb") or "adb")
+    adb = _adb_prefix(ctx)
     path = _find_rom_for(ctx, key)
     if key == "stock":
         name = device_name(path)

@@ -25,7 +25,7 @@ from .catalog import DEVICES, Device, FirmwareOption, all_devices, firmware_verd
 from .methods import build_steps
 from .queue import DeviceQueue, FAILED, PASSED, PENDING, RUNNING, SKIPPED
 from .runner import Context, Stop, run_steps
-from .state import JournalError, State, clean_serial, data_dir
+from .state import JournalError, State, clean_serial, data_dir, serial_token, serials_match
 
 # --------------------------------------------------------------------------- display
 
@@ -275,22 +275,25 @@ def run_target(
         serial = ""
         if not dry_run:
             try:
-                serials = detect.tool_serials(device.codename)
+                targets = detect.tool_targets(device.codename)
             except Exception as error:  # noqa: BLE001 - fall back to no journal
                 ui.warning("Could not check the device serial: %s" % error)
-                serials = []
-            if len(serials) > 1:
+                targets = []
+            if len(targets) > 1:
                 ui.section("More than one matching device")
                 ui.danger(
-                    "Rebirth sees %d %s devices: %s."
-                    % (len(serials), device.name, ", ".join(serials))
+                    "Rebirth sees %d %s devices." % (len(targets), device.name)
                 )
+                for item in targets:
+                    ui.para("  - " + detect.summarise(item))
                 ui.para(
-                    "Unplug all but one. Rebirth cannot tell which serial owns the "
-                    "saved progress, so it refuses to guess. Nothing was run."
+                    "Pass --serial <serial> to choose the exact device. Rebirth "
+                    "will not guess which one receives the commands. Nothing was run."
                 )
                 return 1
-            serial = serials[0] if serials else ""
+            serial = targets[0].serial if targets else ""
+    else:
+        serial = serial_token(serial)
 
     assets = args.assets or os.path.join(data_dir(), "assets")
     os.makedirs(assets, exist_ok=True)
@@ -731,19 +734,41 @@ def cmd_unlock(args) -> int:
         if device is None:
             return 1
 
-    serials = [] if dry_run else detect.serials_for(device.codename, found)
-    if len(serials) > 1:
-        ui.section("More than one matching Echo")
-        ui.danger(
-            "Rebirth sees %d %s devices: %s."
-            % (len(serials), device.name, ", ".join(serials))
-        )
-        ui.para(
-            "Unplug all but one. Rebirth cannot tell which serial owns the saved "
-            "progress, so it refuses to guess. Nothing was run."
-        )
-        return 1
-    serial = serials[0] if serials else ""
+    requested = getattr(args, "serial", None)
+    if requested:
+        serial = serial_token(requested)
+        if not serial:
+            ui.warning(
+                "That serial is not a safe adb or fastboot target: %r" % requested
+            )
+            return 2
+        if not dry_run:
+            targets = detect.targets_for(device.codename, found)
+            if targets and not any(
+                serials_match(item.serial, serial) for item in targets
+            ):
+                ui.danger(
+                    "No %s with serial %s answers adb or fastboot right now."
+                    % (device.name, serial)
+                )
+                ui.para("Check the serial or reconnect the device. Nothing was run.")
+                return 1
+    else:
+        targets = [] if dry_run else detect.targets_for(device.codename, found)
+        if len(targets) > 1:
+            ui.section("More than one matching device")
+            ui.danger(
+                "Rebirth sees %d %s devices." % (len(targets), device.name)
+            )
+            for item in targets:
+                ui.para("  - " + detect.summarise(item))
+            ui.para(
+                "Pass --serial <serial> to choose the exact device. Rebirth will "
+                "not guess which device receives the commands. Nothing was run."
+            )
+            return 1
+        serial = targets[0].serial if targets else ""
+    serial_arg = serial if (serial or requested or dry_run) else None
 
     state = State()
     option = choose_option(
@@ -762,7 +787,7 @@ def cmd_unlock(args) -> int:
             else:
                 from .methods import checkers as checkers_method
 
-                build = checkers_method.read_build()
+                build = checkers_method.read_build(serial)
         except Exception:
             build = None
         if build is not None:
@@ -773,7 +798,7 @@ def cmd_unlock(args) -> int:
                 return 1
             ui.info(message)
 
-    return run_target(device, option, args, dry_run=dry_run)
+    return run_target(device, option, args, dry_run=dry_run, serial=serial_arg)
 
 
 def cmd_guide(args) -> int:
@@ -1220,6 +1245,11 @@ def build_parser() -> argparse.ArgumentParser:
     unlock = sub.add_parser("unlock", help="run the unlock for a device")
     unlock.add_argument("device", nargs="?", default=None, help="checkers or biscuit")
     unlock.add_argument("--option", default=None, help="firmware option id")
+    unlock.add_argument(
+        "--serial",
+        default=None,
+        help="target this exact adb/fastboot serial, e.g. POSTMARKETOS or 192.168.1.20:5555",
+    )
     unlock.add_argument("-y", "--yes", action="store_true", help="do not pause between steps")
     unlock.add_argument("--dry-run", action="store_true", help="print the plan, change nothing")
     unlock.add_argument(

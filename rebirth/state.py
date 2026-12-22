@@ -32,6 +32,10 @@ SCHEMA = 2
 # physical USB device. Literal placeholders some bootloaders use are rejected so
 # two unidentifiable devices cannot share one key.
 _SERIAL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$")
+# Command targets may also be an adb-over-network endpoint such as
+# 192.168.1.20:5555. Keep the same safe characters plus the colon; the value
+# must still start with a letter or digit so it cannot be read as an option.
+_SERIAL_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$")
 _SERIAL_PLACEHOLDERS = {
     "0123456789ABCDEF",
     "1234567890",
@@ -78,14 +82,15 @@ def clean_serial(value: Optional[str]) -> str:
 def serial_token(value: Optional[str]) -> str:
     """Return a serial only when it is safe to paste into a command string.
 
-    ``clean_serial`` also rejects placeholder values used for identity. A
-    command only needs the exact token the tool reported, so placeholders stay
-    allowed here while shell metacharacters do not.
+    ``clean_serial`` also rejects placeholder values used for identity and
+    network addresses. A command needs the exact token the tool reported, so
+    placeholders and adb-over-network tokens stay allowed here while shell
+    metacharacters do not.
     """
     if not value:
         return ""
     text = str(value).strip()
-    if not _SERIAL_RE.match(text):
+    if not _SERIAL_TOKEN_RE.match(text):
         return ""
     return text
 

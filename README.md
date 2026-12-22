@@ -350,8 +350,16 @@ an Echo Dot, the ring light that goes with that mode. The panel below lists the
 buttons or ring gestures for every mode of the selected device (fastboot,
 recovery, bootrom and normal boot). The USB scan pauses while a step is running,
 then the mode line refreshes when the step finishes. adb and fastboot commands
-are pinned to the detected serial, so another connected device cannot answer or
+are pinned to the selected serial, so another connected device cannot answer or
 receive a ZIP by mistake.
+
+The Ready check has a **Connected device** drop-down. It lists every matching
+device on USB and Wi-Fi ADB, with the transport, serial or network address, and
+current mode. If two matching devices are connected, Start stays disabled until
+you pick the exact one. Rebirth checks that same device again before Start; if
+it is gone, the run stops instead of switching to another device. Wi-Fi ADB
+addresses are pinned with `-s` like USB serials, but a network address is not a
+fixed identity, so progress for it is kept for the run only.
 
 The step screen also has a **Skip step** button. It marks the current step as
 done without running it, with no confirmation pop-up. It changes nothing on
@@ -385,7 +393,9 @@ py -3 -m rebirth gui
 ```
 
 `guide` is a dry run: it prints every step and command without touching the
-device. `unlock` is the real thing and asks for confirmation first.
+device. `unlock` is the real thing and asks for confirmation first. When more
+than one matching device is connected, `unlock` lists them and stops; pass
+`--serial <serial>` (for example `--serial 192.168.1.20:5555`) to pick one.
 
 ### Queue several devices
 

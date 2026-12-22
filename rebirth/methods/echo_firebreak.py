@@ -204,7 +204,7 @@ def _verify_step() -> Step:
         risk="None.",
         source=FIREBREAK,
         gate=biscuit.gate_root,
-        command=lambda ctx: [detect.find_tool("adb") or "adb", "shell", "id", "-u"],
+        command=lambda ctx: biscuit._adb_args(ctx, "shell", "id", "-u"),
     )
 
 

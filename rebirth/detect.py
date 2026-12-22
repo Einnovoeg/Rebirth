@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from .catalog import Device, device_for_product, fire_device, resolve
+from .state import serial_token
 
 AMAZON_VID = "1949"
 MTK_VID = "0e8d"
@@ -572,11 +573,14 @@ def detect() -> List[Detected]:
 
 
 def serials_for(codename: str, found: Optional[List[Detected]] = None) -> List[str]:
-    """Return distinct serials reported by the matching device(s).
+    """Return distinct physical USB serials reported by the matching device(s).
 
     The strings are raw; callers canonicalise them with `state.clean_serial`.
     Keeping raw values lets a placeholder serial be told apart from a real one,
     while two unidentifiable devices remain ambiguous instead of sharing a key.
+    Network adb entries are excluded here because a network address is not a
+    stable physical identity. Use `targets_for` to see every device that can be
+    targeted, including Wi-Fi ADB.
     """
     items = found if found is not None else detect()
     serials: List[str] = []
@@ -600,6 +604,51 @@ def serials_for(codename: str, found: Optional[List[Detected]] = None) -> List[s
     return serials
 
 
+def targets_for(codename: str, found: Optional[List[Detected]] = None) -> List[Detected]:
+    """Return every matching adb/fastboot device that can be targeted.
+
+    Unlike `serials_for`, this keeps Wi-Fi ADB endpoints and generic serials
+    (for example `postmarketOS`), because a command can still use `-s <serial>`
+    to target them. USB entries come first, then Wi-Fi ADB entries.
+    """
+    items = found if found is not None else detect()
+    targets: List[Detected] = []
+    seen = set()
+    for item in items:
+        if item.device is None or item.device.codename != codename:
+            continue
+        if item.kind not in ("adb", "fastboot"):
+            continue
+        token = serial_token(item.serial)
+        if not token:
+            continue
+        key = token.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        targets.append(item)
+    targets.sort(
+        key=lambda item: (
+            ":" in serial_token(item.serial),
+            0 if item.kind == "adb" else 1,
+            serial_token(item.serial).lower(),
+        )
+    )
+    return targets
+
+
+def tool_targets(codename: str) -> List[Detected]:
+    """A fresh target list using only adb and fastboot, including Wi-Fi ADB.
+
+    The desktop app calls this right before starting and before writing, so the
+    exact device picked in the drop-down is still present and is the only one
+    that receives pinned commands.
+    """
+    found = adb_devices() + fastboot_devices()
+    _resolve_fastboot_products(found)
+    return targets_for(codename, found)
+
+
 def _resolve_fastboot_products(found: List[Detected]) -> None:
     """Fill in the codename of every fastboot device from `getvar product`.
 
@@ -616,11 +665,12 @@ def _resolve_fastboot_products(found: List[Detected]) -> None:
 
 
 def tool_serials(codename: str) -> List[str]:
-    """A fresh serial check using only adb and fastboot.
+    """A fresh physical serial check using only adb and fastboot.
 
     This is deliberately separate from the full USB scan: it is cheap enough to
     run again right before a step writes, and it cannot mistake a raw USB
-    descriptor for a device serial.
+    descriptor for a device serial. Use `tool_targets` when Wi-Fi ADB targets
+    must be included.
     """
     found = adb_devices() + fastboot_devices()
     _resolve_fastboot_products(found)

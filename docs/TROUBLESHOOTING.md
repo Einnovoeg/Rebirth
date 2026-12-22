@@ -92,11 +92,19 @@ which of two identical Echoes completed a destructive step, so the old entries
 are preserved under `legacy` in the journal but are not used. The plan runs those
 steps again after you confirm them. This is deliberate.
 
-### "More than one matching Echo" / "Unplug the extra Echo"
+### "More than one matching device" / choosing the right one
 
-Journals are keyed by the physical serial. Rebirth will not guess which of two
-identical devices owns the saved progress; unplug all but one and reopen the
-ready check. With one connected, the ready screen shows the serial it is using.
+The Ready check has a **Connected device** drop-down. It lists every matching
+device on USB and Wi-Fi ADB, with the transport, serial or network address, and
+current mode. If more than one device matches, **Start** stays disabled until
+you pick the exact one. Rebirth checks that same pick again before Start; if it
+has gone, the run stops instead of falling back to another device.
+
+Journals are keyed by the physical USB serial, so identical devices keep
+separate progress. A Wi-Fi ADB address is not a fixed identity: its commands
+are still pinned with `-s`, but progress is kept for the run only. In the CLI,
+when several matching devices are connected, `unlock` lists them and stops;
+pass `--serial <serial>` to choose one.
 
 ### No serial, or progress kept for this run only
 

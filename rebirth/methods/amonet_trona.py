@@ -755,9 +755,15 @@ def prepare_magisk_boot(ctx: Context) -> None:
     )
 
 
+def _fastboot_prefix(ctx: Context) -> str:
+    tool = quote(_fastboot_tool())
+    serial = serial_token(ctx.serial)
+    return "%s -s %s" % (tool, serial) if serial else tool
+
+
 def _flash_boot_command(ctx: Context) -> str:
     """Flash the prepared rooted boot image from the hacked fastboot."""
-    tool = _fastboot_tool()
+    prefix = _fastboot_prefix(ctx)
     boot = ctx.extra.get("boot_flash") or ctx.path(ROOT_BOOT_NAME)
     if not os.path.isfile(boot):
         raise Stop(
@@ -765,8 +771,7 @@ def _flash_boot_command(ctx: Context) -> str:
             "Run this step again so Rebirth builds it from the LineageOS ZIP "
             "and the Magisk APK.",
         )
-    tool = quote(tool)
-    return "%s flash boot %s && %s reboot" % (tool, quote(boot), tool)
+    return "%s flash boot %s && %s reboot" % (prefix, quote(boot), prefix)
 
 
 # --------------------------------------------------------------------------- checks
@@ -1352,16 +1357,16 @@ def _sideload_command(ctx: Context, key: str):
 
 
 def _flash_recovery_command(ctx: Context):
-    tool = quote(_fastboot_tool())
+    prefix = _fastboot_prefix(ctx)
     recovery = ctx.extra.get("recovery_flash")
     if not recovery or not os.path.isfile(recovery):
         recovery = _find_rom(
             ctx, "recovery", RECOVERY_PATTERN, "recovery.img", LINEAGE_THREAD
         )
     return "%s flash recovery %s && %s reboot recovery" % (
-        tool,
+        prefix,
         quote(recovery),
-        tool,
+        prefix,
     )
 
 

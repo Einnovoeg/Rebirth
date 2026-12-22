@@ -35,9 +35,14 @@ macOS.
   `magisk-app`. It never asks for or checks Fire OS, TWRP or the unlock
   package. The Fire OS target stops with a clear message when it finds
   LineageOS and points to this root-only target.
-- **Correct device targeting.** Echo Dot adb commands and onyx fastboot
-  commands name the detected serial, so another connected device cannot
-  answer or receive a ZIP by mistake.
+- **Connected device drop-down and Wi-Fi ADB targeting.** The Ready check
+  lists every matching device on USB and Wi-Fi ADB, showing the transport,
+  serial or network address, and current mode. If more than one matching
+  device is connected, Start stays disabled until you pick the exact one. The
+  pick is checked again before Start; if that device is gone, Rebirth stops
+  instead of switching to another. All adb and fastboot write commands are
+  pinned with `-s <serial>`, including Wi-Fi ADB addresses such as
+  `192.168.1.20:5555`. The CLI accepts `--serial` for the same choice.
 
 ### Devices and plans
 
@@ -124,8 +129,12 @@ macOS.
   turn off broken recovery ADB authorization and add its own ADB public key.
 - GApps signature prompt instructions tell you to press Volume Down once for
   Yes, then Power. Power on No causes Error 21.
-- Wrong-device operations when two devices are connected: Echo Dot adb
-  commands and onyx fastboot commands pass `-s <serial>`.
+- Wrong-device operations when several devices are connected: the desktop
+  app offers an explicit Connected device drop-down, requires a pick when
+  multiple matching devices are present, rechecks that exact device before
+  Start, and passes `-s <serial>` on adb and fastboot write commands. Network
+  ADB serials now stay pinned instead of being dropped from command arguments.
+  Checkers, Show 8/5 and Trona TWRP and fastboot writes are pinned too.
 - Onyx Fire OS target reports LineageOS clearly instead of failing with a
   generic Fire OS version error.
 - Desktop controls: Back works after a finished or failed step; Skip step needs
