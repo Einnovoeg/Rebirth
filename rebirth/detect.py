@@ -22,7 +22,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from .catalog import Device, device_for_product, fire_device
+from .catalog import Device, device_for_product, fire_device, resolve
 
 AMAZON_VID = "1949"
 MTK_VID = "0e8d"
@@ -521,7 +521,9 @@ def usb_devices() -> List[Detected]:
 def detect() -> List[Detected]:
     found: List[Detected] = []
     found.extend(adb_devices())
-    found.extend(fastboot_devices())
+    fastboot_found = fastboot_devices()
+    fastboot_serials = {item.serial for item in fastboot_found if item.serial}
+    found.extend(fastboot_found)
 
     # Attach USB-only modes (bootrom, preloader) that adb/fastboot cannot see.
     usb = usb_devices()
@@ -543,12 +545,24 @@ def detect() -> List[Detected]:
         seen.add(key)
         unique.append(item)
 
-    # Fill in a codename for a fastboot device from its product string.
+    # Fill in a codename for a fastboot device. Ask fastboot for the product
+    # only when fastboot itself listed that serial; a USB-only fastboot entry
+    # (for example postmarketOS on the Echo Dot 2) would otherwise block until
+    # fastboot's timeout. Those entries can still name the model in their USB
+    # product string, so match that against the catalogue.
     for item in unique:
-        if item.kind == "fastboot" and item.serial and not item.device:
-            product = fastboot_product(item.serial)
+        if item.kind == "fastboot" and not item.device:
+            product = ""
+            if item.serial and item.serial in fastboot_serials:
+                product = fastboot_product(item.serial)
             item.product = product or item.product
             item.device = device_for_product(product)
+            if item.device is None and item.name:
+                item.device = resolve(item.name)
+            if item.device:
+                item.codename = item.device.codename
+        elif item.kind in ("bootrom", "preloader") and not item.device and item.name:
+            item.device = resolve(item.name)
             if item.device:
                 item.codename = item.device.codename
 

@@ -42,6 +42,7 @@ _SERIAL_PLACEHOLDERS = {
     "NA",
     "N/A",
     "DEFAULT",
+    "POSTMARKETOS",
 }
 
 

@@ -2387,7 +2387,7 @@ class RebirthApp:
                     hint = (
                         "This mode does not report the device model. If this is an "
                         "Echo Dot (2nd gen), choose it to continue. BootROM is "
-                        "0e8d:0003 and fastboot is 0bb4:0c01."
+                        "0e8d:0003; fastboot is 0bb4:0c01 or 18d1:d001."
                     )
                 tk.Label(
                     text, text=hint, bg=PANEL, fg=MUTED, font=self.f_small,
