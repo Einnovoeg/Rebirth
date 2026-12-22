@@ -2206,7 +2206,7 @@ class RebirthApp:
         self.option = None if self.device is not None else self.option
         self._highlight_wiki_row()
         self._update_wiki_detail()
-        self._render_mode_bar()
+        self._update_rail()
         if self.primary is not None:
             self._set_primary("Continue", self._welcome_continue, self.device is not None)
 
