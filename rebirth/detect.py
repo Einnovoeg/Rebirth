@@ -431,45 +431,70 @@ def _usb_linux() -> List[Detected]:
     return results
 
 
-def _usb_macos() -> List[Detected]:
-    code, out, _ = run(["system_profiler", "SPUSBDataType", "-json"], timeout=25)
-    if not out.strip():
-        return []
-    try:
-        payload = json.loads(out)
-    except ValueError:
-        return []
+def _mac_usb_nodes(payload) -> List[dict]:
+    """Collect USB device dictionaries from a system_profiler JSON tree.
 
-    results: List[Detected] = []
+    macOS 27 only reports host USB devices under SPUSBHostDataType, with
+    USBDeviceKey* field names. Older releases use SPUSBDataType and the
+    short vendor_id/product_id/serial_num keys. Both nest children in
+    `_items`.
+    """
+    nodes: List[dict] = []
 
     def walk(node) -> None:
         if isinstance(node, dict):
-            for key, value in node.items():
-                if key in ("_items",) or isinstance(value, (dict, list)):
+            has_vendor = "USBDeviceKeyVendorID" in node or "vendor_id" in node
+            has_product = "USBDeviceKeyProductID" in node or "product_id" in node
+            if has_vendor and has_product:
+                nodes.append(node)
+            for value in node.values():
+                if isinstance(value, (dict, list)):
                     walk(value)
-            vendor = str(node.get("vendor_id", ""))
-            product = str(node.get("product_id", ""))
-            match_v = re.search(r"0x([0-9a-fA-F]{4})", vendor)
-            match_p = re.search(r"0x([0-9a-fA-F]{4})", product)
-            if match_v and match_p:
-                vid, pid = match_v.group(1).lower(), match_p.group(1).lower()
-                if vid in (AMAZON_VID, MTK_VID) or vid in FASTBOOT_VIDS:
-                    mode, description = _id_mode(vid, pid)
-                    results.append(
-                        Detected(
-                            kind=mode,
-                            vid_pid="%s:%s" % (vid.upper(), pid.upper()),
-                            name=str(node.get("_name") or description),
-                            serial=str(node.get("serial_num") or ""),
-                            mode=mode_label(mode),
-                            source="system_profiler",
-                        )
-                    )
         elif isinstance(node, list):
             for item in node:
                 walk(item)
 
     walk(payload)
+    return nodes
+
+
+def _usb_macos() -> List[Detected]:
+    nodes: List[dict] = []
+    for data_type in ("SPUSBHostDataType", "SPUSBDataType"):
+        code, out, _ = run(["system_profiler", data_type, "-json"], timeout=25)
+        if not out.strip():
+            continue
+        try:
+            payload = json.loads(out)
+        except ValueError:
+            continue
+        nodes = _mac_usb_nodes(payload)
+        if nodes:
+            break
+
+    results: List[Detected] = []
+    for node in nodes:
+        vendor = str(node.get("USBDeviceKeyVendorID") or node.get("vendor_id") or "")
+        product = str(node.get("USBDeviceKeyProductID") or node.get("product_id") or "")
+        match_v = re.search(r"0x([0-9a-fA-F]{4})", vendor)
+        match_p = re.search(r"0x([0-9a-fA-F]{4})", product)
+        if not (match_v and match_p):
+            continue
+        vid, pid = match_v.group(1).lower(), match_p.group(1).lower()
+        if vid not in (AMAZON_VID, MTK_VID) and vid not in FASTBOOT_VIDS:
+            continue
+        mode, description = _id_mode(vid, pid)
+        serial = node.get("USBDeviceKeySerialNumber") or node.get("serial_num") or ""
+        results.append(
+            Detected(
+                kind=mode,
+                vid_pid="%s:%s" % (vid.upper(), pid.upper()),
+                name=str(node.get("_name") or description),
+                serial=str(serial),
+                mode=mode_label(mode),
+                source="system_profiler",
+            )
+        )
     return results
 
 

@@ -81,8 +81,10 @@ macOS.
 - Tooltips on every desktop control.
 - macOS preparation: `build-macos.sh`, `rebirth/macterminal.py`,
   `caffeinate` keep-awake, `system_profiler` USB detection, Homebrew doctor
-  hints and a macOS GitHub Actions build job. The macOS GUI and hardware paths
-  remain untested on a real Mac.
+  hints and a macOS GitHub Actions build job. The macOS app and CLI were later
+  tested on an Apple Silicon Mac with macOS 27: desktop wizard, Terminal.app
+  step launch, `caffeinate` and USB detection. Real Echo, Fire or Kindle
+  hardware is still untested on macOS.
 - **macOS universal2 build.** The GitHub Actions macOS job uses the
   python.org universal2 Python, so `Rebirth.app` and `RebirthCLI` run on both
   Intel and Apple Silicon Macs. The app bundle carries version 1.0.0, a bundle
@@ -95,6 +97,11 @@ macOS.
 
 ### Fixed
 
+- macOS 27 USB detection reads `SPUSBHostDataType` (with `USBDeviceKey*`
+  fields) and keeps `SPUSBDataType` as the fallback for older releases. Without
+  this, USB device detection saw no USB devices on macOS 27.
+- macOS hover tooltips use the app's chosen font instead of Windows-only
+  Segoe UI.
 - Extracted exploit ZIPs keep their Unix execute permissions on macOS and
   Linux, so bundled scripts and tools inside an archive can run.
 - macOS keeps its data folder in `~/Library/Application Support/Rebirth` and
@@ -140,7 +147,9 @@ macOS.
 See [README.md](README.md#what-does-not-work-yet--known-gaps) for the complete
 list. The main gaps are:
 
-- No part of the macOS build has run on a real Mac or real hardware yet.
+- The macOS app, CLI, Terminal.app launch, `caffeinate` and USB detection were
+  tested on one Apple Silicon Mac with macOS 27; real Echo, Fire or Kindle
+  hardware and the Intel slice are still untested on macOS.
 - The onyx and raspite unlock plans, the onyx LineageOS and root steps, the
   Echo Magisk root targets and the Karat restore point still need real-hardware
   verification.

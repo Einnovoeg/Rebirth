@@ -581,6 +581,7 @@ class Tooltip:
 
     _popup: Optional[tk.Toplevel] = None
     _label: Optional[tk.Label] = None
+    font = ("Segoe UI", 9)
     enabled = True
 
     def __init__(self, widget, text: str, delay: int = TIP_DELAY):
@@ -649,7 +650,7 @@ class Tooltip:
                 label = tk.Label(
                     popup,
                     text="",
-                    font=("Segoe UI", 9),
+                    font=Tooltip.font,
                     justify="left",
                     wraplength=420,
                     padx=10,
@@ -887,6 +888,7 @@ class RebirthApp:
         family = next((name for name in ("Segoe UI", "SF Pro Text", "Helvetica Neue", "Helvetica") if name in families), "Helvetica")
         mono = next((name for name in ("Consolas", "Menlo", "Courier New") if name in families), "Courier New")
         self.family = family
+        Tooltip.font = (family, 9)
         self.f_small = (family, 9)
         self.f_small_bold = (family, 9, "bold")
         self.f_body = (family, 10)

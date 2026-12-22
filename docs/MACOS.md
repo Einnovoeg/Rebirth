@@ -1,8 +1,11 @@
 # macOS
 
-Rebirth stays at version **1.0.0** while the macOS port is prepared. Windows is
-still the main tested platform. This page lists what is wired for macOS now and
-what still needs a real Mac and real device tests.
+Rebirth stays at version **1.0.0**. Windows is still the main tested platform.
+The released macOS app and CLI were tested on one Apple Silicon Mac with
+macOS 27: desktop wizard screens, search, hover tooltips, selection, target and
+ready screens, Terminal.app launch with exit status, `caffeinate` hold and
+release, and USB detection. This page lists what is wired for macOS now and
+what still needs testing.
 
 ## Run from source
 
@@ -72,6 +75,8 @@ xattr -dr com.apple.quarantine /Applications/Rebirth.app
 ## What is wired for macOS
 
 * USB detection uses `system_profiler` and checks Homebrew tool folders.
+  macOS 27 reports USB devices under `SPUSBHostDataType`; Rebirth reads that
+  type first and falls back to `SPUSBDataType` on older releases.
 * `rebirth doctor` shows Homebrew install commands for missing tools.
 * Interactive steps (`fastbrick.sh`, `unlock.sh` and similar) open in
   Terminal.app from the desktop app, and the app waits for the script status.
@@ -89,14 +94,18 @@ xattr -dr com.apple.quarantine /Applications/Rebirth.app
 
 ## Known gaps on macOS
 
-* No part of the macOS build has run on a real Mac or real Echo, Fire or Kindle
-  hardware yet. Treat the first runs as tests.
+* No real Echo, Fire or Kindle hardware has been tested on macOS yet. USB
+  detection was verified with a non-Amazon adb phone only. Treat the first
+  device runs as tests.
+* Only the Apple Silicon slice of the universal2 build was run. The Intel slice
+  has not been run on an Intel Mac.
 * Windows `.bat` and `.ps1` scripts (GhostLock, Fire tablet unlock helpers and
   the WSL 2 BootROM path) do not run on macOS. The plans that depend on WSL
   stay Windows-only; Linux scripts and libusb need their upstream Mac support.
-* The desktop layout, fonts and high-DPI screens on macOS are not checked by a
-  person yet. The window opens and the build checks pass in GitHub Actions, but
-  no automation checks the screen on macOS.
+* The desktop layout, fonts and tooltips were checked on one Apple Silicon Mac
+  at 1180x832 and at full screen width with OCR and a Tk selftest. Other window
+  sizes, Retina high-DPI settings, Intel Macs and Linux desktops are not checked
+  by a person yet.
 * The workflow builds artifacts only; the local test suite is not uploaded to
   the repository.
 * Builds are ad-hoc signed only and not notarized.

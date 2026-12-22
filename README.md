@@ -192,13 +192,14 @@ page, or run `build-exe.cmd` to produce them in `dist\`. They need no Python.
 adb, fastboot and the USB driver are still separate; `rebirth doctor` names
 what is missing.
 
-**macOS build (work in progress).** `Rebirth-macOS.zip` and
-`RebirthCLI-macOS.zip` are attached to the Releases page (universal2: Intel and
-Apple Silicon), and the macOS job in `.github/workflows/build.yml` rebuilds
-them. Run `./build-macos.sh` on a Mac to build locally. See
-[docs/MACOS.md](docs/MACOS.md) for setup, progress and the remaining macOS
-gaps. The macOS build is ad-hoc signed only and not yet tested on real
-hardware.
+**macOS build.** `Rebirth-macOS.zip` and `RebirthCLI-macOS.zip` are attached to
+the Releases page (universal2: Intel and Apple Silicon), and the macOS job in
+`.github/workflows/build.yml` rebuilds them. Run `./build-macos.sh` on a Mac to
+build locally. See [docs/MACOS.md](docs/MACOS.md) for setup and the remaining
+macOS gaps. The desktop app, CLI, Terminal.app launch, `caffeinate` and USB
+detection were tested on an Apple Silicon Mac with macOS 27. Real Echo, Fire
+and Kindle hardware is still untested on macOS. The build is ad-hoc signed
+only.
 
 **First run.** Connect the device, then start with `rebirth doctor`, follow
 with `rebirth detect`, and run the target with `rebirth unlock <device>`. The
@@ -240,17 +241,19 @@ check detects them and installs what is missing (`rebirth doctor drivers
 --install`, or the button in the app); only Python and tkinter are bundled inside
 the executables.
 
-### macOS build (work in progress)
+### macOS build
 
 Download `Rebirth-macOS.zip` (the desktop app) or `RebirthCLI-macOS.zip` (the
 terminal version) from the Releases page, or run `./build-macos.sh` on a Mac.
 Both files are universal2 builds for Intel and Apple Silicon Macs. The app has
-an ad-hoc signature only and has not been tested on real hardware yet. On first
-open, right-click the app and choose **Open**, or clear the quarantine flag:
+an ad-hoc signature only. On first open, right-click the app and choose
+**Open**, or clear the quarantine flag:
 `xattr -dr com.apple.quarantine /Applications/Rebirth.app`. Interactive scripts
 open in Terminal.app and `caffeinate` keeps the Mac awake during flash steps.
-Data lives in `~/Library/Application Support/Rebirth`. See
-[docs/MACOS.md](docs/MACOS.md).
+The desktop wizard, CLI, Terminal.app launch, `caffeinate` and USB detection
+were tested on an Apple Silicon Mac with macOS 27. Real Echo, Fire and Kindle
+hardware has not been tested on macOS yet. Data lives in
+`~/Library/Application Support/Rebirth`. See [docs/MACOS.md](docs/MACOS.md).
 
 ---
 
@@ -928,10 +931,10 @@ a plan with a device you care about.
   Rebirth tries XDA, then a pinned Internet Archive copy where one exists, and
   checks the contents. If both sources fail, check the connection and run the
   step again; a valid local copy is also accepted.
-* **The desktop app is checked on Windows only.** Fonts, sizing and high-DPI
-  screens on macOS and Linux desktops are untested. The macOS universal2 build
-  is checked in GitHub Actions, but its GUI, Terminal.app launch and
-  `caffeinate` step have not been run on a Mac yet; see
+* **The desktop app is checked on Windows and one Mac.** The released macOS
+  app and CLI, Terminal.app launch, `caffeinate` and USB detection were tested
+  on one Apple Silicon Mac with macOS 27. The Intel build slice, real Echo, Fire
+  and Kindle hardware on macOS, and Linux desktops are still untested. See
   [docs/MACOS.md](docs/MACOS.md).
 * **No code signing.** The executables and macOS app have no publisher
   signature, so Windows SmartScreen, some antivirus products and macOS
