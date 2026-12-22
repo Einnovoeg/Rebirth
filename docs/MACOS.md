@@ -4,8 +4,10 @@ Rebirth stays at version **1.0.0**. Windows is still the main tested platform.
 The released macOS app and CLI were tested on one Apple Silicon Mac with
 macOS 27: desktop wizard screens, search, hover tooltips, selection, target and
 ready screens, Terminal.app launch with exit status, `caffeinate` hold and
-release, and USB detection. This page lists what is wired for macOS now and
-what still needs testing.
+release, USB detection, and the desktop controls in dark and light themes. An
+Echo Dot 2 was seen on USB in fastboot mode and matched to the catalogue; no
+flash step was run on it. This page lists what is wired for macOS now and what
+still needs testing.
 
 ## Run from source
 
@@ -89,14 +91,23 @@ xattr -dr com.apple.quarantine /Applications/Rebirth.app
   so scripts and tools inside an exploit ZIP keep their execute permission.
 * The desktop app uses macOS fonts (SF Pro Text or Helvetica Neue, and Menlo)
   when they are available.
+* Buttons and checkboxes use ttk `clam` styles, so macOS keeps the theme
+  palette instead of drawing native grey Aqua controls. The search bar stays
+  pinned above the device list, a USB change scrolls back to the detected
+  card, and selecting a detected device updates the sidebar.
+* A USB product string that names a catalogue device is matched even when
+  `fastboot` does not answer. For example, a postmarketOS Echo Dot 2 reports
+  `18D1:D001` and `Amazon Echo Dot (2nd gen)` in `system_profiler`. Its
+  generic `postmarketOS` serial is not saved as a device key.
 * Crash logs and settings live in `~/Library/Application Support/Rebirth`.
 * The pre-flight check skips the Windows USB driver block.
 
 ## Known gaps on macOS
 
-* No real Echo, Fire or Kindle hardware has been tested on macOS yet. USB
-  detection was verified with a non-Amazon adb phone only. Treat the first
-  device runs as tests.
+* An Echo Dot 2 was seen on USB on macOS in fastboot mode (`18D1:D001`, product
+  name `Amazon Echo Dot (2nd gen)`, serial `postmarketOS`), and it matched the
+  catalogue. No unlock or flash step has run on macOS yet. Fire and Kindle
+  hardware has not been tested on macOS. Treat the first device runs as tests.
 * Only the Apple Silicon slice of the universal2 build was run. The Intel slice
   has not been run on an Intel Mac.
 * Windows `.bat` and `.ps1` scripts (GhostLock, Fire tablet unlock helpers and

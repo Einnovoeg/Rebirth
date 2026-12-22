@@ -97,6 +97,15 @@ macOS.
 
 ### Fixed
 
+- macOS desktop controls use ttk `clam` styles, so buttons, theme buttons and
+  checkboxes keep the dark or light palette and stay readable instead of
+  turning into native grey Aqua controls. The selected theme is visible, the
+  device search bar stays pinned above the list, and a new USB device scrolls
+  back to the detected card.
+- Echo Dot 2 detection on macOS recognizes a fastboot device by its USB product
+  name even when `fastboot` does not answer, and skips the blocking fastboot
+  query for USB-only entries. The generic `postmarketOS` serial is treated as
+  a placeholder. Selecting a detected device now updates the sidebar.
 - macOS 27 USB detection reads `SPUSBHostDataType` (with `USBDeviceKey*`
   fields) and keeps `SPUSBDataType` as the fallback for older releases. Without
   this, USB device detection saw no USB devices on macOS 27.
@@ -147,9 +156,10 @@ macOS.
 See [README.md](README.md#what-does-not-work-yet--known-gaps) for the complete
 list. The main gaps are:
 
-- The macOS app, CLI, Terminal.app launch, `caffeinate` and USB detection were
-  tested on one Apple Silicon Mac with macOS 27; real Echo, Fire or Kindle
-  hardware and the Intel slice are still untested on macOS.
+- The macOS app, CLI, Terminal.app launch, `caffeinate`, USB detection and
+  Echo Dot 2 USB recognition were tested on one Apple Silicon Mac with macOS
+  27. Real Echo flashing, Fire or Kindle hardware and the Intel slice are still
+  untested on macOS.
 - The onyx and raspite unlock plans, the onyx LineageOS and root steps, the
   Echo Magisk root targets and the Karat restore point still need real-hardware
   verification.

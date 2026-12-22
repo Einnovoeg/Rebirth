@@ -695,6 +695,21 @@ leave it sitting in recovery or the bootloader.
 
 ## Echo Dot 2
 
+### The desktop app does not detect the Dot
+
+A stock, locked Echo Dot 2 has no adb and no fastboot over USB, so a normal
+plug-in shows no Amazon device. That is expected.
+
+* Use the micro-USB port on the back of the Dot, with a data cable and the
+  power adapter connected.
+* For BootROM, unplug the Dot, hold **MUTE**, then plug the micro-USB cable
+  back in while you hold the button. `rebirth detect` and the app should show
+  `MediaTek BROM - USB download mode` (`0e8d:0003`).
+* If the Dot runs postmarketOS, it can show `Fastboot / bootloader` on USB as
+  `18D1:D001` with the product name `Amazon Echo Dot (2nd gen)`. Rebirth
+  matches that name to the Echo Dot 2 even when `fastboot devices` is empty.
+  That is USB recognition only; use TWRP or BootROM for a flash step.
+
 ### `uv` not found after installing it
 
 Open a new terminal. winget changes the user PATH, and the current shell does not

@@ -197,9 +197,10 @@ the Releases page (universal2: Intel and Apple Silicon), and the macOS job in
 `.github/workflows/build.yml` rebuilds them. Run `./build-macos.sh` on a Mac to
 build locally. See [docs/MACOS.md](docs/MACOS.md) for setup and the remaining
 macOS gaps. The desktop app, CLI, Terminal.app launch, `caffeinate` and USB
-detection were tested on an Apple Silicon Mac with macOS 27. Real Echo, Fire
-and Kindle hardware is still untested on macOS. The build is ad-hoc signed
-only.
+detection were tested on an Apple Silicon Mac with macOS 27. An Echo Dot 2 was
+seen on USB in fastboot mode and matched to the catalogue; no flash step was
+run on it. Fire and Kindle hardware is still untested on macOS. The build is
+ad-hoc signed only.
 
 **First run.** Connect the device, then start with `rebirth doctor`, follow
 with `rebirth detect`, and run the target with `rebirth unlock <device>`. The
@@ -250,9 +251,10 @@ an ad-hoc signature only. On first open, right-click the app and choose
 **Open**, or clear the quarantine flag:
 `xattr -dr com.apple.quarantine /Applications/Rebirth.app`. Interactive scripts
 open in Terminal.app and `caffeinate` keeps the Mac awake during flash steps.
-The desktop wizard, CLI, Terminal.app launch, `caffeinate` and USB detection
-were tested on an Apple Silicon Mac with macOS 27. Real Echo, Fire and Kindle
-hardware has not been tested on macOS yet. Data lives in
+The desktop wizard, CLI, Terminal.app launch, `caffeinate`, USB detection and
+Echo Dot 2 USB recognition were tested on an Apple Silicon Mac with macOS 27.
+Real Echo flashing, Fire and Kindle hardware have not been tested on macOS yet.
+Data lives in
 `~/Library/Application Support/Rebirth`. See [docs/MACOS.md](docs/MACOS.md).
 
 ---
@@ -633,7 +635,7 @@ WSL run (amonet's `bootrom-step.sh`); Rebirth has no automatic unbrick target.
 The first screen is a searchable list of supported devices:
 
 * **Search box**: type a device name, model number (for example `KFONWI`), codename, year, SoC or feature. Each row shows a badge: METHOD AVAILABLE, GUIDED (LINUX/MANUAL), LEGACY / LIMITED or NO PUBLIC METHOD. The panel above the list shows the selected model's image, display/RAM specs, method, available options, firmware notes and a source link. Nothing needs to be plugged in to search.
-* **Autodetect panel**: while the app is open it rescans USB every few seconds. When a device is found it appears at the top with its image, name, model/year/codename, serial/build, specs, **boot mode** (Fire OS normal, Recovery/TWRP, ADB unauthorized/offline, Fastboot, MediaTek BootROM, preloader or MTP storage) and the options available for it. Each option has a **Use** button that jumps straight to the ready check, so no scrolling through the device list is needed. Unknown USB devices and MTP Kindles also show their mode and what to do next.
+* **Autodetect panel**: while the app is open it rescans USB every few seconds. When a device is found it appears at the top with its image, name, model/year/codename, serial/build, specs, **boot mode** (Fire OS normal, Recovery/TWRP, ADB unauthorized/offline, Fastboot, MediaTek BootROM, preloader or MTP storage) and the options available for it. Each option has a **Use** button that jumps straight to the ready check, so no scrolling through the device list is needed. Unknown USB devices and MTP Kindles also show their mode and what to do next, and an unnamed BootROM, preloader or fastboot device offers a **Choose Echo Dot 2** button.
 * **Boot-mode shortcut**: if a Fire tablet or Stick is already in fastboot after its unlock, the step runner marks the adb-only steps done and continues at TWRP instead of replaying them. The detected mode is also printed in `rebirth detect`.
 * **CLI**: `rebirth search kfonwi` prints the wiki cards for matching devices.
 
