@@ -90,7 +90,10 @@ xattr -dr com.apple.quarantine /Applications/Rebirth.app
   starts. All ZIP extraction also restores the Unix mode bits from the archive,
   so scripts and tools inside an exploit ZIP keep their execute permission.
 * The desktop app uses macOS fonts (SF Pro Text or Helvetica Neue, and Menlo)
-  when they are available.
+  when they are available. Text, buttons and clickable cards use a larger
+  macOS size, and target cards have a clear outline and Select button.
+* Connected-device lists show only Amazon devices attached by USB. Wireless
+  adb entries and non-Amazon Android phones are ignored.
 * Buttons and checkboxes use ttk `clam` styles, so macOS keeps the theme
   palette instead of drawing native grey Aqua controls. The search bar stays
   pinned above the device list, a USB change scrolls back to the detected
@@ -114,7 +117,7 @@ xattr -dr com.apple.quarantine /Applications/Rebirth.app
   the WSL 2 BootROM path) do not run on macOS. The plans that depend on WSL
   stay Windows-only; Linux scripts and libusb need their upstream Mac support.
 * The desktop layout, fonts and tooltips were checked on one Apple Silicon Mac
-  at 1180x832 and at full screen width with OCR and a Tk selftest. Other window
+  at 1320x920 and at full screen width with OCR and a Tk selftest. Other window
   sizes, Retina high-DPI settings, Intel Macs and Linux desktops are not checked
   by a person yet.
 * The workflow builds artifacts only; the local test suite is not uploaded to

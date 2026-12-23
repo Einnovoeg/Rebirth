@@ -251,9 +251,10 @@ an ad-hoc signature only. On first open, right-click the app and choose
 **Open**, or clear the quarantine flag:
 `xattr -dr com.apple.quarantine /Applications/Rebirth.app`. Interactive scripts
 open in Terminal.app and `caffeinate` keeps the Mac awake during flash steps.
-The desktop wizard, CLI, Terminal.app launch, `caffeinate`, USB detection and
-Echo Dot 2 USB recognition were tested on an Apple Silicon Mac with macOS 27.
-Real Echo flashing, Fire and Kindle hardware have not been tested on macOS yet.
+The desktop wizard, CLI, Terminal.app launch, `caffeinate`, USB detection,
+larger macOS text and buttons, and Echo Dot 2 USB recognition were tested on an
+Apple Silicon Mac with macOS 27. Real Echo flashing, Fire and Kindle hardware
+have not been tested on macOS yet.
 Data lives in
 `~/Library/Application Support/Rebirth`. See [docs/MACOS.md](docs/MACOS.md).
 
@@ -801,7 +802,9 @@ Firmware option ids: `rooted-stock`, `lineageos`, `twrp-only`, `restore-stock`
 **Detection.** Three sources are merged: `adb devices`, `fastboot devices`, and
 raw USB enumeration (`Get-PnpDevice` on Windows, sysfs on Linux,
 `system_profiler` on macOS). The raw pass is the only thing that can see a
-MediaTek bootrom (`0e8d:0003`) or preloader, which have no adb interface.
+MediaTek bootrom (`0e8d:0003`) or preloader, which have no adb interface. The
+connected-device lists keep only USB-attached Amazon devices. Wireless adb
+entries and non-Amazon Android phones are ignored.
 
 **Show 5.** `fastbrick.bat` drives amonet-checkers: bootrom payload, preloader
 patch, LK patch, TWRP. Rebirth downloads the vendor ZIP itself, checks it against

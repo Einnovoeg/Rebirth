@@ -96,11 +96,15 @@ BAD_BORDER = "#4e2c33"
 LOG_BG = "#0a0c10"
 LOG_BORDER = "#232833"
 LOG_TEXT = "#b7c0ce"
+# Stronger outline for clickable cards and list boxes. BORDER is deliberately
+# quiet; this line is visible enough to show where one option ends and the next
+# begins.
+CARD_LINE = "#3d4656"
 
 THEMES = {
     "dark": {
         "BG": "#101217", "RAIL": "#0b0d11", "PANEL": "#191c24", "PANEL_2": "#222630",
-        "BORDER": "#2c313d", "GHOST_HOVER": "#2b313d", "TEXT": "#e7eaf1", "MUTED": "#98a2b4",
+        "BORDER": "#2c313d", "CARD_LINE": "#3d4656", "GHOST_HOVER": "#2b313d", "TEXT": "#e7eaf1", "MUTED": "#98a2b4",
         "ACCENT": "#ff6b35", "ACCENT_HOVER": "#ff8255", "ACCENT_INK": "#171310",
         "OK": "#46d99b", "WARN": "#ffc857", "BAD": "#ff6b6b", "LINK": "#79c0ff",
         "FAINT": "#808a9c", "DISABLED": "#929cad", "SUBTLE": "#8b95a7", "DIM": "#8b95a7",
@@ -115,7 +119,7 @@ THEMES = {
     },
     "light": {
         "BG": "#f6f7f9", "RAIL": "#e9edf2", "PANEL": "#ffffff", "PANEL_2": "#eef1f5",
-        "BORDER": "#c8cfd9", "GHOST_HOVER": "#dfe4ec", "TEXT": "#18202c", "MUTED": "#556070",
+        "BORDER": "#c8cfd9", "CARD_LINE": "#aeb8c7", "GHOST_HOVER": "#dfe4ec", "TEXT": "#18202c", "MUTED": "#556070",
         "ACCENT": "#b23f0e", "ACCENT_HOVER": "#973308", "ACCENT_INK": "#ffffff",
         "OK": "#116f3f", "WARN": "#8a5a00", "BAD": "#b42318", "LINK": "#0b5cad",
         "FAINT": "#5f6b7a", "DISABLED": "#5c6878", "SUBTLE": "#5c6777", "DIM": "#636e7d",
@@ -130,7 +134,7 @@ THEMES = {
     },
     "midnight": {
         "BG": "#0c1420", "RAIL": "#080e17", "PANEL": "#131e2d", "PANEL_2": "#1b2a3d",
-        "BORDER": "#273a52", "GHOST_HOVER": "#243850", "TEXT": "#e6edf7", "MUTED": "#94a6bf",
+        "BORDER": "#273a52", "CARD_LINE": "#3a526f", "GHOST_HOVER": "#243850", "TEXT": "#e6edf7", "MUTED": "#94a6bf",
         "ACCENT": "#ff8a4c", "ACCENT_HOVER": "#ffa06b", "ACCENT_INK": "#17120e",
         "OK": "#4adeaa", "WARN": "#ffd166", "BAD": "#ff7580", "LINK": "#7cc4ff",
         "FAINT": "#7b8ea8", "DISABLED": "#8d9fba", "SUBTLE": "#879ab5", "DIM": "#8194ae",
@@ -145,7 +149,7 @@ THEMES = {
     },
     "graphite": {
         "BG": "#17181a", "RAIL": "#101113", "PANEL": "#202226", "PANEL_2": "#2a2d33",
-        "BORDER": "#383c44", "GHOST_HOVER": "#343840", "TEXT": "#eceef2", "MUTED": "#a0a7b3",
+        "BORDER": "#383c44", "CARD_LINE": "#4b515e", "GHOST_HOVER": "#343840", "TEXT": "#eceef2", "MUTED": "#a0a7b3",
         "ACCENT": "#ffb454", "ACCENT_HOVER": "#ffc57a", "ACCENT_INK": "#1a1510",
         "OK": "#5ee0a5", "WARN": "#ffd166", "BAD": "#ff7a7a", "LINK": "#8ec5ff",
         "FAINT": "#808894", "DISABLED": "#939aa5", "SUBTLE": "#8f96a1", "DIM": "#8f96a1",
@@ -160,7 +164,7 @@ THEMES = {
     },
     "contrast": {
         "BG": "#000000", "RAIL": "#000000", "PANEL": "#0d0d0d", "PANEL_2": "#1c1c1c",
-        "BORDER": "#6b6b6b", "GHOST_HOVER": "#333333", "TEXT": "#ffffff", "MUTED": "#c7c7c7",
+        "BORDER": "#6b6b6b", "CARD_LINE": "#9a9a9a", "GHOST_HOVER": "#333333", "TEXT": "#ffffff", "MUTED": "#c7c7c7",
         "ACCENT": "#ffd400", "ACCENT_HOVER": "#ffe14d", "ACCENT_INK": "#000000",
         "OK": "#5cff9d", "WARN": "#ffd400", "BAD": "#ff5555", "LINK": "#7cc4ff",
         "FAINT": "#b3b3b3", "DISABLED": "#a6a6a6", "SUBTLE": "#bfbfbf", "DIM": "#9a9a9a",
@@ -721,6 +725,9 @@ class RebirthApp:
         _enable_dpi_awareness()
         self.settings = settings_store.load()
         apply_theme(str(self.settings.get("theme", "dark")))
+        # macOS uses small point sizes by default, which are hard to read on a
+        # Retina or external display. Enlarge text, buttons and cards there.
+        self.ui_scale = 1.35 if sys.platform == "darwin" else 1.0
         Tooltip.enabled = bool(self.settings.get("hover_tips", True))
         self.root = tk.Tk()
         self.root.title("%s %s  -  Amazon device unlock" % (__app_name__, __version__))
@@ -740,8 +747,10 @@ class RebirthApp:
         self._style()
 
         work_x, work_y, work_w, work_h = self._work_area()
-        width = min(int(1180 * self.scale), max(min_width, work_w - 80))
-        height = min(int(800 * self.scale), max(min_height, work_h - 80))
+        base_width = 1320 if sys.platform == "darwin" else 1180
+        base_height = 920 if sys.platform == "darwin" else 800
+        width = min(int(base_width * self.scale), max(min_width, work_w - 80))
+        height = min(int(base_height * self.scale), max(min_height, work_h - 80))
         x = work_x + max(8, (work_w - width) // 2)
         y = work_y + max(8, (work_h - height) // 3)
         self.root.geometry("%dx%d+%d+%d" % (width, height, x, y))
@@ -894,19 +903,24 @@ class RebirthApp:
         family = next((name for name in ("Segoe UI", "SF Pro Text", "Helvetica Neue", "Helvetica") if name in families), "Helvetica")
         mono = next((name for name in ("Consolas", "Menlo", "Courier New") if name in families), "Courier New")
         self.family = family
-        Tooltip.font = (family, 9)
-        self.f_small = (family, 9)
-        self.f_small_bold = (family, 9, "bold")
-        self.f_body = (family, 10)
-        self.f_bold = (family, 10, "bold")
-        self.f_medium = (family, 11)
-        self.f_medium_bold = (family, 11, "bold")
-        self.f_h2 = (family, 15, "bold")
-        self.f_h1 = (family, 24, "bold")
-        self.f_logo = (family, 20, "bold")
-        self.f_tag = (family, 9, "bold")
-        self.f_mono = (mono, 9)
-        self.f_mono_big = (mono, 10)
+        scale = getattr(self, "ui_scale", 1.0)
+
+        def pt(size: int) -> int:
+            return max(9, int(round(size * scale)))
+
+        Tooltip.font = (family, pt(10))
+        self.f_small = (family, pt(9))
+        self.f_small_bold = (family, pt(9), "bold")
+        self.f_body = (family, pt(10))
+        self.f_bold = (family, pt(10), "bold")
+        self.f_medium = (family, pt(11))
+        self.f_medium_bold = (family, pt(11), "bold")
+        self.f_h2 = (family, pt(15), "bold")
+        self.f_h1 = (family, pt(24), "bold")
+        self.f_logo = (family, pt(20), "bold")
+        self.f_tag = (family, pt(9), "bold")
+        self.f_mono = (mono, pt(9))
+        self.f_mono_big = (mono, pt(10))
 
     def _style(self) -> None:
         style = ttk.Style(self.root)
@@ -944,6 +958,7 @@ class RebirthApp:
             )
         # Themed drop-down used by the step picker. The option database colours
         # the popup list too; ttk's clam theme otherwise draws a white list.
+        combo_pad = 6 if sys.platform == "darwin" else 4
         style.configure(
             "Rebirth.TCombobox",
             fieldbackground=PANEL_2,
@@ -955,17 +970,39 @@ class RebirthApp:
             darkcolor=PANEL_2,
             selectbackground=PANEL_2,
             selectforeground=TEXT,
-            padding=4,
+            padding=combo_pad,
             font=self.f_small,
         )
         style.map(
             "Rebirth.TCombobox",
             fieldbackground=[("readonly", PANEL_2), ("disabled", PANEL)],
+            # Tk's macOS clam theme maps background to a pale default for the
+            # active/pressed arrow. Map every state explicitly so the arrow box
+            # stays dark after a device is selected.
+            background=[
+                ("disabled", PANEL),
+                ("active", PANEL_2),
+                ("pressed", PANEL_2),
+                ("readonly", PANEL_2),
+                ("!disabled", PANEL_2),
+            ],
             foreground=[("readonly", TEXT), ("disabled", MUTED)],
             selectbackground=[("readonly", PANEL_2)],
             selectforeground=[("readonly", TEXT)],
             arrowcolor=[("disabled", DISABLED), ("!disabled", MUTED)],
             bordercolor=[("focus", ACCENT), ("!focus", BORDER)],
+            lightcolor=[
+                ("disabled", PANEL),
+                ("active", PANEL_2),
+                ("pressed", PANEL_2),
+                ("!disabled", PANEL_2),
+            ],
+            darkcolor=[
+                ("disabled", PANEL),
+                ("active", PANEL_2),
+                ("pressed", PANEL_2),
+                ("!disabled", PANEL_2),
+            ],
         )
         self.root.option_add("*TCombobox*Listbox.background", PANEL_2)
         self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
@@ -983,10 +1020,18 @@ class RebirthApp:
             "Ghost": (PANEL_2, TEXT, GHOST_HOVER, PANEL_2),
             "Subtle": (PANEL, MUTED, PANEL_2, PANEL),
         }
+        button_pad = (
+            int(round(16 * self.ui_scale)),
+            int(round(9 * self.ui_scale)),
+        )
+        small_pad = (
+            int(round(11 * self.ui_scale)),
+            int(round(6 * self.ui_scale)),
+        )
         for label, (base_bg, base_fg, hover_bg, disabled_bg) in button_styles.items():
             for prefix, padding, font in (
-                ("Rebirth.", (16, 8), self.f_medium_bold),
-                ("Rebirth.Small.", (10, 5), self.f_small_bold),
+                ("Rebirth.", button_pad, self.f_medium_bold),
+                ("Rebirth.Small.", small_pad, self.f_small_bold),
             ):
                 name = prefix + label + ".TButton"
                 style.configure(
@@ -2147,13 +2192,13 @@ class RebirthApp:
         for device in ordered:
             entry = wiki.entry_for(device)
             row = tk.Frame(
-                self._wiki_list, bg=PANEL, highlightthickness=1, highlightbackground=BORDER
+                self._wiki_list, bg=PANEL, highlightthickness=2, highlightbackground=CARD_LINE
             )
-            row.pack(fill="x", pady=2)
-            bar = tk.Frame(row, bg=BORDER, width=4)
+            row.pack(fill="x", pady=4)
+            bar = tk.Frame(row, bg=CARD_LINE, width=6)
             bar.pack(side="left", fill="y")
             pad = tk.Frame(row, bg=PANEL)
-            pad.pack(side="left", fill="x", expand=True, padx=12, pady=8)
+            pad.pack(side="left", fill="x", expand=True, padx=14, pady=10)
             title_row = tk.Frame(pad, bg=PANEL)
             title_row.pack(fill="x")
             title = tk.Label(
@@ -2203,8 +2248,8 @@ class RebirthApp:
         for key, (row, bar) in getattr(self, "_wiki_rows", {}).items():
             try:
                 active = key == selected
-                row.configure(highlightbackground=ACCENT if active else BORDER)
-                bar.configure(bg=ACCENT if active else BORDER)
+                row.configure(highlightbackground=ACCENT if active else CARD_LINE)
+                bar.configure(bg=ACCENT if active else CARD_LINE)
             except tk.TclError:
                 continue
 
@@ -2728,8 +2773,8 @@ class RebirthApp:
             fg=TEXT,
             selectbackground=ACCENT,
             selectforeground=ACCENT_INK,
-            highlightthickness=1,
-            highlightbackground=BORDER,
+            highlightthickness=2,
+            highlightbackground=CARD_LINE,
             highlightcolor=ACCENT,
             relief="flat",
             font=self.f_body,
@@ -2749,8 +2794,8 @@ class RebirthApp:
             fg=TEXT,
             selectbackground=ACCENT,
             selectforeground=ACCENT_INK,
-            highlightthickness=1,
-            highlightbackground=BORDER,
+            highlightthickness=2,
+            highlightbackground=CARD_LINE,
             highlightcolor=ACCENT,
             relief="flat",
             font=self.f_body,
@@ -3320,17 +3365,18 @@ class RebirthApp:
 
         self._option_cards = {}
         self._option_chips = {}
+        self._option_buttons = {}
         for option in self.device.options:
             outer = tk.Frame(
-                body, bg=PANEL, highlightthickness=1, highlightbackground=BORDER
+                body, bg=PANEL, highlightthickness=2, highlightbackground=CARD_LINE
             )
-            outer.pack(fill="x", pady=(0, 10))
+            outer.pack(fill="x", pady=(0, 14))
             inner = tk.Frame(outer, bg=PANEL)
             inner.pack(fill="both", expand=True)
-            bar = tk.Frame(inner, bg=BORDER, width=4)
+            bar = tk.Frame(inner, bg=CARD_LINE, width=6)
             bar.pack(side="left", fill="y")
             pad = tk.Frame(inner, bg=PANEL)
-            pad.pack(side="left", fill="both", expand=True, padx=18, pady=14)
+            pad.pack(side="left", fill="both", expand=True, padx=22, pady=18)
 
             heading = tk.Frame(pad, bg=PANEL)
             heading.pack(fill="x")
@@ -3406,6 +3452,15 @@ class RebirthApp:
                 needs.pack(anchor="w", pady=(8, 0))
                 self._fit_wrap(needs, pad)
 
+            select_button = self._button(
+                pad,
+                "Select this target",
+                lambda opt=option: self._select_option(opt),
+                "ghost",
+                tip="Choose this target. The orange outline marks the selected card.",
+            )
+            select_button.pack(anchor="w", pady=(14, 0))
+            self._option_buttons[option.id] = select_button
             self._option_cards[option.id] = (outer, bar)
             self._bind_click(outer, lambda opt=option: self._select_option(opt))
 
@@ -3421,13 +3476,20 @@ class RebirthApp:
         self.option = option
         for key, (card, bar) in getattr(self, "_option_cards", {}).items():
             selected = key == option.id
-            card.configure(highlightbackground=ACCENT if selected else BORDER)
-            bar.configure(bg=ACCENT if selected else BORDER)
+            card.configure(highlightbackground=ACCENT if selected else CARD_LINE)
+            bar.configure(bg=ACCENT if selected else CARD_LINE)
         for key, chip in getattr(self, "_option_chips", {}).items():
             if key == option.id:
                 chip.configure(text="  SELECTED  ", bg=ACCENT_BG, fg=ACCENT)
             else:
                 chip.configure(text="  " + key.upper() + "  ", bg=PANEL_2, fg=MUTED)
+        for key, button in getattr(self, "_option_buttons", {}).items():
+            selected = key == option.id
+            button.configure(
+                text="\u2713 Selected target" if selected else "Select this target",
+                state="disabled" if selected else "normal",
+                cursor="arrow" if selected else "hand2",
+            )
         self._update_rail()
 
     # ------------------------------------------------------------------ screen 3
@@ -3461,6 +3523,8 @@ class RebirthApp:
             kind = item.get("kind", "")
             if kind not in ("adb", "fastboot"):
                 continue
+            if item.get("wireless") or detect.is_wireless_serial(str(item.get("serial") or "")):
+                continue
             serial = serial_token(item.get("serial"))
             if not serial:
                 continue
@@ -3475,13 +3539,12 @@ class RebirthApp:
                     "kind": kind,
                     "state": item.get("state") or "",
                     "mode": item.get("mode") or kind,
-                    "wireless": ":" in serial,
+                    "wireless": False,
                     "trusted": bool(clean_serial(serial)),
                 }
             )
         choices.sort(
             key=lambda choice: (
-                choice["wireless"],
                 0 if choice["kind"] == "adb" else 1,
                 choice["key"],
             )
@@ -3490,15 +3553,13 @@ class RebirthApp:
 
     @staticmethod
     def _choice_label(choice: dict) -> str:
-        if choice["wireless"]:
-            transport = "Wi-Fi ADB"
-        elif choice["kind"] == "fastboot":
+        if choice["kind"] == "fastboot":
             transport = "USB fastboot"
         else:
             transport = "USB"
         serial = choice["serial"]
         if not choice["trusted"]:
-            serial += " (network address)" if choice["wireless"] else " (generic serial)"
+            serial += " (generic serial)"
         return "%s  |  %s  |  %s" % (transport, serial, choice["mode"])
 
     def _sync_device_choice(self) -> List[dict]:
@@ -3556,13 +3617,7 @@ class RebirthApp:
                 pass
         if note is not None:
             try:
-                if selected is not None and selected["wireless"]:
-                    text = (
-                        "Selected over Wi-Fi ADB. Every command is pinned to this "
-                        "network address; check that it is the right device."
-                    )
-                    color = WARN
-                elif selected is not None and not selected["trusted"]:
+                if selected is not None and not selected["trusted"]:
                     text = (
                         "Selected. This serial is generic, so progress is kept for "
                         "this run only. Commands still target it."
@@ -3584,10 +3639,10 @@ class RebirthApp:
                     )
                     color = WARN
                 elif getattr(self, "scanning", False):
-                    text = "Scanning USB and Wi-Fi ADB..."
+                    text = "Scanning USB..."
                     color = MUTED
                 else:
-                    text = "No matching adb or fastboot device detected yet."
+                    text = "No matching USB device detected yet."
                     color = MUTED
                 note.configure(text=text, fg=color)
             except tk.TclError:
@@ -3647,15 +3702,7 @@ class RebirthApp:
         else:
             choices = self._sync_device_choice()
             selected = self._selected_connection()
-            if selected is not None and selected["wireless"]:
-                text = (
-                    "Selected %s at %s over Wi-Fi ADB. Every command uses -s to "
-                    "target this address. Progress is kept for this run only, "
-                    "because a network address can later belong to another device."
-                    % (selected["mode"], selected["serial"])
-                )
-                color = WARN
-            elif selected is not None and not selected["trusted"]:
+            if selected is not None and not selected["trusted"]:
                 text = (
                     "Selected serial %s (%s). Every command uses -s to target it, "
                     "but this generic value cannot key a saved journal; progress "
@@ -3696,9 +3743,9 @@ class RebirthApp:
                     color = WARN
                 else:
                     text = (
-                        "No matching adb or fastboot device is connected yet. For "
-                        "a device in BootROM or preloader, continue when its step "
-                        "asks; otherwise connect it in Fire OS, TWRP or fastboot."
+                        "No matching USB device is connected yet. For a device "
+                        "in BootROM or preloader, continue when its step asks; "
+                        "otherwise connect it in Fire OS, TWRP or fastboot."
                     )
                     color = WARN
         try:
@@ -3756,9 +3803,9 @@ class RebirthApp:
             self.device_choice_box.bind("<<ComboboxSelected>>", self._on_device_choice)
             Tooltip(
                 self.device_choice_box,
-                "Pick the exact device for this run. Wi-Fi ADB entries show the "
-                "network address; USB entries show the serial. Every command is "
-                "pinned to the selected device with -s.",
+                "Pick the exact USB-connected device for this run. Wireless "
+                "devices are not listed. Every command is pinned to the selected "
+                "device with -s.",
             )
             self.device_choice_note = tk.Label(
                 panel,
@@ -6468,6 +6515,9 @@ class RebirthApp:
             serials: Dict[str, List[str]] = {}
             infos: List[dict] = []
             for item in found:
+                # Only USB-attached Amazon devices belong in the connected lists.
+                if getattr(item, "wireless", False) or not detect.is_amazon_detected(item):
+                    continue
                 device = item.device
                 codename = device.codename if device is not None else ""
                 if codename:
@@ -6492,6 +6542,7 @@ class RebirthApp:
                     "detail": item.detail,
                     "state": item.state,
                     "recovery_name": item.recovery_name,
+                    "wireless": bool(getattr(item, "wireless", False)),
                 })
             self.queue.put(("detected", names, serials, infos, silent))
 

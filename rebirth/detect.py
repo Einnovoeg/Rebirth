@@ -130,6 +130,9 @@ class Detected:
     # which step the device is already past.
     mode: str = ""
     recovery_name: str = ""
+    # True when adb reached the device over a network (TCP/IP or mDNS).
+    # The connected-device UI lists only devices attached by USB.
+    wireless: bool = False
 
     @property
     def supported(self) -> bool:
@@ -188,6 +191,50 @@ def _id_mode(vid: str, pid: str) -> Tuple[str, str]:
     return ("usb", "USB device")
 
 
+def is_wireless_serial(serial: str) -> bool:
+    """True when an adb serial names a network endpoint, not a USB device.
+
+    Wireless debugging uses either an IP/hostname with a port (for example
+    ``192.168.1.20:5555``) or an mDNS service name (for example
+    ``adb-R5CT...-abc._adb-tls-connect._tcp``). Neither is a cable-connected
+    device, so both must stay out of the USB device lists.
+    """
+    text = (serial or "").strip().lower()
+    if not text:
+        return False
+    if "_adb-tls-" in text or "._adb._tcp" in text:
+        return True
+    if text.startswith("adb-") and "._adb" in text:
+        return True
+    if re.match(r"^(?:\[[0-9a-f:]+\]|(?:\d{1,3}\.){3}\d{1,3}):\d+$", text):
+        return True
+    # A hostname with a port is a TCP endpoint too. USB serials do not have a
+    # colon; the synthetic "usb:" prefix in adb -l is handled before this call.
+    return ":" in text and not text.startswith("usb:")
+
+
+def is_amazon_detected(item: "Detected") -> bool:
+    """True only for an Amazon device, or a low-level Echo USB mode.
+
+    adb can see any Android phone on the machine or network, and fastboot can
+    see non-Amazon phones as well. Those entries have no catalogue device and
+    no Amazon/MediaTek identity, so they are not relevant to Rebirth.
+    """
+    if item.device is not None:
+        return True
+    vid = (item.vid_pid or "").split(":", 1)[0].lower()
+    if vid == AMAZON_VID:
+        return True
+    # MediaTek BootROM/preloader cannot report a model. They are physical USB
+    # modes used by the Echo Dot unlock, so keep them as possible Echo modes.
+    if item.kind in ("bootrom", "preloader"):
+        return True
+    # 0bb4:0c01 is the known Amazon/MediaTek fastboot descriptor.
+    if item.kind == "fastboot" and (item.vid_pid or "").lower() == "0bb4:0c01":
+        return True
+    return False
+
+
 # --------------------------------------------------------------------------- adb
 
 def _adb_path() -> Optional[str]:
@@ -215,6 +262,10 @@ def adb_devices() -> List[Detected]:
             if ":" in token:
                 key, value = token.split(":", 1)
                 extra[key] = value
+        # adb -l prints a "usb:<port>" token for a cable connection. Wireless
+        # TCP/IP and mDNS entries omit it; some newer wireless serials are mDNS
+        # names without a colon, so check both the serial and the usb token.
+        wireless = "usb" not in extra and is_wireless_serial(serial)
         detected = Detected(
             kind="adb",
             serial=serial,
@@ -223,8 +274,10 @@ def adb_devices() -> List[Detected]:
             product=extra.get("product", ""),
             model=extra.get("model", ""),
             source="adb",
+            wireless=wireless,
         )
-        if state in ("device", "recovery"):
+        props: Dict[str, str] = {}
+        if not wireless and state in ("device", "recovery"):
             props = _getprops(adb, serial)
             if state == "recovery" and ("twrp" in (props.get("ro.product.device", "") + props.get("ro.build.version.name", "")).lower() or props.get("ro.twrp.version")):
                 detected.recovery_name = "twrp"
@@ -238,8 +291,7 @@ def adb_devices() -> List[Detected]:
         if detected.mode == "":
             detected.mode = mode_label(detected.kind, state, detected)
         detected.device = device_for_product(detected.codename)
-        if detected.device is None and state in ("device", "recovery"):
-            props = _getprops(adb, serial)
+        if detected.device is None and props and state in ("device", "recovery"):
             detected.device = fire_device(
                 props.get("ro.product.manufacturer", ""),
                 props.get("ro.build.characteristics", ""),
@@ -567,6 +619,17 @@ def detect() -> List[Detected]:
             if item.device:
                 item.codename = item.device.codename
 
+    # Keep only USB-attached Amazon devices. adb also sees phones on Wi-Fi and
+    # other Android hardware; Rebirth must not present them as connected USB
+    # targets. Resolve fastboot products first so a supported Echo can pass.
+    unique = [
+        item
+        for item in unique
+        if not getattr(item, "wireless", False)
+        and not is_wireless_serial(item.serial)
+        and is_amazon_detected(item)
+    ]
+
     order = {"adb": 0, "fastboot": 1, "bootrom": 2, "preloader": 3, "mtp": 4, "serial": 5, "usb": 6}
     unique.sort(key=lambda d: order.get(d.kind, 9))
     return unique
@@ -579,8 +642,8 @@ def serials_for(codename: str, found: Optional[List[Detected]] = None) -> List[s
     Keeping raw values lets a placeholder serial be told apart from a real one,
     while two unidentifiable devices remain ambiguous instead of sharing a key.
     Network adb entries are excluded here because a network address is not a
-    stable physical identity. Use `targets_for` to see every device that can be
-    targeted, including Wi-Fi ADB.
+    stable physical identity. Use `targets_for` to see every USB device that
+    can be targeted.
     """
     items = found if found is not None else detect()
     serials: List[str] = []
@@ -593,8 +656,10 @@ def serials_for(codename: str, found: Optional[List[Detected]] = None) -> List[s
         # serial that cannot be confirmed leaves the journal unpublished.
         if item.kind not in ("adb", "fastboot"):
             continue
+        if getattr(item, "wireless", False):
+            continue
         text = (item.serial or "").strip()
-        if not text or ":" in text:
+        if not text or is_wireless_serial(text) or ":" in text:
             continue
         key = text.upper()
         if key in seen:
@@ -605,11 +670,11 @@ def serials_for(codename: str, found: Optional[List[Detected]] = None) -> List[s
 
 
 def targets_for(codename: str, found: Optional[List[Detected]] = None) -> List[Detected]:
-    """Return every matching adb/fastboot device that can be targeted.
+    """Return every matching USB adb/fastboot device that can be targeted.
 
-    Unlike `serials_for`, this keeps Wi-Fi ADB endpoints and generic serials
-    (for example `postmarketOS`), because a command can still use `-s <serial>`
-    to target them. USB entries come first, then Wi-Fi ADB entries.
+    Unlike `serials_for`, this keeps generic serials (for example
+    `postmarketOS`), because a command can still use `-s <serial>` to target
+    them. Wireless adb entries are excluded.
     """
     items = found if found is not None else detect()
     targets: List[Detected] = []
@@ -618,6 +683,9 @@ def targets_for(codename: str, found: Optional[List[Detected]] = None) -> List[D
         if item.device is None or item.device.codename != codename:
             continue
         if item.kind not in ("adb", "fastboot"):
+            continue
+        # Only USB-attached targets are supported in the connected-device list.
+        if getattr(item, "wireless", False) or is_wireless_serial(item.serial):
             continue
         token = serial_token(item.serial)
         if not token:
@@ -629,7 +697,6 @@ def targets_for(codename: str, found: Optional[List[Detected]] = None) -> List[D
         targets.append(item)
     targets.sort(
         key=lambda item: (
-            ":" in serial_token(item.serial),
             0 if item.kind == "adb" else 1,
             serial_token(item.serial).lower(),
         )
@@ -638,11 +705,11 @@ def targets_for(codename: str, found: Optional[List[Detected]] = None) -> List[D
 
 
 def tool_targets(codename: str) -> List[Detected]:
-    """A fresh target list using only adb and fastboot, including Wi-Fi ADB.
+    """A fresh USB-only target list using only adb and fastboot.
 
     The desktop app calls this right before starting and before writing, so the
     exact device picked in the drop-down is still present and is the only one
-    that receives pinned commands.
+    that receives pinned commands. Wireless adb endpoints are excluded.
     """
     found = adb_devices() + fastboot_devices()
     _resolve_fastboot_products(found)
@@ -669,8 +736,7 @@ def tool_serials(codename: str) -> List[str]:
 
     This is deliberately separate from the full USB scan: it is cheap enough to
     run again right before a step writes, and it cannot mistake a raw USB
-    descriptor for a device serial. Use `tool_targets` when Wi-Fi ADB targets
-    must be included.
+    descriptor for a device serial. Wireless adb entries are excluded here too.
     """
     found = adb_devices() + fastboot_devices()
     _resolve_fastboot_products(found)

@@ -4,7 +4,7 @@ All notable changes to Rebirth are listed here. The project follows
 [Semantic Versioning](https://semver.org/) and stays at **1.0.0** for the first
 public release.
 
-## 1.0.0 - 19 December 2026
+## 1.0.0 - 23 December 2026
 
 Rebirth 1.0 includes the unlock and restore toolkit for Amazon devices, a
 Tkinter desktop app, a matching command-line app, and builds for Windows and
@@ -35,14 +35,14 @@ macOS.
   `magisk-app`. It never asks for or checks Fire OS, TWRP or the unlock
   package. The Fire OS target stops with a clear message when it finds
   LineageOS and points to this root-only target.
-- **Connected device drop-down and Wi-Fi ADB targeting.** The Ready check
-  lists every matching device on USB and Wi-Fi ADB, showing the transport,
-  serial or network address, and current mode. If more than one matching
-  device is connected, Start stays disabled until you pick the exact one. The
-  pick is checked again before Start; if that device is gone, Rebirth stops
-  instead of switching to another. All adb and fastboot write commands are
-  pinned with `-s <serial>`, including Wi-Fi ADB addresses such as
-  `192.168.1.20:5555`. The CLI accepts `--serial` for the same choice.
+- **Connected device drop-down for USB Amazon devices.** The Ready check
+  lists every matching device attached over USB, showing the transport, serial
+  and current mode. Wireless adb endpoints and non-Amazon Android devices are
+  not listed. If more than one matching device is connected, Start stays
+  disabled until you pick the exact one. The pick is checked again before
+  Start; if that device is gone, Rebirth stops instead of switching to another.
+  All adb and fastboot write commands are pinned with `-s <serial>`. The CLI
+  accepts `--serial` for the same choice.
 
 ### Devices and plans
 
@@ -102,6 +102,15 @@ macOS.
 
 ### Fixed
 
+- Connected-device detection now keeps only USB-attached Amazon devices.
+  `adb devices -l` entries without a `usb:` token, including IP addresses and
+  mDNS names used by wireless debugging, are marked wireless and excluded. A
+  non-Amazon Android phone such as a Pixel is no longer listed as a Rebirth
+  device, and a wireless phone is no longer shown as connected over USB.
+- macOS text, buttons and clickable rows are larger and easier to read. Target
+  option cards have a stronger outline, more spacing and a clear Select button.
+  The focused dark-theme device drop-down keeps its dark arrow box after a
+  selection instead of turning white.
 - macOS desktop controls use ttk `clam` styles, so buttons, theme buttons and
   checkboxes keep the dark or light palette and stay readable instead of
   turning into native grey Aqua controls. The selected theme is visible, the
