@@ -1378,24 +1378,36 @@ class RebirthApp:
                     return device
         return None
 
-    def _mode_status_text(self, active: Optional[Device]) -> str:
+    def _mode_status(self, active: Optional[Device]):
+        """Return the one-line Current mode text and the full hover text.
+
+        The header is a fixed-height strip, so it must stay on one line even
+        when several USB devices are connected or the window is narrow. With
+        one device the line shows its name, mode and ring/light look. With
+        several devices it shows a count and up to three short entries; the
+        full list, including every look, is returned as the second value for
+        the hover hint where it can wrap without moving the page.
+        """
         items = [
             item for item in (getattr(self, "detected_items", []) or []) if isinstance(item, dict)
         ]
         if not items:
             if getattr(self, "scanning", False):
-                return "Scanning USB..."
-            if active is not None and active.codename == "biscuit":
-                return (
+                text = "Scanning USB..."
+            elif active is not None and active.codename == "biscuit":
+                text = (
                     "No Echo Dot 2 detected. Use the back micro-USB port and a data "
                     "cable; hold MUTE while plugging in for BootROM."
                 )
-            return "No supported device detected. Plug the device in and turn it on."
-        parts = []
-        for item in items[:4]:
+            else:
+                text = "No supported device detected. Plug the device in and turn it on."
+            return text, text
+        rows = []
+        for item in items:
             name = item.get("name") or item.get("codename") or "Device"
             mode_text = item.get("mode") or item.get("kind") or "unknown mode"
-            text = "%s: %s" % (name, mode_text)
+            short = "%s: %s" % (name, mode_text)
+            full = short
             codename = item.get("codename") or ""
             device = active if active is not None and active.codename == codename else None
             if device is None and codename:
@@ -1411,9 +1423,19 @@ class RebirthApp:
                     item.get("recovery_name", ""),
                 )
                 if matched is not None and matched.screen:
-                    text += "  -  Looks: " + matched.screen
-            parts.append(text)
-        return "   |   ".join(parts)
+                    full += "  -  Looks: " + matched.screen
+            rows.append((short, full))
+        if len(rows) == 1:
+            return rows[0][1], rows[0][1]
+        shown = [short for short, _full in rows[:3]]
+        header = "%d devices: %s" % (len(rows), "; ".join(shown))
+        if len(rows) > 3:
+            header += "; +%d more" % (len(rows) - 3)
+        detail = "Detected over USB (%d device%s):\n" % (
+            len(rows),
+            "" if len(rows) == 1 else "s",
+        ) + "\n".join("  -  " + full for _short, full in rows)
+        return header, detail
 
     def _render_mode_bar(self) -> None:
         bar = getattr(self, "mode_bar", None)
@@ -1435,15 +1457,21 @@ class RebirthApp:
             head, text="Current mode", bg=PANEL, fg=ACCENT, font=self.f_tag
         ).pack(side="left", anchor="n")
         has_device = bool(getattr(self, "detected_items", []) or [])
+        header_text, detail_text = self._mode_status(active)
+        status_font = self.f_small_bold if has_device else self.f_small
         status = tk.Label(
             head,
-            text=self._mode_status_text(active),
+            text=header_text,
             bg=PANEL,
             fg=TEXT if has_device else MUTED,
-            font=self.f_small_bold if has_device else self.f_small,
+            font=status_font,
             justify="left",
             anchor="w",
         )
+        if detail_text:
+            # The header stays on one line; hovering it shows the complete
+            # list when several devices make the line shorten with an ellipsis.
+            Tooltip(status, detail_text)
         mode_button = self._small_button(
             head,
             "Mode guide",
@@ -1454,9 +1482,16 @@ class RebirthApp:
         mode_button.pack(side="right", padx=(10, 0), anchor="n")
         status.pack(side="left", fill="x", expand=True, padx=(10, 0))
         # Reserve room for the "Current mode" label, the Mode guide button and
-        # their gaps. The old 214 px reserve let a long status line wrap a few
-        # pixels too late, so the last word was clipped at the label edge.
-        self._fit_wrap(status, head, reserve=270, floor=160)
+        # their gaps. One line with an ellipsis keeps the header the same height
+        # for one device, several devices and no device on Windows and macOS.
+        self._fit_single_line(
+            status,
+            head,
+            header_text,
+            font_spec=status_font,
+            reserve=270,
+            floor=160,
+        )
 
     def _show_mode_guide(self) -> None:
         """Open the compact button and light guide for the active device."""
@@ -1560,6 +1595,53 @@ class RebirthApp:
                     pass
 
         container.bind("<Configure>", fit, add="+")
+        return label
+
+    def _fit_single_line(self, label, container, text, font_spec, reserve=0, floor=120):
+        """Put `text` on one line, shortening it with an ellipsis when needed.
+
+        A plain Tk label clips long text without a marker. This callback measures
+        the real font so the header never wraps to several lines on Windows or
+        macOS, wherever the platform font is wider. It cuts at a separator near
+        the end when possible, so the remaining words stay readable. The caller
+        keeps the full text in a tooltip.
+        """
+        try:
+            measure = tkfont.Font(root=self.root, font=font_spec).measure
+        except Exception:
+            measure = None
+
+        def shorten(room: int) -> str:
+            if measure is None or room <= 0 or measure(text) <= room:
+                return text
+            ellipsis = "\u2026"
+            low, high = 0, len(text)
+            while low < high:
+                mid = (low + high + 1) // 2
+                if measure(text[:mid].rstrip() + ellipsis) <= room:
+                    low = mid
+                else:
+                    high = mid - 1
+            if low <= 0:
+                return ellipsis
+            clipped = text[:low].rstrip()
+            for separator in ("  -  ", ": ", "; ", " - ", " "):
+                cut = clipped.rfind(separator)
+                if cut >= len(clipped) * 3 // 4:
+                    clipped = clipped[:cut].rstrip()
+                    break
+            return clipped + ellipsis
+
+        def fit(event=None) -> None:
+            width = event.width if event is not None else container.winfo_width()
+            room = max(floor, int(width) - reserve)
+            try:
+                label.configure(text=shorten(room))
+            except tk.TclError:
+                pass
+
+        container.bind("<Configure>", fit, add="+")
+        fit()
         return label
 
     def _place_dialog(self, window, width, height):

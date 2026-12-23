@@ -102,6 +102,10 @@ macOS.
 
 ### Fixed
 
+- The Current mode header stays on one line when several USB devices are
+  connected. It shows a short count and up to three entries, shortens with an
+  ellipsis to fit the window, and shows the complete list on hover on Windows
+  and macOS.
 - Connected-device detection now keeps only USB-attached Amazon devices.
   `adb devices -l` entries without a `usb:` token, including IP addresses and
   mDNS names used by wireless debugging, are marked wireless and excluded. A
