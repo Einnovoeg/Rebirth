@@ -355,12 +355,13 @@ are pinned to the selected serial, so another connected device cannot answer or
 receive a ZIP by mistake.
 
 The Ready check has a **Connected device** drop-down. It lists every matching
-device on USB and Wi-Fi ADB, with the transport, serial or network address, and
-current mode. If two matching devices are connected, Start stays disabled until
-you pick the exact one. Rebirth checks that same device again before Start; if
-it is gone, the run stops instead of switching to another device. Wi-Fi ADB
-addresses are pinned with `-s` like USB serials, but a network address is not a
-fixed identity, so progress for it is kept for the run only.
+Amazon device attached over USB, with the transport, serial and current mode.
+Wireless ADB endpoints and non-Amazon Android phones are not listed. If two
+matching devices are connected, Start stays disabled until you pick the exact
+one. Tab to the drop-down, use the arrow keys to choose, and press Enter to
+confirm; its hover hint repeats this. Rebirth checks that same device again
+before Start; if it is gone, the run stops instead of switching to another.
+Commands are pinned to the selected USB serial with `-s`.
 
 The step screen also has a **Skip step** button. It marks the current step as
 done without running it, with no confirmation pop-up. It changes nothing on
@@ -646,6 +647,7 @@ WSL run (amonet's `bootrom-step.sh`); Rebirth has no automatic unbrick target.
 The first screen is a searchable list of supported devices:
 
 * **Search box**: type a device name, model number (for example `KFONWI`), codename, year, SoC or feature. Each row shows a badge: METHOD AVAILABLE, GUIDED (LINUX/MANUAL), LEGACY / LIMITED or NO PUBLIC METHOD. The panel above the list shows the selected model's image, display/RAM specs, method, available options, firmware notes and a source link. Nothing needs to be plugged in to search.
+* **Keyboard and hover hints**: Tab moves from the search box to Clear, then through the device rows and footer buttons. Up and Down move through the visible rows and update the detail panel, Home and End jump to the first or last match, and Enter or Space selects the focused row. Up from the first row returns to the search box. Every row has a hover hint, and the focused row gets a thicker orange outline in every theme. The Queue **Add a device** dialog also starts with focus on the device list: use Up and Down to pick a model, Tab to the target list, and Enter to add it.
 * **Autodetect panel**: while the app is open it rescans USB every few seconds. When a device is found it appears at the top with its image, name, model/year/codename, serial/build, specs, **boot mode** (Fire OS normal, Recovery/TWRP, ADB unauthorized/offline, Fastboot, MediaTek BootROM, preloader or MTP storage) and the options available for it. Each option has a **Use** button that jumps straight to the ready check, so no scrolling through the device list is needed. Unknown USB devices and MTP Kindles also show their mode and what to do next, and an unnamed BootROM, preloader or fastboot device offers a **Choose Echo Dot 2** button.
 * **Boot-mode shortcut**: if a Fire tablet or Stick is already in fastboot after its unlock, the step runner marks the adb-only steps done and continues at TWRP instead of replaying them. The detected mode is also printed in `rebirth detect`.
 * **CLI**: `rebirth search kfonwi` prints the wiki cards for matching devices.

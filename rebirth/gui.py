@@ -1755,6 +1755,20 @@ class RebirthApp:
         for child in widget.winfo_children():
             self._bind_click(child, command)
 
+    def _bind_tooltip_tree(self, widget, text: str) -> None:
+        """Attach the same hover hint to a widget and all of its children.
+
+        Pointer events land on the deepest child under the cursor, so a hint
+        attached only to a card frame never appears over its labels. Device
+        picker rows are built from several frames and labels; every part of a
+        row carries the hint so it shows wherever the pointer rests.
+        """
+        if not text:
+            return
+        Tooltip(widget, text)
+        for child in widget.winfo_children():
+            self._bind_tooltip_tree(child, text)
+
     def _open_path(self, path: str) -> None:
         try:
             if os.name == "nt":
@@ -2160,8 +2174,15 @@ class RebirthApp:
         Tooltip(
             self._search_entry,
             "Type a device name, model number (for example KFONWI), codename, "
-            "year or feature to see if a method exists before plugging it in.",
+            "year or feature. Press Down or Enter to move to the first match, "
+            "or Tab to the device list.",
         )
+        # Keyboard route from the search box into the device list. Down and
+        # Return both select the first visible row and give it focus, so the
+        # arrow keys work at once and the detail panel follows the selection.
+        self._search_entry.bind("<Down>", self._focus_first_wiki_row)
+        self._search_entry.bind("<Return>", self._focus_first_wiki_row)
+        self._search_entry.bind("<KP_Enter>", self._focus_first_wiki_row)
         self._small_button(
             search_row,
             "Clear",
@@ -2188,6 +2209,8 @@ class RebirthApp:
         self._wiki_list = tk.Frame(body, bg=BG)
         self._wiki_list.pack(fill="x")
         self._wiki_rows: Dict[str, tuple] = {}
+        self._wiki_order: List[str] = []
+        self._wiki_focused: Optional[str] = None
         self._chips = {}
 
         self._detection_note = tk.Label(
@@ -2218,22 +2241,48 @@ class RebirthApp:
 
         self.scan_label = tk.Label(left, text="", bg=BG, fg=MUTED, font=self.f_small)
         self.scan_label.pack(side="left")
-        self._button(left, "Rescan USB", self._scan, "ghost").pack(side="left", padx=(14, 0))
-        self._button(left, "Recovery guide", self._show_recovery, "ghost").pack(
-            side="left", padx=(8, 0)
+        self._button(
+            left,
+            "Rescan USB",
+            self._scan,
+            "ghost",
+            tip="Scan USB again and refresh the detected device cards.",
+        ).pack(side="left", padx=(14, 0))
+        self._button(
+            left,
+            "Recovery guide",
+            self._show_recovery,
+            "ghost",
+            tip="Read what to do if a device is stuck or a step stops.",
+        ).pack(side="left", padx=(8, 0))
+        self.primary = self._button(
+            right,
+            "Continue",
+            self._welcome_continue,
+            "primary",
+            tip="Open the target list for the selected device.",
         )
-        self.primary = self._button(right, "Continue", self._welcome_continue, "primary")
         self.primary.pack(side="right")
         queue_label = "Queue (%d)" % len(self.device_queue) if self.device_queue else "Queue several"
-        self._button(right, queue_label, self.show_queue, "ghost").pack(
-            side="right", padx=(0, 8)
-        )
+        self._button(
+            right,
+            queue_label,
+            self.show_queue,
+            "ghost",
+            tip="Queue several devices and run them one after another.",
+        ).pack(side="right", padx=(0, 8))
 
         initial = self.device.codename if self.device is not None else None
         self._select_device(initial)
         self._apply_wiki_filter()
         self._update_detection_ui()
         self._update_rail()
+        # Start keyboard users in the search box. Tab reaches Clear and then the
+        # device rows, each of which is focusable and works with the arrow keys.
+        try:
+            self._search_entry.focus_set()
+        except tk.TclError:
+            pass
 
     def _apply_wiki_filter(self) -> None:
         """Filter the device list with the search box and redraw the rows."""
@@ -2246,6 +2295,18 @@ class RebirthApp:
         self.search_text = query
         all_list = all_devices()
         ordered = wiki.search_devices(query, all_list, detected=self.detected)
+        # Remember a row that holds keyboard focus before the list is rebuilt,
+        # so a background USB scan that reorders rows does not drop the user's
+        # place in the device picker.
+        old_focus = None
+        try:
+            focused_widget = self.root.focus_get()
+        except (tk.TclError, KeyError):
+            focused_widget = None
+        for old_code, (old_row, _old_bar) in getattr(self, "_wiki_rows", {}).items():
+            if focused_widget is old_row:
+                old_focus = old_code
+                break
         try:
             self._wiki_count.configure(
                 text="%d of %d devices%s"
@@ -2260,6 +2321,8 @@ class RebirthApp:
         except tk.TclError:
             return
         self._wiki_rows = {}
+        self._wiki_order = [device.codename for device in ordered]
+        self._wiki_focused = None
         if not ordered:
             tk.Label(
                 self._wiki_list,
@@ -2319,21 +2382,146 @@ class RebirthApp:
             meta.pack(fill="x", pady=(2, 0))
             self._fit_wrap(meta, pad, reserve=4)
             self._wiki_rows[device.codename] = (row, bar)
+            # Keyboard and hover support for the device picker. The row frame
+            # takes focus so Tab reaches it; Return or Space selects it; Up and
+            # Down move between visible rows, so a filtered result list works
+            # without a mouse. _highlight_wiki_row paints the focus ring.
+            code = device.codename
+            row.configure(takefocus=True)
+            row.bind("<FocusIn>", lambda event, c=code: self._wiki_focus(c, True))
+            row.bind("<FocusOut>", lambda event, c=code: self._wiki_focus(c, False))
+            row.bind("<Return>", lambda event, c=code: self._focus_wiki_row(c))
+            row.bind("<KP_Enter>", lambda event, c=code: self._focus_wiki_row(c))
+            row.bind("<space>", lambda event, c=code: self._focus_wiki_row(c))
+            row.bind("<Up>", lambda event, c=code: self._wiki_row_step(c, -1))
+            row.bind("<Down>", lambda event, c=code: self._wiki_row_step(c, 1))
+            row.bind("<Home>", lambda event: self._focus_wiki_edge(False))
+            row.bind("<End>", lambda event: self._focus_wiki_edge(True))
             for widget in (row, bar, pad, title_row, title, meta, chip):
                 self._bind_click(
-                    widget, lambda code=device.codename: self._select_device(code)
+                    widget,
+                    lambda c=code, target=row: self._choose_wiki_row(c, target),
                 )
+            tip = "Select %s (%s) for this run." % (device.name, device.model)
+            if code in self.detected:
+                tip = "On USB. " + tip
+            self._bind_tooltip_tree(
+                row,
+                tip
+                + " Press Enter or Space to choose it, or use the Up and Down "
+                "arrow keys to move through the list.",
+            )
+        if old_focus in self._wiki_rows:
+            self._wiki_focused = old_focus
+            try:
+                self._wiki_rows[old_focus][0].focus_set()
+            except tk.TclError:
+                pass
         self._highlight_wiki_row()
 
     def _highlight_wiki_row(self) -> None:
+        """Paint the selected row and the row that has keyboard focus.
+
+        The selected row gets the orange outline in every theme. A row that
+        holds keyboard focus gets a thicker outline, so a keyboard user can see
+        where Enter or Space acts even before the row is selected.
+        """
         selected = self.device.codename if self.device is not None else None
+        focused = getattr(self, "_wiki_focused", None)
         for key, (row, bar) in getattr(self, "_wiki_rows", {}).items():
             try:
                 active = key == selected
-                row.configure(highlightbackground=ACCENT if active else CARD_LINE)
-                bar.configure(bg=ACCENT if active else CARD_LINE)
+                ring = key == focused
+                row.configure(
+                    highlightbackground=ACCENT if (active or ring) else CARD_LINE,
+                    highlightthickness=3 if ring else 2,
+                )
+                bar.configure(bg=ACCENT if (active or ring) else CARD_LINE)
             except tk.TclError:
                 continue
+
+    def _wiki_focus(self, codename: str, focused: bool) -> None:
+        """Remember which device picker row holds keyboard focus."""
+        if focused:
+            self._wiki_focused = codename
+        elif getattr(self, "_wiki_focused", None) == codename:
+            self._wiki_focused = None
+        self._highlight_wiki_row()
+
+    def _choose_wiki_row(self, codename: str, row=None) -> None:
+        """Select a device from the picker and give its row keyboard focus."""
+        self._wiki_focused = codename
+        self._select_device(codename)
+        if row is not None:
+            try:
+                row.focus_set()
+            except tk.TclError:
+                pass
+
+    def _scroll_widget_into_view(self, widget) -> None:
+        """Scroll the page just enough to show a keyboard-focused row."""
+        scroll = getattr(self, "_page_scroll", None)
+        if scroll is None:
+            return
+        try:
+            canvas = scroll.canvas
+            body = scroll.body
+            canvas.update_idletasks()
+            total = max(1, body.winfo_height())
+            top = widget.winfo_rooty() - body.winfo_rooty()
+            bottom = top + widget.winfo_height()
+            view_top = canvas.canvasy(0)
+            view_height = canvas.winfo_height()
+            view_bottom = view_top + view_height
+            if top < view_top:
+                canvas.yview_moveto(max(0.0, (top - 12) / total))
+            elif bottom > view_bottom:
+                canvas.yview_moveto(
+                    max(0.0, (bottom - view_height + 12) / total)
+                )
+        except tk.TclError:
+            pass
+
+    def _focus_wiki_row(self, codename: str):
+        """Select and focus one visible device row from the keyboard."""
+        entry = getattr(self, "_wiki_rows", {}).get(codename)
+        if entry is None:
+            return "break"
+        row, _bar = entry
+        self._choose_wiki_row(codename, row)
+        self._scroll_widget_into_view(row)
+        return "break"
+
+    def _wiki_row_step(self, codename: str, delta: int):
+        """Move selection and keyboard focus to the previous or next row."""
+        order = list(getattr(self, "_wiki_order", []) or [])
+        if not order:
+            return "break"
+        try:
+            index = order.index(codename)
+        except ValueError:
+            index = 0 if delta > 0 else len(order) - 1
+        updated = max(0, min(len(order) - 1, index + delta))
+        if delta < 0 and index == 0 and updated == 0:
+            # Up from the first match returns to the search box, so the search
+            # and the picker behave like one keyboard list.
+            try:
+                self._search_entry.focus_set()
+            except tk.TclError:
+                pass
+            return "break"
+        return self._focus_wiki_row(order[updated])
+
+    def _focus_wiki_edge(self, last: bool = False):
+        """Jump keyboard focus to the first or last visible device row."""
+        order = list(getattr(self, "_wiki_order", []) or [])
+        if not order:
+            return "break"
+        return self._focus_wiki_row(order[-1] if last else order[0])
+
+    def _focus_first_wiki_row(self, _event=None):
+        """Move from the search box to the first visible device row."""
+        return self._focus_wiki_edge(False)
 
     def _select_device(self, codename: Optional[str]) -> None:
         previous = self.device.codename if self.device is not None else None
@@ -2851,6 +3039,7 @@ class RebirthApp:
             body,
             exportselection=False,
             selectmode="browse",
+            takefocus=True,
             bg=PANEL,
             fg=TEXT,
             selectbackground=ACCENT,
@@ -2866,12 +3055,15 @@ class RebirthApp:
         device_list.grid(row=1, column=0, sticky="nsew")
         Tooltip(
             device_list,
-            "Pick the Amazon device to work on. Scroll sideways to read a long name.",
+            "Pick the Amazon device to work on. Tab to this list, use the Up and "
+            "Down arrow keys, then press Enter to add it. Scroll sideways to "
+            "read a long name.",
         )
         option_list = tk.Listbox(
             body,
             exportselection=False,
             selectmode="browse",
+            takefocus=True,
             bg=PANEL,
             fg=TEXT,
             selectbackground=ACCENT,
@@ -2887,7 +3079,9 @@ class RebirthApp:
         option_list.grid(row=1, column=1, sticky="nsew", padx=(16, 0))
         Tooltip(
             option_list,
-            "Pick what this device should end up as. Scroll sideways to read a long name.",
+            "Pick what this device should end up as. Tab to this list, use the Up "
+            "and Down arrow keys, then press Enter to add it. Scroll sideways to "
+            "read a long name.",
         )
         for device in devices:
             device_list.insert("end", "%s  (%s)" % (device.name, device.codename))
@@ -2898,11 +3092,13 @@ class RebirthApp:
         )
         device_scroll.grid(row=2, column=0, sticky="ew")
         device_list.configure(xscrollcommand=device_scroll.set)
+        Tooltip(device_scroll, "Scroll the device list sideways to read a long name.")
         option_scroll = ttk.Scrollbar(
             body, orient="horizontal", command=option_list.xview
         )
         option_scroll.grid(row=2, column=1, sticky="ew", padx=(16, 0))
         option_list.configure(xscrollcommand=option_scroll.set)
+        Tooltip(option_scroll, "Scroll the target list sideways to read a long name.")
 
         detail = tk.Label(
             body,
@@ -2977,6 +3173,15 @@ class RebirthApp:
         device_list.selection_set(0)
         sync_options()
 
+        def on_list_activate(_event=None):
+            """Enter in either list adds the current device and target."""
+            add()
+            return "break"
+
+        for listbox in (device_list, option_list):
+            listbox.bind("<Return>", on_list_activate)
+            listbox.bind("<KP_Enter>", on_list_activate)
+
         add_button = self._button(
             footer,
             "Add to queue",
@@ -2993,6 +3198,13 @@ class RebirthApp:
         window.bind("<Escape>", lambda event: close())
         try:
             window.grab_set()
+        except tk.TclError:
+            pass
+        # Put keyboard focus on the device list once the dialog is mapped, so
+        # arrow keys and Enter work at once. macOS can ignore a focus request
+        # made before the transient window is visible, so defer it one idle turn.
+        try:
+            window.after_idle(device_list.focus_set)
         except tk.TclError:
             pass
 
@@ -3548,7 +3760,13 @@ class RebirthApp:
 
         self._select_option(self.option)
 
-        back = self._button(left, "Back", self.show_welcome, "ghost")
+        back = self._button(
+            left,
+            "Back",
+            self.show_welcome,
+            "ghost",
+            tip="Return to the device picker and choose another model.",
+        )
         back.pack(side="left")
         self.primary = self._button(right, "Continue", self.show_ready, "primary")
         self.primary.pack(side="right")
@@ -3880,12 +4098,20 @@ class RebirthApp:
                 state="readonly",
                 width=64,
                 style="Rebirth.TCombobox",
+                takefocus=True,
             )
             self.device_choice_box.pack(fill="x", pady=(0, 5))
             self.device_choice_box.bind("<<ComboboxSelected>>", self._on_device_choice)
+            # On macOS a read-only ttk combobox can change its value with the
+            # arrow keys without firing <<ComboboxSelected>> until focus leaves.
+            # Return and KP_Enter also commit the current choice explicitly, so
+            # keyboard selection updates the note, identity line and Start button.
+            self.device_choice_box.bind("<Return>", self._on_device_choice)
+            self.device_choice_box.bind("<KP_Enter>", self._on_device_choice)
             Tooltip(
                 self.device_choice_box,
-                "Pick the exact USB-connected device for this run. Wireless "
+                "Pick the exact USB-connected device for this run. Tab to this "
+                "list, use the arrow keys to choose, then press Enter. Wireless "
                 "devices are not listed. Every command is pinned to the selected "
                 "device with -s.",
             )

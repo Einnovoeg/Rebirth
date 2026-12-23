@@ -102,6 +102,15 @@ macOS.
 
 ### Fixed
 
+- The device picker works with the keyboard and shows a hover hint on every
+  row in every theme. Tab reaches the rows, Up and Down move through the
+  visible results, Home and End jump to the ends, Enter or Space selects, and
+  Up from the first row returns to the search box. The focused row has a
+  thicker orange outline, and a background USB scan keeps keyboard focus on
+  the same device. The search box and footer buttons on that screen also have
+  hover hints. The Connected device drop-down and the Queue add dialog take
+  keyboard focus, show a hint, accept arrow keys and confirm or add with
+  Enter.
 - The Current mode header stays on one line when several USB devices are
   connected. It shows a short count and up to three entries, shortens with an
   ellipsis to fit the window, and shows the complete list on hover on Windows
