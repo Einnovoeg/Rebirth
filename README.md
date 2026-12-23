@@ -869,6 +869,13 @@ guide** in the sidebar opens the same read-only advice as `rebirth recover`. Rea
 the archive before posting it: it contains device serials and your user name.
 Use `--out PATH` to choose where the ZIP goes.
 
+For a desktop visual problem, say the operating system and version, theme,
+window size, which screen and what you clicked, and attach a screenshot. Cover
+device serials and your user name before posting a screenshot. The two visual
+defects from the 22 December desktop check are fixed in the source, but the
+packaged macOS app still needs a recheck after each rebuild: the dark-theme
+Connected device arrow box and the Current mode header with several devices.
+
 ---
 
 ## Safety
@@ -948,6 +955,21 @@ a plan with a device you care about.
   Rebirth tries XDA, then a pinned Internet Archive copy where one exists, and
   checks the contents. If both sources fail, check the connection and run the
   step again; a valid local copy is also accepted.
+* **Two desktop visual defects were found and fixed; keep checking them.**
+  A 22 December desktop check found two visual defects: after a device was
+  selected from the Connected device drop-down in the macOS dark theme, the
+  arrow box at the right edge turned white instead of staying dark; and with
+  several devices connected, the Current mode header wrapped to three to five
+  lines. Both are fixed in the source. The drop-down maps every ttk state to
+  the theme panel colour. The Current mode header stays on one line, ends with
+  an ellipsis to fit the window, and shows the complete list on hover. The
+  fixes were rechecked in the source app on an Apple Silicon Mac with macOS 27
+  in dark theme, and with Tk widget and style-map tests in dark and light
+  themes on Windows. Recheck the packaged Mac app after each rebuild. Report
+  any other visual defect with the operating system, version, theme, window
+  size and a screenshot (cover serials and your user name). The Intel build
+  slice, real Echo, Fire and Kindle hardware on macOS, and Linux desktops are
+  still untested. See [docs/MACOS.md](docs/MACOS.md).
 * **The desktop app is checked on Windows and one Mac.** The released macOS
   app and CLI, Terminal.app launch, `caffeinate` and USB detection were tested
   on one Apple Silicon Mac with macOS 27. The Intel build slice, real Echo, Fire
@@ -988,9 +1010,16 @@ user name), and say the model, the Fire OS build, the exact step, and what the
 screen showed. The recovery guide (`rebirth recover`) prints the next action
 without touching the device, so include that output too.
 
-Pull requests are welcome for the gaps above, new firmware build tables, new
-`--option` routes, models Rebirth does not know yet, and wording fixes in the
-step text. Please keep the house rules:
+Visual bug reports and Mac testers are very welcome. On a Mac, open the
+Connected device drop-down in dark theme, select a device, move the pointer
+away and check that the arrow box stays dark. Connect several USB Amazon
+devices (or use a test harness) and check that the Current mode header stays
+on one line and shows the full list on hover. Send the macOS version, theme,
+window size and a screenshot, with device serials and your user name covered.
+
+Pull requests are welcome for the gaps above, the two visual checks, new
+firmware build tables, new `--option` routes, models Rebirth does not know yet,
+and wording fixes in the step text. Please keep the house rules:
 
 * no bundled exploit code and no repackaged Amazon firmware;
 * every download checked by hash or by content before it is used;
