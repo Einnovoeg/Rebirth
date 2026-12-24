@@ -1265,7 +1265,7 @@ def build_parser() -> argparse.ArgumentParser:
     unlock.add_argument(
         "--pmos-backup-dir",
         default=None,
-        help="existing biscuit-backup/<serial> folder for the reinstall target (biscuit)",
+        help="existing biscuit-backup/<serial> folder for postmarketos-stock (biscuit)",
     )
     unlock.add_argument("--fireos", default=None, help="Fire OS 6 update .bin (biscuit)")
 

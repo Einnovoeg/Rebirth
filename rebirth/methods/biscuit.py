@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+import zipfile
 from typing import Dict, List, Optional
 
 from .. import detect, downloads, drivers, guides, modes, preflight, ui
@@ -27,7 +28,7 @@ from ..catalog import BISCUIT, FirmwareOption
 from ..runner import Context, Step, Stop
 from ..shellquote import device_name, quote
 from ..state import serial_token, serials_match
-from . import magisk
+from . import biscuit_reinstall, magisk
 
 FIREBREAK = "https://github.com/bboe/firebreak"
 
@@ -657,49 +658,75 @@ def prepare_pmos_undo(ctx: Context) -> None:
     ensure_fireos_ota(ctx)
 
 
-def prepare_pmos_reinstall(ctx: Context) -> None:
-    """Fetch the two zips and find the backup folder from the first install.
+def build_pmos_reinstall_zip(source: str, dest: str) -> str:
+    """Write a copy of the postmarketOS zip with the in-place installer.
 
-    Upstream's reinstall path needs amazon-biscuit-stock-restore.zip and the
-    postmarketOS zip from the same release, plus the existing biscuit-backup
-    folder. No Fire OS update and no new backup are needed.
+    Only META-INF/com/google/android/update-binary changes; every other entry
+    is copied with its mode and timestamp. The result is written beside the
+    destination first so a failed build never leaves a half-written zip.
     """
-    ctx.extra["pmos"] = _fetch(
+    binary = "META-INF/com/google/android/update-binary"
+    temp = dest + ".tmp"
+    try:
+        with zipfile.ZipFile(source) as zin:
+            try:
+                original = zin.read(binary).decode("utf-8")
+            except KeyError:
+                raise Stop(
+                    "The postmarketOS zip has no installer script.",
+                    "Download pmos-amazon-biscuit-*.zip again from the port's "
+                    "release.",
+                )
+            try:
+                patched = biscuit_reinstall.patch_update_binary(original).encode("utf-8")
+            except ValueError as error:
+                raise Stop(
+                    "The postmarketOS zip is not one this reinstall can patch: %s." % error,
+                    "Install the newest Rebirth or use the normal postmarketOS "
+                    "target with a backup folder.",
+                )
+            with zipfile.ZipFile(temp, "w") as zout:
+                for item in zin.infolist():
+                    data = patched if item.filename == binary else zin.read(item.filename)
+                    copy = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+                    copy.external_attr = item.external_attr
+                    copy.compress_type = zipfile.ZIP_DEFLATED
+                    zout.writestr(copy, data)
+        os.replace(temp, dest)
+    finally:
+        if os.path.exists(temp):
+            try:
+                os.remove(temp)
+            except OSError:
+                pass
+    return dest
+
+
+def prepare_pmos_reinstall(ctx: Context) -> None:
+    """Fetch the postmarketOS zip and build the in-place reinstall zip.
+
+    No backup is needed. The Dot's settings store (persist, label
+    biscuit-opt) already holds the firmware, sounds and ring animations from
+    the earlier install, and the patched installer reuses them in place.
+    """
+    path = _fetch(
         ctx, "pmos", "pmos-amazon-biscuit-*.zip", "pmos-amazon-biscuit-*.zip",
         "pmos-amazon-biscuit",
     ) or ""
-    ctx.extra["pmos_stock"] = _fetch(
-        ctx, "pmos_stock", "amazon-biscuit-stock-restore.zip",
-        "amazon-biscuit-stock-restore.zip", "amazon-biscuit-stock-restore",
-    ) or ""
+    ctx.extra["pmos"] = path
     sums = _ensure_sums(ctx)
     if not sums:
-        ui.warning("SHA256SUMS could not be read, so the zips cannot be checked automatically.")
-    for key, label in (("pmos", "pmos-amazon-biscuit"), ("pmos_stock", "amazon-biscuit-stock-restore")):
-        path = ctx.extra.get(key)
-        if path and sums:
-            _verify(path, sums, label)
-    folder = _backup_dir(ctx)
-    if not folder:
+        ui.warning("SHA256SUMS could not be read, so the zip cannot be checked automatically.")
+    if path and sums:
+        _verify(path, sums, "pmos-amazon-biscuit")
+    if not path:
         raise Stop(
-            "The biscuit-backup folder from the earlier install was not found.",
-            "Copy the `biscuit-backup/<serial>` folder into:\n  %s\n"
-            "or pass its path with `--pmos-backup-dir PATH`. The stock-restore "
-            "zip needs its raw/gpt-head.bin, gpt-tail.bin, persist.img, "
-            "boot_a.img, boot_b.img and misc.img." % ctx.workdir,
+            "The postmarketOS zip was not found.",
+            "Run this step again so Rebirth downloads it.",
         )
-    missing = [
-        name for name in BACKUP_RAW_FILES
-        if not os.path.isfile(os.path.join(folder, "raw", name))
-    ]
-    if missing:
-        raise Stop(
-            "The backup folder is incomplete: it has no raw/%s." % missing[0],
-            "Use the full biscuit-backup/<serial> folder from the earlier "
-            "install, not a partial copy.",
-        )
-    ctx.extra["pmos_backup_dir"] = folder
-    ui.ok("Using the existing backup: %s" % folder)
+    dest = ctx.path(biscuit_reinstall.REINSTALL_ZIP_NAME)
+    ctx.extra["pmos_reinstall"] = build_pmos_reinstall_zip(path, dest)
+    ui.ok("Built the in-place reinstall zip: %s" % os.path.basename(dest))
 
 
 def _backup_dir(ctx: Context) -> Optional[str]:
@@ -885,65 +912,25 @@ def _pmos_stock_command(ctx: Context) -> str:
     )
 
 
-def gate_pmos_stock_restored(ctx: Context) -> Optional[str]:
-    """Check the stock-restore zip's own report before starting sideload."""
-    adb = _adb()
-    code, out, _ = detect.run(
-        [adb] + _select(ctx) + ["shell", "cat", "/tmp/biscuit-stock-restore.txt"],
-        timeout=20,
+def _pmos_reinstall_zip(ctx: Context) -> str:
+    """Return the patched reinstall zip, rebuilding it when it is missing."""
+    dest = ctx.path(biscuit_reinstall.REINSTALL_ZIP_NAME)
+    source = _pmos_file(
+        ctx, "pmos", "The postmarketOS zip", "Check TWRP and the postmarketOS zip"
     )
-    text = out or ""
-    if "The stock layout and this Echo's own partitions are back." not in text:
-        raise Stop(
-            "The stock-restore zip did not report success.",
-            "Its log is /tmp/biscuit-stock-restore.txt and "
-            "/tmp/biscuit-stock-restore.log while TWRP is still running. Pull "
-            "them and fix the cause before trying again. Nothing later ran.",
-        )
-    ui.ok("The stock-restore zip reported: the stock layout is back.")
-    return None
-
-
-def _reinstall_stock_command(ctx: Context) -> str:
-    """Put the stock layout back, keeping the backup in /tmp for sideload."""
-    prefix = _adb_prefix(ctx)
-    folder = ctx.extra.get("pmos_backup_dir") or _backup_dir(ctx)
-    if not folder:
-        raise Stop(
-            "The biscuit-backup folder from the earlier install was not found.",
-            "Copy `biscuit-backup/<serial>` into the workspace or Documents, "
-            "then run this step again.",
-        )
-    serial_dir = os.path.basename(folder.rstrip(os.sep))
-    if device_name(serial_dir, "") != serial_dir:
-        raise Stop(
-            "The backup folder name is not a plain serial: %s" % serial_dir,
-            "Rename it to the Dot's serial, as it was inside biscuit-backup.",
-        )
-    zip_path = _pmos_file(
-        ctx, "pmos_stock", "The stock-restore zip", "Reinstall postmarketOS"
-    )
-    name = device_name(zip_path)
-    remote = "/tmp/biscuit-backup/%s" % serial_dir
-    return " && ".join(
-        [
-            "%s push %s /tmp/biscuit-backup/" % (prefix, quote(folder)),
-            "%s shell touch %s/COPIED" % (prefix, quote(remote)),
-            "%s push %s /tmp/%s" % (prefix, quote(zip_path), name),
-            "%s shell twrp install /tmp/%s" % (prefix, name),
-        ]
-    )
+    if not os.path.isfile(dest) or os.path.getmtime(dest) < os.path.getmtime(source):
+        dest = build_pmos_reinstall_zip(source, dest)
+    return dest
 
 
 def _reinstall_sideload_command(ctx: Context) -> str:
-    """Stream the install zip from the computer, as upstream recommends.
+    """Stream the in-place reinstall zip from the computer with adb sideload.
 
-    After stock-restore TWRP has no /sdcard, and /tmp cannot hold both the
-    backup and the install zip, so the zip is sent with adb sideload instead
-    of being pushed. adb sideload exits 0 even when the zip stops with an
-    error, so the next step reads /tmp/biscuit-install.txt.
+    TWRP's /tmp is too small for the 170 MB zip, so it is streamed from the
+    computer instead of pushed. adb sideload exits 0 even when the zip stops
+    with an error, so the next step reads /tmp/biscuit-install.txt.
     """
-    path = _pmos_file(ctx, "pmos", "The postmarketOS zip", "Reinstall postmarketOS")
+    path = _pmos_reinstall_zip(ctx)
     prefix = _adb_prefix(ctx)
     return " && ".join(
         [
@@ -960,61 +947,40 @@ def _postmarketos_reinstall_steps(option: FirmwareOption, ctx: Context) -> List[
         _modes_step(),
         Step(
             id="reinstall-files",
-            title="Check TWRP, the existing backup and the zips",
+            title="Check TWRP and the postmarketOS zip",
             what=(
-                "Find the biscuit-backup folder from the earlier install and "
-                "fetch the stock-restore and postmarketOS zips."
+                "Fetch pmos-amazon-biscuit and build an in-place reinstall zip "
+                "from it."
             ),
             why=(
-                "A Dot already on postmarketOS has the merged partition layout, "
-                "so the install zip refuses to run over it. Upstream's clean "
-                "reinstall restores the stock layout from the original backup, "
-                "then installs postmarketOS again. No new backup is taken."
+                "The upstream zip refuses to run on the merged postmarketOS "
+                "layout and asks for a backup. A Dot that already runs "
+                "postmarketOS keeps its firmware, sounds and ring animations in "
+                "its settings store, so the patched zip reuses them and needs no "
+                "backup and no restore to the stock layout."
             ),
-            do=(
-                "Keep the Dot in TWRP. Rebirth looks for the backup in its "
-                "workspace, Documents, Downloads and Desktop, or uses the path "
-                "given with --pmos-backup-dir."
-            ),
-            expect="TWRP answers adb, both zips match SHA256SUMS, and the backup has its raw files.",
+            do="Keep the Dot in TWRP. Rebirth downloads the zip if needed and checks it.",
+            expect="TWRP answers adb, the zip matches SHA256SUMS, and the reinstall zip is built.",
             risk="None. This step only reads and downloads.",
             source=PMOS_GUIDE,
             gate=gate_twrp,
             prepare=prepare_pmos_reinstall,
         ),
         Step(
-            id="reinstall-stock",
-            title="Restore the stock layout",
-            what="Flash amazon-biscuit-stock-restore.zip from the existing backup. About three minutes.",
-            why=(
-                "This puts back the stock amonet v2 partition table and this "
-                "Dot's own persist, boot and misc partitions, and clears the "
-                "merged postmarketOS area. amonet and TWRP stay installed."
-            ),
-            do="Nothing. Do not unplug the Dot.",
-            expect="The zip prints that the stock layout and this Echo's own partitions are back.",
-            risk="Erases postmarketOS and everything on it. The backup on the computer stays.",
-            source=PMOS_GUIDE,
-            confirm="Erase postmarketOS and restore the stock layout?",
-            command=_reinstall_stock_command,
-            destructive=True,
-        ),
-        Step(
             id="reinstall-install",
             title="Reinstall postmarketOS",
-            what="Stream pmos-amazon-biscuit through adb sideload from the computer.",
+            what="Stream the in-place reinstall zip through adb sideload. About six minutes.",
             why=(
-                "TWRP has no /sdcard after stock-restore, and /tmp cannot hold "
-                "both the backup and the install zip. adb sideload sends the zip "
-                "without storing it on the Dot. The zip rebuilds the merged "
-                "layout, writes postmarketOS, and restores this Echo's firmware "
-                "and sounds from the backup."
+                "The zip keeps the merged partition table, clears userdata, "
+                "writes postmarketOS, rebuilds the boot image with this Dot's "
+                "firmware and rewrites its settings store. No backup folder and "
+                "no stock-restore zip are used. adb sideload sends the zip from "
+                "the computer because TWRP's /tmp is too small to hold it."
             ),
-            do="Nothing. It takes about five minutes. Do not unplug the Dot.",
+            do="Nothing. Do not unplug the Dot.",
             expect="The install log ends with 'postmarketOS is installed.'",
-            risk="Erases everything on the Dot's storage. The backup on the computer stays.",
+            risk="Erases postmarketOS data and settings on the Dot. No backup is taken.",
             source=PMOS_GUIDE,
-            gate=gate_pmos_stock_restored,
             confirm="Reinstall postmarketOS now? This erases the Dot.",
             command=_reinstall_sideload_command,
             destructive=True,

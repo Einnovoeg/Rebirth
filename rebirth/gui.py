@@ -378,8 +378,8 @@ NEXT_STEPS = {
         "Volume Up while applying power reaches TWRP; on amonet v1 it is Mute instead.",
     ],
     ("biscuit", "postmarketos-reinstall"): [
-        "postmarketOS is installed again. The stock layout was restored from the existing backup first.",
-        "Settings and files on the Dot were erased. The backup on the computer was kept.",
+        "postmarketOS is installed again, in place, with no backup step.",
+        "Settings and files on the Dot were erased. Its firmware and sounds were kept from its settings store.",
         "Join the `biscuit-XXXX` network from a phone and finish setup to replace the default account.",
     ],
     ("biscuit", "postmarketos-stock"): [

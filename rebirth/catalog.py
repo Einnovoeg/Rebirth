@@ -672,24 +672,22 @@ BISCUIT = Device(
         ),
         FirmwareOption(
             id="postmarketos-reinstall",
-            name="Reinstall postmarketOS (existing backup)",
-            tagline="Already on postmarketOS and it stopped booting: restore the stock layout, then install postmarketOS again.",
+            name="Reinstall postmarketOS (in place, no backup)",
+            tagline="Already on postmarketOS and it stopped booting: install postmarketOS over it again.",
             detail=(
-                "Upstream's clean reinstall path. It uses the biscuit-backup folder "
-                "from the earlier install, restores the stock partition layout with "
-                "amazon-biscuit-stock-restore.zip, then streams the postmarketOS zip "
-                "with adb sideload. It does not flash Fire OS and does not take a new "
-                "backup. Settings on the Dot are erased; the backup on the computer "
-                "stays."
+                "Installs postmarketOS over an existing install without a backup "
+                "folder and without returning to the stock layout. The Dot's own "
+                "firmware, sounds and ring animations are kept from its settings "
+                "store, and postmarketOS is written fresh over its storage. It "
+                "does not flash Fire OS and does not take a backup. Settings and "
+                "files on the Dot are erased."
             ),
             risk=(
-                "Erases postmarketOS and everything on it. It needs the original "
-                "biscuit-backup folder; without it the stock-restore zip cannot run."
+                "Erases postmarketOS and its settings on the Dot. No backup is "
+                "made or needed."
             ),
             needs=(
                 "a Dot in TWRP on amonet v2 (hold VOLUME UP while plugging in)",
-                "the biscuit-backup folder from the earlier install",
-                "amazon-biscuit-stock-restore.zip",
                 "pmos-amazon-biscuit-*.zip",
                 "SHA256SUMS from the same release",
             ),
