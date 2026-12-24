@@ -492,9 +492,9 @@ def _mode_advice(item: detect.Detected, match: Optional[SavedDevice]) -> List[st
         else:
             lines.append(
                 "A MediaTek bootrom is exposed. Wait for any transfer to finish, "
-                "then unplug and boot normally. If this is an Echo Dot 2/Echo, "
-                "firebreak is the only supported user; a Fire tablet/TV is not "
-                "supported in this mode."
+                "then unplug and boot normally. Run `rebirth detect` and pick the "
+                "matching model; a Fire tablet or Fire TV is not supported in "
+                "this mode."
             )
         return lines
     if kind == "preloader":

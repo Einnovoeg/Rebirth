@@ -102,6 +102,13 @@ macOS.
 
 ### Fixed
 
+- Shared text and commands across the app now cover every supported Amazon
+  device instead of one model: `rebirth detect` shows the next command for
+  any recognised device and lists every codename on an unknown name, the CLI
+  banner and menu, interactive prompts, journal and runner messages, restore
+  point labels, firmware notes and the trademark lines are device-neutral, and
+  the GUI no longer falls back to Echo Show 5 firmware rules when no device is
+  selected. The CLI `--device` help names no single model.
 - The desktop app's Current mode bar and welcome note no longer name the Echo
   Dot 2 when USB detection finds nothing. They look for any supported Amazon
   device and say so when none is found. A BootROM, preloader or fastboot

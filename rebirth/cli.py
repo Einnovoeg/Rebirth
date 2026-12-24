@@ -29,14 +29,19 @@ from .state import JournalError, State, clean_serial, data_dir, serial_token, se
 
 # --------------------------------------------------------------------------- display
 
+def _known_devices() -> str:
+    """Every catalogue codename, for messages that list the valid choices."""
+    return ", ".join(sorted(DEVICES))
+
+
 def print_detections(found: List[detect.Detected]) -> None:
     ui.section("Connected right now")
     if not found:
         ui.warning("No Amazon device is on USB.")
         ui.blank()
         ui.para(
-            "Checklist: a data cable (not charge-only), the Echo powered from its own "
-            "adapter, and - on Windows - a driver bound to the interface. Run "
+            "Checklist: a data cable (not charge-only), the device powered from its "
+            "own adapter, and - on Windows - a driver bound to the interface. Run "
             "`rebirth doctor` if this stays empty."
         )
         return
@@ -56,14 +61,21 @@ def print_detections(found: List[detect.Detected]) -> None:
     ui.blank()
     for item in found:
         if item.kind == "bootrom":
+            # MediaTek bootrom is shared by several Echo routes, so name the
+            # families instead of assuming one model.
             ui.info(
-                "A MediaTek bootrom is exposed. On the Dot 2 this is exactly where "
-                "firebreak wants it; on the Show 5 it means the TP30 route."
+                "A MediaTek bootrom is exposed. Rebirth uses it for the Echo unlock "
+                "routes: firebreak (Echo Dot 2, Echo 2, Echo Dot 3), amonet on the "
+                "Show 8/5 and TP30 on the Show 5. Pick your model and keep the cable "
+                "connected."
             )
-        elif item.kind == "fastboot" and item.device and item.device.codename == "checkers":
-            ui.info("The Show is in fastboot. Run: rebirth unlock checkers")
-        elif item.kind == "adb" and item.device and item.device.codename == "biscuit":
-            ui.info("The Dot answers adb. Run: rebirth unlock biscuit")
+        elif item.device is not None and item.kind in ("adb", "fastboot"):
+            # Any recognised Amazon device gets the same next-step hint.
+            mode = item.mode or detect.mode_label(item.kind, item.state, item)
+            ui.info(
+                "%s is in %s. Run: rebirth unlock %s"
+                % (item.device.name, mode, item.device.codename)
+            )
         elif item.kind == "driver-error":
             ui.warning(
                 "Windows cannot start %s (%s). That is a driver that is not bound, a "
@@ -74,8 +86,8 @@ def print_detections(found: List[detect.Detected]) -> None:
             )
         elif item.device is None:
             ui.warning(
-                "USB ID %s is not mapped to a model. If this is your Echo, its driver "
-                "may be missing." % (item.vid_pid or "unknown")
+                "USB ID %s is not mapped to a model. If this is your Amazon device, "
+                "its driver may be missing." % (item.vid_pid or "unknown")
             )
 
 
@@ -150,8 +162,9 @@ def print_sources() -> None:
     ui.bullet("KindleModding - the Kindle jailbreaks and the wizard - https://kindlemodding.org")
     ui.blank()
     ui.para(
-        "amazon, Echo, Echo Dot and Echo Show are trademarks of Amazon.com, Inc. "
-        "Rebirth is not affiliated with or endorsed by Amazon."
+        "Amazon, Echo, Echo Dot, Echo Show, Kindle, Fire, Fire TV and Alexa are "
+        "trademarks of Amazon.com, Inc. or its affiliates. Rebirth is not "
+        "affiliated with or endorsed by Amazon."
     )
 
 
@@ -319,8 +332,8 @@ def run_target(
             for note in state.notes:
                 ui.warning(note)
             ui.warning(
-                "This rewrites a bootloader. Use a stable USB port and keep the Echo's own "
-                "power connected. Do not unplug anything during a write."
+                "This rewrites a bootloader. Use a stable USB port and keep the device "
+                "on its own power. Do not unplug anything during a write."
             )
             if not getattr(args, "yes", False):
                 if not ui.confirm("I have read the warnings. Continue with %s?" % option.name, default=False):
@@ -713,7 +726,10 @@ def cmd_unlock(args) -> int:
     if getattr(args, "device", None):
         device = resolve(args.device)
         if device is None:
-            ui.warning("No device matches %r. Known: checkers, biscuit." % args.device)
+            ui.warning(
+                "No device matches %r. Known devices: %s."
+                % (args.device, _known_devices())
+            )
             return 2
     else:
         # Auto: use the only supported device on USB, otherwise ask.
@@ -726,10 +742,10 @@ def cmd_unlock(args) -> int:
             device = unique[0]
             ui.ok("Detected %s (%s)." % (device.name, device.codename))
         elif len(unique) > 1:
-            ui.para("More than one supported Echo is connected. Pick one.")
+            ui.para("More than one supported Amazon device is connected. Pick one.")
             device = choose_device(None)
         else:
-            ui.warning("No supported Echo detected. Pick the model by hand.")
+            ui.warning("No supported Amazon device detected. Pick the model by hand.")
             device = choose_device(None)
         if device is None:
             return 1
@@ -804,7 +820,9 @@ def cmd_unlock(args) -> int:
 def cmd_guide(args) -> int:
     device = resolve(args.device)
     if device is None:
-        ui.warning("No device matches %r. Known: checkers, biscuit." % args.device)
+        ui.warning(
+            "No device matches %r. Known devices: %s." % (args.device, _known_devices())
+        )
         return 2
     option = device.option(args.option) if args.option else device.options[0]
     if option is None:
@@ -819,7 +837,9 @@ def cmd_guide(args) -> int:
 def cmd_card(args) -> int:
     device = resolve(args.device)
     if device is None:
-        ui.warning("No device matches %r. Known: checkers, biscuit." % args.device)
+        ui.warning(
+            "No device matches %r. Known devices: %s." % (args.device, _known_devices())
+        )
         return 2
     print_card(device)
     return 0
@@ -828,7 +848,9 @@ def cmd_card(args) -> int:
 def cmd_modes(args) -> int:
     device = resolve(args.device)
     if device is None:
-        ui.warning("No device matches %r. Known: checkers, biscuit." % args.device)
+        ui.warning(
+            "No device matches %r. Known devices: %s." % (args.device, _known_devices())
+        )
         return 2
     ui.section("%s - boot modes" % device.name)
     print_modes(device)
@@ -881,7 +903,9 @@ def _point_modules():
 
 
 def _point_label(codename: str) -> str:
-    return "Fire TV Stick 4K" if codename == "karat" else "Echo Show 5"
+    """Catalogue name for a restore point's device, never one hardcoded model."""
+    device = DEVICES.get(codename)
+    return device.name if device is not None else codename
 
 
 def _all_points(assets: str):
@@ -1101,18 +1125,19 @@ def cmd_doctor(args) -> int:
 def interactive() -> int:
     ui.banner()
     ui.para(
-        "Echo speakers and displays unlock over micro-USB through amonet or "
-        "firebreak. Kindles use software jailbreaks routed by firmware, with no "
-        "bootloader work and no soldering."
+        "Echo speakers and displays unlock over micro-USB through amonet, "
+        "firebreak or fastbrick. Kindles use software jailbreaks routed by "
+        "firmware, with no bootloader work and no soldering. Fire tablets and "
+        "Fire TV use the ADB and unlock routes in the device list."
     )
-    ui.warning("Keep the Echo offline until it is unlocked. An OTA can close the hole.")
+    ui.warning("Keep the device offline until it is unlocked. An OTA can close the hole.")
 
     while True:
         ui.blank()
         ui.rule("=")
         ui.title("What now?")
         items = [
-            "Set up an Echo (detect, pick, run)",
+            "Set up a device (detect, pick, run)",
             "Set up several devices in one run (queue)",
             "Show what is plugged in",
             "Device cards and firmware options",
@@ -1243,7 +1268,9 @@ def build_parser() -> argparse.ArgumentParser:
     modes_cmd.add_argument("device")
 
     unlock = sub.add_parser("unlock", help="run the unlock for a device")
-    unlock.add_argument("device", nargs="?", default=None, help="checkers or biscuit")
+    unlock.add_argument(
+        "device", nargs="?", default=None, help="device codename; see `rebirth list`"
+    )
     unlock.add_argument("--option", default=None, help="firmware option id")
     unlock.add_argument(
         "--serial",

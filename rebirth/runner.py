@@ -212,8 +212,8 @@ def _execute(
         except KeyboardInterrupt:
             raise Stop(
                 "Stopped by you.",
-                "Nothing after this point ran. Re-run to resume; if the Echo was mid-write, "
-                "reconnect it and run again.",
+                "Nothing after this point ran. Re-run to resume; if the device was "
+                "mid-write, reconnect it and run again.",
             )
 
 
@@ -296,11 +296,11 @@ class Runner:
         ui.section("%s  -  %s" % (ctx.device.name, ctx.option.name))
         ui.kv("Device", "%s  (%s)" % (ctx.device.name, ctx.device.codename))
         if ctx.journal.identified:
-            ui.kv("Journal", "serial %s (this Echo only)" % ctx.journal.serial)
+            ui.kv("Journal", "serial %s (this device only)" % ctx.journal.serial)
         elif not ctx.dry_run:
             ui.warning(
                 "No device serial is readable, so progress is kept for this run "
-                "only. Another identical Echo cannot inherit it; reconnect this "
+                "only. Another identical device cannot inherit it; reconnect this "
                 "one and the steps will be confirmed again."
             )
         ui.kv("Target", ctx.option.name)

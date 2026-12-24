@@ -34,8 +34,9 @@ steps.
   +--------------------------------------------------------------+
 ```
 
-Rebirth detects which Echo is connected, checks the firmware that decides whether
-the unlock is still possible, lets you choose what to install, and then walks the
+Rebirth detects which supported Amazon device is connected, checks the firmware
+that decides whether the unlock is still possible, lets you choose what to
+install, and then walks the
 whole chain one step at a time: what it is doing, why, what to do with your hands,
 the exact command, what success looks like, and what the risk is. If a run stops,
 `rebirth recover` reads USB, adb, fastboot and the last saved journal step and
@@ -218,7 +219,7 @@ same. Everything below is a Python build tool or an external program.
 | Python | 3.8+ with tkinter | Runs Rebirth and the desktop app | python.org (the Windows installer includes tkinter) |
 | adb, fastboot | current Android platform-tools | Every device path talks over USB or Wi-Fi adb | `winget install Google.PlatformTools`, `brew install --cask android-platform-tools`, or `rebirth doctor drivers --install` |
 | Windows USB driver | Amazon/Google adb driver | Windows needs a driver bound to adb and fastboot interfaces | `rebirth doctor drivers --install` (asks for Administrator) |
-| uv | current | Only the Echo Dot (2nd gen) path, which runs `firebreak` | `winget install astral-sh.uv`; Rebirth offers this when it is missing |
+| uv | current | Echo routes that run `firebreak` (Echo Dot 2, Echo 2, Echo Dot 3 and legacy Echo models) | `winget install astral-sh.uv`; Rebirth offers this when it is missing |
 | WSL 2 + Ubuntu | current | Runs the Linux BootROM scripts from Windows for the Fire 7, older Fire TV Sticks and legacy tablets | `wsl --install -d Ubuntu` in an Administrator terminal; restart if Windows asks |
 | usbipd-win | 4 or newer | Shares the USB device with WSL during the BootROM stage | `winget install usbipd-win` (Rebirth binds the device once as Administrator) |
 | PyInstaller | 6.22.3, pinned | Builds the Windows `.exe` files and the macOS app | `build-exe.cmd` or `build-macos.sh` creates `.venv` and installs the pinned version |
@@ -650,7 +651,7 @@ The first screen is a searchable list of supported devices:
 
 * **Search box**: type a device name, model number (for example `KFONWI`), codename, year, SoC or feature. Each row shows a badge: METHOD AVAILABLE, GUIDED (LINUX/MANUAL), LEGACY / LIMITED or NO PUBLIC METHOD. The panel above the list shows the selected model's image, display/RAM specs, method, available options, firmware notes and a source link. Nothing needs to be plugged in to search.
 * **Keyboard and hover hints**: Tab moves from the search box to Clear, then through the device rows and footer buttons. Up and Down move through the visible rows and update the detail panel, Home and End jump to the first or last match, and Enter or Space selects the focused row. Up from the first row returns to the search box. Every row has a hover hint, and the focused row gets a thicker orange outline in every theme. The Queue **Add a device** dialog also starts with focus on the device list: use Up and Down to pick a model, Tab to the target list, and Enter to add it.
-* **Autodetect panel**: while the app is open it rescans USB every few seconds. When a device is found it appears at the top with its image, name, model/year/codename, serial/build, specs, **boot mode** (Fire OS normal, Recovery/TWRP, ADB unauthorized/offline, Fastboot, MediaTek BootROM, preloader or MTP storage) and the options available for it. Each option has a **Use** button that jumps straight to the ready check, so no scrolling through the device list is needed. Unknown USB devices and MTP Kindles also show their mode and what to do next, and an unnamed BootROM, preloader or fastboot device offers a **Choose Echo Dot 2** button.
+* **Autodetect panel**: while the app is open it rescans USB every few seconds. When a device is found it appears at the top with its image, name, model/year/codename, serial/build, specs, **boot mode** (Fire OS normal, Recovery/TWRP, ADB unauthorized/offline, Fastboot, MediaTek BootROM, preloader or MTP storage) and the options available for it. Each option has a **Use** button that jumps straight to the ready check, so no scrolling through the device list is needed. Unknown USB devices and MTP Kindles also show their mode and what to do next, and an unnamed BootROM, preloader or fastboot device points to the full device list so you can pick any model.
 * **Boot-mode shortcut**: if a Fire tablet or Stick is already in fastboot after its unlock, the step runner marks the adb-only steps done and continues at TWRP instead of replaying them. The detected mode is also printed in `rebirth detect`.
 * **CLI**: `rebirth search kfonwi` prints the wiki cards for matching devices.
 
@@ -758,7 +759,7 @@ their `[Fire OS]` label.
 | Command | What it does |
 |---|---|
 | `rebirth` | Interactive menu: detect, choose, run |
-| `rebirth detect` | Show every Echo-shaped USB device and its mode |
+| `rebirth detect` | Show every supported Amazon USB device, its mode and the next command |
 | `rebirth recover` | Read USB/adb/fastboot and the last journal step, then print recovery steps without changing anything |
 | `rebirth list` | Supported devices and methods |
 | `rebirth card <device>` | Full device dossier and firmware options |
@@ -1134,7 +1135,8 @@ publishes its own terms and Rebirth does not restate them.
 If you use this, support the people who did the reverse engineering:
 <https://github.com/sponsors/R0rt1z2> and <https://ko-fi.com/r0rt1z2>.
 
-Amazon, Echo, Echo Dot and Echo Show are trademarks of Amazon.com, Inc.
+Amazon, Echo, Echo Dot, Echo Show, Kindle, Fire, Fire TV and Alexa are
+trademarks of Amazon.com, Inc. or its affiliates.
 Rebirth is not affiliated with, endorsed by, or supported by Amazon.
 
 ## License

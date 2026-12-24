@@ -38,7 +38,7 @@ from . import (
 )
 from . import wiki
 from . import settings as settings_store
-from .catalog import CHECKERS, Device, FirmwareOption, all_devices, firmware_verdict, resolve
+from .catalog import Device, FirmwareOption, all_devices, firmware_verdict, resolve
 from .methods import checkers as checkers_method
 from .queue import DeviceQueue, FAILED, PASSED, PENDING, RUNNING, SKIPPED
 from .runner import Stop
@@ -1387,8 +1387,7 @@ class RebirthApp:
         ]
         if not items:
             # The scan looks for every supported Amazon device, so the empty
-            # state must not name one model. Naming the Echo Dot 2 here was
-            # confusing when another Amazon device, or no device, was attached.
+            # state must stay generic and never name one model.
             if getattr(self, "scanning", False):
                 text = "Scanning USB..."
             else:
@@ -4411,7 +4410,13 @@ class RebirthApp:
                 "No build entered. If you know it, type it above; the steps will also ask "
                 "before anything is written.",
             )
-        return firmware_verdict(self.device or CHECKERS, int(digits))
+        if self.device is None:
+            # Never borrow another model's firmware rules when no device is set.
+            return (
+                "unknown",
+                "Choose a device to check its firmware against that model's notes.",
+            )
+        return firmware_verdict(self.device, int(digits))
 
     def _build_changed(self, *_args) -> None:
         if hasattr(self, "build_var"):
@@ -6816,7 +6821,8 @@ class RebirthApp:
         text.insert(
             "end",
             "\nRebirth is not affiliated with or endorsed by Amazon. Amazon, Echo, Echo "
-            "Dot and Echo Show are trademarks of Amazon.com, Inc.\n",
+            "Dot, Echo Show, Kindle, Fire, Fire TV and Alexa are trademarks of "
+            "Amazon.com, Inc. or its affiliates.\n",
             ("plain",),
         )
         # Copy with the keyboard too, so a selection that spans an address
@@ -7130,7 +7136,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         prog="rebirth-gui",
         description="Rebirth desktop app: a guided Amazon device unlock tool.",
     )
-    parser.add_argument("--device", default=None, help="checkers or biscuit")
+    parser.add_argument(
+        "--device", default=None, help="device codename; see `rebirth list`"
+    )
     parser.add_argument("--option", default=None, help="firmware option id")
     parser.add_argument("--assets", default=None, help="override the asset folder")
     args = parser.parse_args(argv)

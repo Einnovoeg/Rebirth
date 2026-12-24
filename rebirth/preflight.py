@@ -174,7 +174,7 @@ def check_uv() -> ToolCheck:
             "brew install uv",
             "curl -LsSf https://astral.sh/uv/install.sh | sh",
         ),
-        note="Runs firebreak for the Echo Dot 2 without a manual install.",
+        note="Runs firebreak for the Echo routes without a manual install.",
     )
 
 

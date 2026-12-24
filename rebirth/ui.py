@@ -186,7 +186,7 @@ def banner() -> None:
         + paint("|", "cyan"),
         "  "
         + paint("|", "cyan")
-        + " Echo Show 5  |  Echo Dot 2  |  Echo 2  |  Echo Dot 3  |  Kindle  |  Fire".ljust(inner)
+        + " Echo  |  Echo Dot  |  Echo Show  |  Kindle  |  Fire tablet  |  Fire TV".ljust(inner)
         + paint("|", "cyan"),
         "  " + paint("+" + "-" * inner + "+", "cyan"),
         "",

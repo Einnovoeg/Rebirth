@@ -250,7 +250,8 @@ and Play Protect status are checked by the plan, not assumed.
 
 ## Trademarks
 
-Amazon, Echo, Echo Dot, Echo Show, Alexa and Fire OS are trademarks of
-Amazon.com, Inc. Rebirth is not affiliated with, endorsed by, or supported by
+Amazon, Echo, Echo Dot, Echo Show, Kindle, Fire, Fire TV, Alexa and Fire OS are
+trademarks of Amazon.com, Inc. or its affiliates. Rebirth is not affiliated
+with, endorsed by, or supported by
 Amazon. Firmware and device software remain Amazon's; nothing of it is included
 here.

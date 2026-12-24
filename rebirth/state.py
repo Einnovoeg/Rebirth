@@ -226,7 +226,7 @@ class State:
 
         if version == 1:
             # The old journal keyed progress by codename alone. That cannot say
-            # which Echo completed a step, so it is evidence for a human, never
+            # which device completed a step, so it is evidence for a human, never
             # active resume state.
             for key, record in raw_devices.items():
                 legacy.setdefault(key, record)
@@ -234,7 +234,7 @@ class State:
             self.notes.append(
                 "Progress from an older Rebirth version was not tied to a device "
                 "serial. It was set aside under \"legacy\" and is not used to skip "
-                "any step; run the plan again for this Echo."
+                "any step; run the plan again for this device."
             )
 
         devices: Dict[str, Dict] = {}
@@ -365,7 +365,7 @@ class State:
                 "Could not save the resume journal at %s: %s" % (self.path, error),
                 "The step may have finished, but Rebirth cannot remember it. "
                 "Free disk space or fix permissions, then run this step again. "
-                "Do not unplug the Echo while it is writing.",
+                "Do not unplug the device while it is writing.",
             )
         try:
             self._fsync_directory(directory)

@@ -3830,8 +3830,8 @@ def firmware_verdict(device: Device, build: Optional[int]) -> Tuple[str, str]:
         )
     return (
         "ok",
-        "Build %d is fine: firebreak reads the Dot's bootloader and picks the "
-        "route by itself." % build,
+        "Build %d is fine: the plan reads the bootloader and picks the route by "
+        "itself." % build,
     )
 
 
