@@ -724,10 +724,12 @@ build:
   buttons, with a settings page at `http://<name>.local:8080`. It needs an Echo
   unlocked with **amonet v2** and running Fire OS 6; the plan's first step runs
   firebreak's default `unlock` (amonet v2, TWRP, root adb) when the Dot is not
-  unlocked yet. A Dot with no Fire OS setup (never provisioned) has nothing to
-  copy for Fire OS 6, so Rebirth runs `unlock fireos6 --factory-reset` instead:
-  it erases the empty Dot and installs Fire OS 6 8888 with TWRP 3.7.0. Then
-  the plan shows how to enter TWRP: unplug, hold **VOLUME UP**, plug
+  unlocked yet. A Dot already in TWRP on amonet v2 skips the unlock step and
+  installs straight from recovery. A Dot with no Fire OS setup (never
+  provisioned) has nothing to copy for Fire OS 6, so Rebirth runs
+  `unlock fireos6 --factory-reset` instead: it erases the empty Dot and
+  installs Fire OS 6 8888 with TWRP 3.7.0. Then the plan shows how to enter
+  TWRP: unplug, hold **VOLUME UP**, plug
   the micro-USB cable back in. Rebirth downloads
   the backup and install zips from the port's release, checks them against its
   `SHA256SUMS`, makes the backup, marks it copied, installs and verifies the
@@ -1004,7 +1006,7 @@ a plan with a device you care about.
   builds the Windows and macOS artifacts on pushes and pull requests. The
   macOS job checks both CPU architectures and runs `RebirthCLI --version`. The
   test suite stays local and is not uploaded to GitHub. On 24 December 2026
-  the full local suite passed all 505 tests on Windows after the USB-only
+  the full local suite passed all 510 tests on Windows after the USB-only
   device filtering and picker updates. The desktop GUI and the device steps
   still need testing by hand.
 

@@ -397,15 +397,59 @@ def _is_fireos6(name: str) -> bool:
     return text.startswith("6")
 
 
+AMONET_V2_LK = "63cb91b-20221007_072309"
+AMONET_V1_1_LK = "f379dba-20170906_000423"
+
+
+def _twrp_chain(ctx: Context, adb: Optional[str] = None) -> Optional[str]:
+    """Read-only: which amonet chain the TWRP that answers adb runs.
+
+    Returns "v2" for amonet v2's TWRP, "v1" for amonet v1.1.0's TWRP, and
+    "" when TWRP is still starting or reports unknown properties. amonet v1
+    also has TWRP (reached with MUTE), so recovery alone proves nothing. These
+    are the properties firebreak's own recovery probe reads: the LK build
+    string tells the chain, and a digit-leading ro.twrp.version keeps a
+    half-started TWRP from being read as v2.
+    """
+    adb = adb or detect.find_tool("adb")
+    if not adb:
+        return None
+    if not _adb_recovery(adb, ctx.serial):
+        return None
+    select = _select(ctx)
+
+    def prop(name: str) -> str:
+        code, out, _err = detect.run(
+            [adb] + select + ["shell", "getprop", name], timeout=10
+        )
+        if code != 0:
+            return ""
+        return (out or "").strip()
+
+    version = prop("ro.twrp.version")
+    lk = prop("ro.boot.lk_build_desc")
+    if lk == AMONET_V1_1_LK or "bboe2" in version:
+        return "v1"
+    if lk == AMONET_V2_LK and version[:1].isdigit():
+        return "v2"
+    return ""
+
+
+def twrp_amonet_v2(ctx: Context) -> bool:
+    """True when TWRP answering adb is proven to be amonet v2's TWRP."""
+    return _twrp_chain(ctx) == "v2"
+
+
 def _probe_pmos_base(ctx: Context) -> Optional[str]:
-    """Read-only: is the Dot already on amonet v2 with Fire OS 6?
+    """Read-only: is the Dot already on amonet v2 with Fire OS 6 or TWRP?
 
     Upstream's prerequisite is amonet-biscuit v2, Fire OS 6 and TWRP. Root adb
     on Fire OS 6 proves it, because Fire OS 6 has no root without amonet v2.
-    TWRP answering adb is not proof: amonet v1 (`unlock fireos5`) has TWRP as
-    well, reached with MUTE, and postmarketOS does not support it. So a Dot in
-    recovery, a locked Dot on Fire OS 5, or anything else returns None and the
-    unlock step runs (or its gate asks for Fire OS first).
+    A Dot already in TWRP is just as ready: postmarketOS installs from TWRP.
+    TWRP alone is not proof, so the LK build string and TWRP version must
+    match amonet v2; amonet v1 (`unlock fireos5`) has TWRP too and is not
+    supported. A locked Dot, Fire OS 5 or an unknown chain returns None and
+    the unlock step runs (or its gate explains what is wrong).
     """
     adb = detect.find_tool("adb")
     if not adb:
@@ -415,31 +459,49 @@ def _probe_pmos_base(ctx: Context) -> Optional[str]:
         [adb] + select + ["shell", "getprop", "ro.build.version.name"], timeout=10
     )
     fireos = (out or "").strip()
-    if not fireos:
-        return None
-    _code, out, _ = detect.run([adb] + select + ["shell", "id", "-u"], timeout=10)
-    if (out or "").strip() == "0" and _is_fireos6(fireos):
-        return "root adb is already answering on %s" % fireos
+    if fireos:
+        _code, out, _ = detect.run([adb] + select + ["shell", "id", "-u"], timeout=10)
+        if (out or "").strip() == "0" and _is_fireos6(fireos):
+            return "root adb is already answering on %s" % fireos
+    if _twrp_chain(ctx, adb) == "v2":
+        return "TWRP on amonet v2 is already answering adb"
     return None
 
 
 def gate_pmos_unlock(ctx: Context) -> Optional[str]:
-    """Refuse to start firebreak while the Dot sits in TWRP.
+    """Allow TWRP on amonet v2; refuse firebreak from TWRP on v1 or unknown.
 
-    firebreak's unlock starts from Fire OS. A Dot in TWRP is either already on
-    amonet v2 or on the unsupported amonet v1, and adb cannot tell which from
-    recovery alone. Boot Fire OS first; then `_probe_pmos_base` sees root adb
-    on Fire OS 6 and skips the unlock when it is already in place.
+    firebreak's unlock starts from Fire OS, but postmarketOS installs from
+    TWRP. When TWRP proves amonet v2, the unlock is already done and this
+    step is skipped; there is no reason to reboot to Fire OS first. On
+    amonet v1.1.0's TWRP (or while TWRP has not reported its properties)
+    firebreak must not start, so explain the way forward.
     """
     if ctx.dry_run:
         return None
     adb = detect.find_tool("adb")
     if adb and _adb_recovery(adb, ctx.serial):
+        chain = _twrp_chain(ctx, adb)
+        if chain == "v2":
+            return None
+        if chain == "v1":
+            return (
+                "The Dot is in TWRP on amonet v1.1.0, which postmarketOS does "
+                "not support. Reboot it to Fire OS (TWRP: Reboot > System, or "
+                "`adb reboot`), then run the default firebreak unlock to install "
+                "amonet v2 (`rebirth unlock biscuit --option fireos6`). Hold "
+                "VOLUME UP while plugging the micro-USB cable back in to reach "
+                "the new TWRP."
+            )
         return (
-            "The Dot is in TWRP now. The unlock starts from Fire OS, so reboot "
-            "it (TWRP: Reboot > System, or `adb reboot`) and run this step again.\n"
-            "If it is already unlocked on amonet v2 with Fire OS 6, this step "
-            "skips itself once Fire OS is booted."
+            "The Dot is in TWRP now, but it has not reported the amonet v2 "
+            "properties yet, or it is on an unknown chain. Wait a few seconds "
+            "for TWRP to finish starting and run this step again. If it still "
+            "stops, reboot to Fire OS (TWRP: Reboot > System, or `adb reboot`): "
+            "the unlock starts from Fire OS, and this step skips itself on "
+            "amonet v2 with Fire OS 6. A Dot on amonet v1.1.0 (`unlock "
+            "fireos5`) needs the default unlock first; postmarketOS needs "
+            "amonet v2."
         )
     return None
 
@@ -1006,7 +1068,8 @@ def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
                 "postmarketOS installs from TWRP, and a locked Dot has no TWRP. "
                 "Unlock it first with firebreak, which installs amonet v2, its "
                 "TWRP and Fire OS 6. A Dot with no setup is erased instead of "
-                "keeping a setup it does not have."
+                "keeping a setup it does not have. A Dot already in TWRP on "
+                "amonet v2 skips this step and installs straight from recovery."
             ),
             why=(
                 "Upstream requires an Echo unlocked with amonet-biscuit v2 and "

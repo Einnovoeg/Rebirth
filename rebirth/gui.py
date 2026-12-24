@@ -5487,6 +5487,40 @@ class RebirthApp:
         if self.device is None:
             return ""
         codename = self.device.codename
+        if codename == "biscuit":
+            # postmarketOS installs from TWRP. A Dot already in amonet v2's
+            # TWRP has passed the unlock step, so do not send it back to Fire
+            # OS first. The same properties firebreak reads prove amonet v2;
+            # amonet v1's TWRP is refused by the unlock gate instead.
+            if (
+                session.option.id != "postmarketos"
+                or not session.ctx.journal.identified
+            ):
+                return ""
+            from .methods import biscuit
+
+            try:
+                ready = biscuit.twrp_amonet_v2(session.ctx)
+            except Exception:  # noqa: BLE001 - keep the run usable if adb stalls
+                ready = False
+            if not ready:
+                return ""
+            ids = [step.id for step in session.steps]
+            if "pmos-unlock" not in ids:
+                return ""
+            target = (
+                ids.index("pmos-prereq")
+                if "pmos-prereq" in ids
+                else ids.index("pmos-unlock") + 1
+            )
+            for step in session.steps[:target]:
+                if not session.is_done(step):
+                    session.mark_done(step)
+            return (
+                "Device is in TWRP on amonet v2, so the unlock already "
+                "happened. Rebirth marked the earlier steps complete and "
+                "continues at the TWRP check."
+            )
         from .methods import fire_unlock
 
         fire_unlock_device = codename in fire_unlock.PROFILES

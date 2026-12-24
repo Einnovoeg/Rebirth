@@ -762,9 +762,14 @@ the Dot in TWRP with **VOLUME UP** while plugging the micro-USB cable back in
 MUTE is the TWRP button instead, but that chain is not supported by the port;
 run the default unlock to move to amonet v2.
 
-The unlock step skips itself when the Dot boots Fire OS 6 with root adb. If
-the Dot is in TWRP, reboot it to Fire OS before running that step: TWRP alone
-cannot show whether the chain is amonet v2 or the unsupported v1.
+The unlock step skips itself when the Dot boots Fire OS 6 with root adb, and
+also when the Dot is already in TWRP on amonet v2: postmarketOS installs from
+TWRP, so there is no need to reboot to Fire OS. Rebirth checks
+`ro.boot.lk_build_desc` and `ro.twrp.version` (the same properties firebreak's
+probe reads) to tell amonet v2 from the unsupported amonet v1. If the Dot is
+in TWRP on amonet v1.1.0, the step refuses and tells you to reboot to Fire OS
+and run the default unlock; an unknown reading asks you to wait a few seconds
+for TWRP to finish starting.
 
 ### The firebreak window closes right after `yes`
 

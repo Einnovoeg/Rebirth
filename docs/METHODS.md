@@ -205,6 +205,10 @@ The route, as the `postmarketos` target implements it:
    OS 6, so the step runs `unlock fireos6 --factory-reset` instead: Fire OS 6
    8888 with TWRP 3.7.0, erased. Then TWRP is reached with **VOLUME UP** while
    plugging in (MUTE only on amonet v1, which the port does not support).
+   If the Dot is already in TWRP on amonet v2, step 0 skips itself and the
+   install continues from recovery without rebooting to Fire OS first.
+   Rebirth checks `ro.boot.lk_build_desc` and `ro.twrp.version` as firebreak
+   does, so amonet v1's TWRP is refused, not mistaken for v2.
 1. Fire OS 6 must be on **both slots**. The installer reads the firmware it keeps
    for a restore from there. Rebirth downloads the newest biscuit Fire OS 6
    update from FTVDB, checks its MD5, and flashes it once per slot.

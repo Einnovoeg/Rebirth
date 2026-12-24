@@ -319,7 +319,11 @@ is in right now.
 A community port (`liamtw22/pmaports-biscuit`) with a mainline-based 7.0-rc6
 kernel. It needs **amonet v2** (firebreak's default `unlock`), TWRP, **Fire OS 6
 on both slots**, and the backup zip from the same release. A locked Dot has no
-TWRP and no adb; the postmarketOS plan starts by unlocking it. A Dot with no
+TWRP and no adb; the postmarketOS plan starts by unlocking it. A Dot that is
+already in TWRP on amonet v2 skips the unlock step and continues the install
+from recovery, without a reboot to Fire OS: Rebirth proves the chain from
+`ro.boot.lk_build_desc` and `ro.twrp.version`, the properties firebreak reads,
+so amonet v1's TWRP is refused instead of mistaken for v2. A Dot with no
 Fire OS setup (never provisioned) has nothing to copy for Fire OS 6, so the
 plan runs `unlock fireos6 --factory-reset` for it: Fire OS 6 8888 with TWRP
 3.7.0, erased. After that,
