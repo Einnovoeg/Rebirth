@@ -109,10 +109,10 @@ macOS.
   starts the install from the TWRP check. TWRP on amonet v1.1.0 or an unknown
   chain is refused with the reason and the next step, and the desktop app
   jumps straight to the TWRP check when the Dot is in amonet v2 recovery.
-- The full local test suite passed all 510 tests on Windows on 24 December
-  2026 after the postmarketOS TWRP entry tests and the USB-only device
-  filtering and picker updates. The suite stays
-  local and is not uploaded.
+- The full local test suite passed all 505 tests on Windows on 24 December
+  2026 after the USB-only device filtering and picker updates. The suite stays
+  local and is not uploaded. After the postmarketOS TWRP entry tests were
+  added, the full local suite passed all 510 tests.
 - Both desktop visual defects from the 22 December check were fixed and
   rechecked in the installed packaged macOS app (v1.0.0) on macOS 27 in dark
   and light themes: after a device is selected, the Connected device drop-down
