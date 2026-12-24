@@ -224,7 +224,13 @@ The route, as the `postmarketos` target implements it:
 
 Known issues are upstream's, not Rebirth's: Bluetooth audio starves 2.4 GHz Wi-Fi,
 the clock resets to 2010 after a power loss without NTP, and music playback can
-stutter while the CPU is busy.
+stutter while the CPU is busy. After the setup page's **Connect** button joins
+Wi-Fi, the `biscuit-XXXX` hotspot and its page at `192.168.4.1` close, so that
+page stops loading or keeps retrying. Use the settings page on the normal
+network instead: `http://<name>.local:8080` (or the Dot's IP address with
+`:8080`), over plain HTTP. Port 80 is not used and a browser that forces HTTPS
+cannot open it. The optional voice assistant (port 6053) and Bluetooth proxy
+(port 6054) stay closed until they are installed or switched on in settings.
 
 ### EchoMuse / emOS
 

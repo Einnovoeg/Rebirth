@@ -1018,7 +1018,10 @@ def _postmarketos_reinstall_steps(option: FirmwareOption, ctx: Context) -> List[
             ),
             do=(
                 "Join `biscuit-XXXX` from a phone; the page opens by itself, or "
-                "browse to http://192.168.4.1/. Password must be WPA2."
+                "browse to http://192.168.4.1/. Password must be WPA2. After "
+                "Connect, the hotspot closes and the setup page stops loading; "
+                "on your Wi-Fi open http://<name>.local:8080 (or the Dot's IP "
+                "with `:8080`) over plain HTTP."
             ),
             expect="PROVISIONING COMPLETE, and the ring fills and turns white.",
             risk="None.",
@@ -1465,12 +1468,19 @@ def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
             do=(
                 "Join `biscuit-XXXX` from a phone; the page opens by itself, or browse "
                 "to http://192.168.4.1/. Password must be WPA2: WPA3-only networks fail. "
-                "Afterwards the settings page is http://<name>.local:8080."
+                "After Connect, the Dot joins your Wi-Fi and the setup hotspot closes, "
+                "so the setup page stops loading. On your normal Wi-Fi open "
+                "http://<name>.local:8080 (port 8080, plain HTTP). If `.local` does not "
+                "resolve, use the Dot's IP address with `:8080`."
             ),
             expect="PROVISIONING COMPLETE, and the ring fills and turns white.",
             risk="None.",
             source=PMOS_GUIDE,
-            note="The settings page is plain HTTP and the setup hotspot is open, so finish setup where the network is yours.",
+            note=(
+                "The settings page is plain HTTP and the setup hotspot is open, so "
+                "finish setup where the network is yours. Port 80 is not used; a "
+                "browser that forces HTTPS cannot open the settings page."
+            ),
         ),
     ]
 

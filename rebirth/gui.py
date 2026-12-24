@@ -1386,15 +1386,16 @@ class RebirthApp:
             item for item in (getattr(self, "detected_items", []) or []) if isinstance(item, dict)
         ]
         if not items:
+            # The scan looks for every supported Amazon device, so the empty
+            # state must not name one model. Naming the Echo Dot 2 here was
+            # confusing when another Amazon device, or no device, was attached.
             if getattr(self, "scanning", False):
                 text = "Scanning USB..."
-            elif active is not None and active.codename == "biscuit":
-                text = (
-                    "No Echo Dot 2 detected. Use the back micro-USB port and a data "
-                    "cable; hold MUTE while plugging in for BootROM."
-                )
             else:
-                text = "No supported device detected. Plug the device in and turn it on."
+                text = (
+                    "No supported Amazon device detected. Plug the device in "
+                    "and turn it on."
+                )
             return text, text
         rows = []
         for item in items:
@@ -2708,25 +2709,19 @@ class RebirthApp:
                 ).pack(anchor="w", pady=(8, 0))
             elif view["hint"]:
                 hint = view["hint"]
-                mode_unknown = view.get("kind") in ("bootrom", "preloader", "fastboot")
-                if mode_unknown:
+                if view.get("kind") in ("bootrom", "preloader", "fastboot"):
+                    # BootROM, preloader and fastboot do not report the model.
+                    # Every Amazon device is a candidate, so point at the full
+                    # device list instead of offering one model's targets.
                     hint = (
-                        "This mode does not report the device model. If this is an "
-                        "Echo Dot (2nd gen), choose it to continue. BootROM is "
+                        "This USB mode does not report the device model. Pick your "
+                        "Amazon device from the list below to continue. BootROM is "
                         "0e8d:0003; fastboot is 0bb4:0c01 or 18d1:d001."
                     )
                 tk.Label(
                     text, text=hint, bg=PANEL, fg=MUTED, font=self.f_small,
                     justify="left", wraplength=560,
                 ).pack(anchor="w", pady=(4, 0))
-                if mode_unknown:
-                    self._small_button(
-                        text,
-                        "Choose Echo Dot 2",
-                        lambda: self._select_device_and_continue("biscuit"),
-                        "ghost",
-                        tip="Open the Echo Dot (2nd gen) targets for this USB device.",
-                    ).pack(anchor="w", pady=(8, 0))
 
     def _select_device_and_continue(self, codename: str) -> None:
         self._select_device(codename)
@@ -2834,21 +2829,16 @@ class RebirthApp:
                         fg=WARN,
                     )
                 else:
-                    device = self._mode_device()
-                    if device is not None and device.codename == "biscuit":
-                        text = (
-                            "No Echo Dot 2 USB mode found. Stock firmware shows no USB "
-                            "device. Use the back micro-USB port with a data cable and "
-                            "connect the power adapter. To reflash, unplug it, hold MUTE, "
-                            "then plug the micro-USB cable back in to enter BootROM mode."
-                        )
-                    else:
-                        text = (
+                    # Keep this note generic: Rebirth detects every supported
+                    # Amazon device, not only the last model that was selected.
+                    self._detection_note.configure(
+                        text=(
                             "Use a data cable and keep the device connected. A device "
                             "in fastboot, recovery, BootROM or MTP is identified by its "
                             "USB mode. A Kindle is picked by hand after it mounts as a drive."
-                        )
-                    self._detection_note.configure(text=text, fg=MUTED)
+                        ),
+                        fg=MUTED,
+                    )
             except tk.TclError:
                 pass
         self._render_mode_bar()

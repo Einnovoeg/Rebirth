@@ -102,6 +102,15 @@ macOS.
 
 ### Fixed
 
+- The desktop app's Current mode bar and welcome note no longer name the Echo
+  Dot 2 when USB detection finds nothing. They look for any supported Amazon
+  device and say so when none is found. A BootROM, preloader or fastboot
+  device without a model now points to the full device list instead of an
+  Echo Dot 2-only button.
+- The postmarketOS setup steps explain that the `biscuit-XXXX` hotspot and its
+  setup page close once the Dot joins Wi-Fi. The settings page is
+  `http://<name>.local:8080` (or the Dot's IP with `:8080`) on the normal
+  network, over plain HTTP; port 80 is not used.
 - Echo Dot 2 has a **Reinstall postmarketOS** target for a Dot that already
   has postmarketOS but does not boot. It reinstalls in place with no backup
   folder and no stock-layout restore: it keeps the Dot's firmware and sounds
