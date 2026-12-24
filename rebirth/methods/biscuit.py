@@ -196,32 +196,6 @@ def _adb_args(ctx: Context, *args: str) -> List[str]:
     return [detect.find_tool("adb") or "adb"] + _select(ctx) + list(args)
 
 
-def _dot_has_setup(ctx: Optional[Context] = None) -> bool:
-    """True when the Dot has a Fire OS setup that firebreak should keep.
-
-    Fire OS 5.5.5.4 copies the Dot's Wi-Fi and Alexa setup for Fire OS 6 when
-    it starts. A Dot that was never set up (device_provisioned=0 and
-    user_setup_complete=0) has nothing to copy, and firebreak's default unlock
-    stops with "that copy is missing or incomplete". --factory-reset skips
-    that copy and installs Fire OS 6 with TWRP, which postmarketOS needs
-    anyway. If adb cannot answer, True keeps the safer default and lets
-    firebreak report the real problem.
-    """
-    adb = detect.find_tool("adb")
-    if not adb:
-        return True
-    values = []
-    for key in ("device_provisioned", "user_setup_complete"):
-        code, out, _ = detect.run(
-            [adb] + _select(ctx) + ["shell", "settings", "get", "global", key],
-            timeout=10,
-        )
-        if code != 0:
-            return True
-        values.append((out or "").strip())
-    return "1" in values
-
-
 def run_firebreak_command(ctx: Context) -> Optional[List[str]]:
     if not _firebreak_present():
         raise Stop(
@@ -230,9 +204,12 @@ def run_firebreak_command(ctx: Context) -> Optional[List[str]]:
             "(py -3 -m pip install --user firebreak), then run again.",
         )
     target = target_for(ctx.option)
-    if ctx.option.id == "postmarketos" and not _dot_has_setup(ctx):
-        # No setup to migrate: the default unlock would stop at the Fire OS 5
-        # migration copy. Erase the empty Dot and install Fire OS 6 + TWRP.
+    if ctx.option.id == "postmarketos":
+        # postmarketOS erases Fire OS and replaces it. Keeping the Dot's setup
+        # is pointless, and the default unlock fails when slot a's system does
+        # not mount or no Fire OS 5 setup exists to migrate. Always erase and
+        # install Fire OS 6 + TWRP first; the later backup and install steps
+        # take what they need from that fresh Fire OS.
         target = "unlock fireos6 --factory-reset"
     command = _firebreak_command(target)
     if command is None:
@@ -1055,22 +1032,23 @@ def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
             title="Unlock the Dot: amonet v2, TWRP and Fire OS 6",
             what=(
                 "postmarketOS installs from TWRP, and a locked Dot has no TWRP. "
-                "Unlock it first with firebreak, which installs amonet v2, its "
-                "TWRP and Fire OS 6. A Dot with no setup is erased instead of "
-                "keeping a setup it does not have. A Dot already in TWRP on "
-                "amonet v2 skips this step and installs straight from recovery."
+                "Unlock it first with firebreak, which erases the Dot and "
+                "installs amonet v2, its TWRP and Fire OS 6. A Dot already in "
+                "TWRP on amonet v2 skips this step and installs straight from "
+                "recovery."
             ),
             why=(
                 "Upstream requires an Echo unlocked with amonet-biscuit v2 and "
                 "running Fire OS 6. On a stock Dot there is no adb and no TWRP, "
-                "so holding VOLUME UP does nothing. firebreak's default `unlock` "
-                "writes amonet v2.0.1 with its TWRP to recovery, then Fire OS 6 "
-                "with root adb; that is the base postmarketOS needs. A Dot that "
-                "was never set up has no Fire OS 5 setup to copy, so Rebirth "
-                "uses `unlock fireos6 --factory-reset` instead: it erases the "
-                "empty Dot and installs Fire OS 6 8888 with TWRP 3.7.0. Do not "
-                "use the Fire OS 5 target for this: it installs amonet v1.1.0, a "
-                "different chain that postmarketOS does not support."
+                "so holding VOLUME UP does nothing. Rebirth always runs "
+                "`unlock fireos6 --factory-reset`: postmarketOS erases Fire OS "
+                "anyway, and the default `unlock` fails when the old system slot "
+                "does not mount or no Fire OS 5 setup exists to copy. The erased "
+                "unlock writes amonet v2.0.1 with its TWRP to recovery, then "
+                "Fire OS 6 8888 with root adb; that is the base postmarketOS "
+                "needs. Do not use the Fire OS 5 target for this: it installs "
+                "amonet v1.1.0, a different chain that postmarketOS does not "
+                "support."
             ),
             do=(
                 "Plug the Dot's micro-USB into the PC and its power adapter into "

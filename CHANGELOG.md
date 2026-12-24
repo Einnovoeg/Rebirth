@@ -102,6 +102,9 @@ macOS.
 
 ### Fixed
 
+- The Echo Dot 2 postmarketOS plan always unlocks with `unlock fireos6
+  --factory-reset`. postmarketOS erases Fire OS anyway, and this avoids the
+  default unlock failing when the old system slot does not mount.
 - macOS ready check and Echo Dot 2 setup find tools in the user install
   folders (`~/.local/bin` and `~/.cargo/bin`) as well as PATH. A packaged app
   starts with a small PATH, so it no longer reports an installed uv as missing.

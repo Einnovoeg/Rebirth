@@ -645,10 +645,10 @@ BISCUIT = Device(
                 "Music Assistant speaker, a Bluetooth speaker, the light ring, the "
                 "buttons and a settings page at http://<name>.local:8080. No "
                 "Amazon account and no Android userspace. The plan starts by "
-                "unlocking the Dot with firebreak's default target (amonet v2, "
-                "TWRP and Fire OS 6), which upstream requires; then put it in "
-                "TWRP with VOLUME UP. A Dot already in TWRP on amonet v2 skips "
-                "the unlock step and continues the install from recovery. The "
+                "erasing the Dot with firebreak's `unlock fireos6 --factory-reset` "
+                "(amonet v2, TWRP and Fire OS 6), which upstream requires; then "
+                "put it in TWRP with VOLUME UP. A Dot already in TWRP on amonet v2 "
+                "skips the unlock step and continues the install from recovery. The "
                 "install takes the Wi-Fi, Bluetooth and "
                 "microphone firmware, the speaker correction curve, the sounds "
                 "and the ring animations from your own Dot during the backup "
@@ -661,7 +661,7 @@ BISCUIT = Device(
                 "Fire OS has not been tested end to end."
             ),
             needs=(
-                "an unlocked Dot on amonet v2 (firebreak default unlock)",
+                "an unlocked Dot on amonet v2 (firebreak unlock; erased) ",
                 "TWRP reaching adb (hold VOLUME UP while plugging in)",
                 "amazon-biscuit-backup.zip",
                 "pmos-amazon-biscuit-*.zip",
