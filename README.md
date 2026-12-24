@@ -872,9 +872,10 @@ Use `--out PATH` to choose where the ZIP goes.
 For a desktop visual problem, say the operating system and version, theme,
 window size, which screen and what you clicked, and attach a screenshot. Cover
 device serials and your user name before posting a screenshot. The two visual
-defects from the 22 December desktop check are fixed in the source, but the
-packaged macOS app still needs a recheck after each rebuild: the dark-theme
-Connected device arrow box and the Current mode header with several devices.
+defects from the 22 December desktop check are fixed. The installed packaged
+macOS app (v1.0.0) was rechecked on 24 December 2026 in dark and light themes:
+the Connected device arrow box and the Current mode header with four devices
+looked correct. Recheck the packaged app again after each rebuild.
 
 ---
 
@@ -960,16 +961,21 @@ a plan with a device you care about.
   selected from the Connected device drop-down in the macOS dark theme, the
   arrow box at the right edge turned white instead of staying dark; and with
   several devices connected, the Current mode header wrapped to three to five
-  lines. Both are fixed in the source. The drop-down maps every ttk state to
-  the theme panel colour. The Current mode header stays on one line, ends with
-  an ellipsis to fit the window, and shows the complete list on hover. The
-  fixes were rechecked in the source app on an Apple Silicon Mac with macOS 27
-  in dark theme, and with Tk widget and style-map tests in dark and light
-  themes on Windows. Recheck the packaged Mac app after each rebuild. Report
-  any other visual defect with the operating system, version, theme, window
-  size and a screenshot (cover serials and your user name). The Intel build
-  slice, real Echo, Fire and Kindle hardware on macOS, and Linux desktops are
-  still untested. See [docs/MACOS.md](docs/MACOS.md).
+  lines. Both are fixed. The drop-down maps every ttk state to the theme panel
+  colour. The Current mode header stays on one line, ends with an ellipsis to
+  fit the window, and shows the complete list on hover. The fixes were
+  rechecked in the source app and with Tk widget and style-map tests in dark
+  and light themes on Windows. The installed packaged macOS app (v1.0.0) was
+  rechecked on 24 December 2026 on an Apple Silicon Mac with macOS 27 in dark
+  and light themes, using synthetic USB devices from a fake adb, fastboot and
+  system_profiler harness: after a selection the drop-down field and arrow box
+  stayed dark in dark theme and light in light theme; with four devices the
+  Current mode header stayed on one line with an ellipsis and its hover hint
+  listed all four devices. Recheck the packaged Mac app again after each
+  rebuild. Report any other visual defect with the operating system, version,
+  theme, window size and a screenshot (cover serials and your user name). The
+  Intel build slice, real Echo, Fire and Kindle hardware on macOS, and Linux
+  desktops are still untested. See [docs/MACOS.md](docs/MACOS.md).
 * **The desktop app is checked on Windows and one Mac.** The released macOS
   app and CLI, Terminal.app launch, `caffeinate` and USB detection were tested
   on one Apple Silicon Mac with macOS 27. The Intel build slice, real Echo, Fire

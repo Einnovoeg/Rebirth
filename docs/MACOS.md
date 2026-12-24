@@ -98,11 +98,14 @@ xattr -dr com.apple.quarantine /Applications/Rebirth.app
   visible rows, Enter or Space selects one, and every row has a hover hint. The
   Connected device drop-down and the Queue add dialog lists also take keyboard
   focus, accept the arrow keys, and confirm or add with Enter.
-* The two visual defects from the 22 December desktop check are fixed and were
-  rechecked in the source app on macOS 27 in dark theme: the Connected device
-  drop-down keeps its dark arrow box after a selection, and the Current mode
-  header stays on one line with four devices (the full list is in the hover
-  hint). Recheck the packaged app after each rebuild.
+* The two visual defects from the 22 December desktop check are fixed. They
+  were rechecked in the installed packaged app (v1.0.0) on macOS 27 in dark and
+  light themes, with two and four synthetic USB devices from a fake adb,
+  fastboot and system_profiler harness: after a selection the Connected device
+  drop-down field and arrow box stay in the theme palette (dark in dark theme,
+  light in light theme), and the Current mode header stays on one line with
+  four devices (the full list is in the hover hint). Recheck the packaged app
+  again after each rebuild.
 * Buttons and checkboxes use ttk `clam` styles, so macOS keeps the theme
   palette instead of drawing native grey Aqua controls. The search bar stays
   pinned above the device list, a USB change scrolls back to the detected

@@ -102,12 +102,14 @@ macOS.
 
 ### Fixed
 
-- Both desktop visual defects from the 22 December check were rechecked on
-  macOS 27: after a device is selected in dark theme, the Connected device
-  drop-down keeps its dark arrow box, and with four USB devices connected the
-  Current mode header stays on one line with an ellipsis and the full list on
-  hover. README known gaps, the help sections and AGENTS.md record the two
-  defects, the checks and the remaining Mac rebuild steps.
+- Both desktop visual defects from the 22 December check were fixed and
+  rechecked in the installed packaged macOS app (v1.0.0) on macOS 27 in dark
+  and light themes: after a device is selected, the Connected device drop-down
+  keeps its themed arrow box (dark in dark theme, light in light theme), and
+  with four USB devices connected the Current mode header stays on one line
+  with an ellipsis and the full list on hover. README known gaps, the help
+  sections and AGENTS.md record the two defects, the checks and the Mac rebuild
+  steps.
 - The device picker works with the keyboard and shows a hover hint on every
   row in every theme. Tab reaches the rows, Up and Down move through the
   visible results, Home and End jump to the ends, Enter or Space selects, and
