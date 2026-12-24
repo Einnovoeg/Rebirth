@@ -17,6 +17,7 @@ from __future__ import annotations
 import glob
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -260,6 +261,117 @@ def target_for(option: FirmwareOption) -> str:
     if option.id == "stock":
         return "stock"
     return "unlock"
+
+
+# firebreak stops with this line when TWRP cannot mount the active slot's
+# system. It leaves the Echo in TWRP and writes nothing.
+FIREBREAK_MOUNT_FAILURE = re.compile(
+    r"did not mount slot ([ab])'s system", re.IGNORECASE
+)
+# The by-name directory TWRP uses on these MediaTek Echoes (same as firebreak).
+FIREBREAK_BY_NAME = "/dev/block/platform/mtk-msdc.0/by-name"
+
+
+def _shell_text(ctx: Context, adb: str, command: str, timeout: int = 30) -> str:
+    """Run one read-only device shell command and return its stdout."""
+    args = [adb] + _select(ctx) + ["shell", "-n", command]
+    code, out, _err = detect.run(args, timeout=timeout)
+    if code != 0:
+        return ""
+    return (out or "").replace("\r", "")
+
+
+def _unmountable_active_slot(ctx: Context) -> str:
+    """Letter of the active Fire OS slot whose system TWRP cannot mount.
+
+    This repeats the read-only check firebreak's `unlock` makes before it
+    writes: it reads the active slot with TWRP's `bcbtool` once update_engine
+    is idle, then tries to mount that slot's system read-only. It runs only
+    after a failed firebreak step, so the Echo should still be in TWRP. Any
+    other answer returns an empty string and keeps the generic error.
+    """
+    adb = detect.find_tool("adb")
+    if not adb:
+        return ""
+    if not _shell_text(ctx, adb, "getprop ro.twrp.version", timeout=10).strip():
+        return ""
+    said = _shell_text(
+        ctx,
+        adb,
+        "ps -A | grep -c update_engine; bcbtool get_active; echo slot-ok",
+        timeout=30,
+    )
+    lines = [line.strip() for line in said.splitlines() if line.strip()]
+    if lines[-1:] != ["slot-ok"] or len(lines) < 3:
+        return ""
+    if lines[-3] != "0" or lines[-2] not in ("a", "b"):
+        return ""
+    slot = lines[-2]
+    mount = _shell_text(
+        ctx,
+        adb,
+        "m=/tmp/rebirth-slot; mkdir -p $m; umount $m 2>/dev/null; "
+        "mount -o ro %s/system_%s $m && echo mount-ok; "
+        "umount $m 2>/dev/null; echo check-done" % (FIREBREAK_BY_NAME, slot),
+        timeout=60,
+    )
+    words = [line.strip() for line in mount.splitlines() if line.strip()]
+    if "check-done" not in words:
+        return ""
+    if "mount-ok" in words:
+        return ""
+    return slot
+
+
+def diagnose_firebreak_unlock(ctx: Context, output: List[str]) -> Optional[Stop]:
+    """Explain a firebreak unlock that stopped on an unmountable system slot.
+
+    firebreak's `unlock` mounts the active system slot before it writes. When
+    TWRP cannot mount it, firebreak stops with "did not mount slot a's
+    system" and leaves the Echo in TWRP; its Fire OS and data are unchanged.
+    Running the same target again stops at the same point. The erased target
+    (`unlock fireos6 --factory-reset`, shown as "Fire OS 6 + TWRP, erased")
+    installs Fire OS 6 and TWRP without reading that slot.
+
+    The slot comes from the output when it was captured, and otherwise from
+    the read-only adb probe above, because firebreak runs in its own console.
+    Returns None for every other failure so the normal error stays.
+    """
+    if ctx.dry_run:
+        return None
+    if ctx.option.id not in ("fireos6", "magisk"):
+        return None  # already erased, a different chain, or the stock target
+    slot = ""
+    match = FIREBREAK_MOUNT_FAILURE.search("\n".join(output or []))
+    if match:
+        slot = match.group(1).lower()
+    else:
+        slot = _unmountable_active_slot(ctx)
+    if not slot:
+        return None
+    offered = ctx.device.option("factory-reset")
+    if offered is None or offered.id == ctx.option.id:
+        return None
+    name = ctx.device.name
+    command = "rebirth unlock %s --option %s" % (ctx.device.codename, offered.id)
+    message = 'firebreak stopped with "did not mount slot %s\'s system".' % slot
+    hint = (
+        "The %s is still in TWRP and its Fire OS and data were not changed. "
+        "The default target reads the installed Fire OS slot before it writes, "
+        "so running that same target again stops at the same point.\n\n"
+        "Recovery steps:\n"
+        "1. Keep the %s on USB and power. If it left TWRP, return to TWRP "
+        "with the button gesture from the Modes step (Echo Dot 2: unplug it, "
+        "hold VOLUME UP, plug the micro-USB cable back in and let go when the "
+        "ring turns white).\n"
+        "2. Use the \"%s\" target instead: run `%s`. In the desktop app return "
+        "to step 2 and choose \"%s\".\n"
+        "3. That target runs `firebreak unlock fireos6 --factory-reset`. It "
+        "writes Fire OS 6 and TWRP without reading the broken slot, and it "
+        "erases the %s's setup and data."
+        % (name, name, offered.name, command, offered.name, name)
+    )
+    return Stop(message, hint, offer=offered.id)
 
 
 # --------------------------------------------------------------------------- shared text
@@ -1155,6 +1267,7 @@ def _fireos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
             confirm="Start firebreak now? Keep the Dot's power connected.",
             command=run_firebreak_command,
             console=True,
+            diagnose=diagnose_firebreak_unlock,
         ),
         Step(
             id="verify",

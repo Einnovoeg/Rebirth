@@ -5765,7 +5765,9 @@ class RebirthApp:
         except downloads.Cancelled as error:
             self.queue.put(("download_cancelled", error.message, error.hint))
         except Stop as error:
-            self.queue.put(("step_failed", error.message, error.hint))
+            self.queue.put(
+                ("step_failed", error.message, error.hint, getattr(error, "offer", ""))
+            )
         except Exception as error:  # noqa: BLE001 - surfaced to the user, not swallowed
             self.queue.put(
                 (
@@ -6089,7 +6091,14 @@ class RebirthApp:
         if self.primary is not None:
             self.primary.configure(style="Rebirth.Complete.TButton")
 
-    def _show_error(self, message: str, hint: str) -> None:
+    def _show_error(self, message: str, hint: str, offer: str = "") -> None:
+        """Show a stopped step with its hint and any target it offers.
+
+        `offer` is a firmware option id a step can suggest from this failure.
+        The firebreak unlock offers the erased Fire OS 6 + TWRP target when
+        the default target cannot mount the active system slot. The button
+        asks once more because that target erases the device.
+        """
         self._spinner_stop()
         # Remember that automatic mode was on. When the person fixes the cause
         # (puts the device in the right mode, connects the cable) and presses
@@ -6115,6 +6124,23 @@ class RebirthApp:
         self.error_hint.configure(text=hint or "")
         for child in self.error_actions.winfo_children():
             child.destroy()
+        offered = None
+        if offer and not self.queue_mode and self.device is not None:
+            candidate = self.device.option(offer)
+            if candidate is not None and (
+                self.option is None or candidate.id != self.option.id
+            ):
+                offered = candidate
+                switch = self._small_button(
+                    self.error_actions,
+                    "Use %s" % offered.name,
+                    lambda item=offered: self._switch_target_from_error(item),
+                    tip=(
+                        "Switch to the \"%s\" target and open its ready check. "
+                        "That target erases the %s." % (offered.name, self.device.name)
+                    ),
+                )
+                switch.pack(side="left", padx=(6, 0))
         step = self.session.steps[self.index] if self.session else None
         keys = STEP_SLOTS.get(getattr(step, "id", ""), ())
         slots = [slot for slot in self.slots if slot.key in keys]
@@ -6149,7 +6175,7 @@ class RebirthApp:
         if self.step_chip is not None:
             self.step_chip.configure(text="  STOPPED  ", bg=BAD_BG, fg=BAD_TEXT)
 
-    def _step_failed(self, message: str, hint: str) -> None:
+    def _step_failed(self, message: str, hint: str, offer: str = "") -> None:
         """Use a failed TWRP gate to move to the step that is really needed.
 
         In stock fastboot the unlock has not run. Instead of showing an error
@@ -6187,13 +6213,46 @@ class RebirthApp:
                     )
                 self._log_line(note, "warn")
                 return
-        self._show_error(message, hint)
+        self._show_error(message, hint, offer)
 
     def _hide_error(self) -> None:
         try:
             self.error_box.grid_remove()
         except (tk.TclError, AttributeError):
             pass
+
+    def _switch_target_from_error(self, option) -> None:
+        """Accept the target a failed step offered, after one more question.
+
+        The firebreak unlock offers the erased Fire OS 6 + TWRP target when
+        TWRP cannot mount the active system slot. That target erases the
+        device, so ask before leaving the failed step. The ready check for the
+        new target opens next; the completed steps of the old target stay in
+        its own journal.
+        """
+        if self.busy or self.device is None or option is None:
+            return
+        reason = option.detail or option.tagline or option.name
+        if not messagebox.askyesno(
+            "Switch target",
+            "Switch to \"%s\"?\n\n%s\n\nThis erases the %s's setup and data. "
+            "The ready check for the new target opens next."
+            % (option.name, reason, self.device.name),
+            parent=self.root,
+            icon="warning",
+            default="no",
+        ):
+            return
+        self._pause_auto("")
+        self._cancel_job("_advance_job")
+        self._cancel_job("_auto_job")
+        ui.close_log()
+        self.option = option
+        self.session = None
+        self.index = 0
+        self.launched_step = None
+        self._hide_error()
+        self.show_ready()
 
     def _back_to_ready(self) -> None:
         """Leave the step run without forgetting the journal, and recheck."""
@@ -7003,7 +7062,9 @@ class RebirthApp:
             _, token, note = message
             self._step_already(token, note)
         elif kind == "step_failed":
-            self._step_failed(message[1], message[2])
+            self._step_failed(
+                message[1], message[2], message[3] if len(message) > 3 else ""
+            )
         elif kind == "diagnostics":
             self._diagnostics_ready(message[1], message[2])
         elif kind == "recovery":

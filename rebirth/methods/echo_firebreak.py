@@ -193,6 +193,7 @@ def _unlock_step(device: Device, option: FirmwareOption) -> Step:
         ),
         command=_command,
         console=True,
+        diagnose=biscuit.diagnose_firebreak_unlock,
     )
 
 

@@ -717,6 +717,14 @@ method's range, and the error names the method that does cover it.
 `firebreak` does the device work itself and keeps a resume journal, so re-running
 the same command continues a stopped run.
 
+If firebreak stops with `did not mount slot a's system`, the default target
+cannot read the installed Fire OS. Running it again stops at the same point.
+Rebirth shows the recovery steps and offers **Fire OS 6 + TWRP, erased**
+(`--option factory-reset`): the desktop app adds a **Use Fire OS 6 + TWRP,
+erased** button, and the CLI asks whether to switch. That target erases the
+Echo and installs Fire OS 6 and TWRP without reading the broken slot. The
+same offer works for Echo 2 (`radar`) and Echo Dot 3 (`donut`).
+
 ### Running something other than Fire OS on the Dot
 
 Two real replacements are supported, and neither sends you off to assemble a

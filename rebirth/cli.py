@@ -341,6 +341,7 @@ def run_target(
                     ui.close_log()
                     return 1
 
+    switch_to: Optional[FirmwareOption] = None
     try:
         steps = build_steps(device, option, ctx)
         run_steps(ctx, steps)
@@ -355,14 +356,32 @@ def run_target(
             ui.blank()
             ui.para(error.hint)
         ui.blank()
-        ui.para(
-            "Nothing later in the plan ran. Steps saved so far are remembered: fix "
-            "the cause and run the same command again to continue."
-        )
+        if error.offer:
+            # A known failure (the firebreak mount error) already explains the
+            # recovery steps and the target to use. Telling the person to run
+            # the same command again would bring the same failure back.
+            ui.para(
+                "Nothing later in the plan ran. Use the target shown above; "
+                "running the same target again stops at the same point."
+            )
+        else:
+            ui.para(
+                "Nothing later in the plan ran. Steps saved so far are remembered: fix "
+                "the cause and run the same command again to continue."
+            )
         ui.rule("=")
         if not dry_run:
             record_outcome(ctx, "stopped")
-        return 1
+        if (
+            error.offer
+            and not dry_run
+            and not queue_run
+            and not getattr(args, "yes", False)
+            and bool(getattr(sys.stdin, "isatty", lambda: False)())
+        ):
+            candidate = device.option(error.offer)
+            if candidate is not None and candidate.id != option.id:
+                switch_to = candidate
     except ui.Quit:
         ui.blank()
         ui.para(
@@ -375,6 +394,22 @@ def run_target(
     finally:
         if not queue_run:
             ui.close_log()
+    if switch_to is not None:
+        ui.blank()
+        if ui.confirm(
+            'Switch to "%s" now? This erases the %s.'
+            % (switch_to.name, device.name),
+            default=False,
+        ):
+            return run_target(
+                device,
+                switch_to,
+                args,
+                dry_run=dry_run,
+                serial=serial,
+                queue_run=queue_run,
+            )
+    return 1
 
 
 def _build_queue(specs, state: State):

@@ -314,6 +314,16 @@ class Session:
             detached=step.detached,
             output=captured,
         )
+        if code != 0 and step.diagnose is not None:
+            # A known failure gets its own explanation before the generic
+            # "command exited" error. A broken diagnosis must never hide the
+            # real failure, so any error here falls back to the generic path.
+            try:
+                known = step.diagnose(self.ctx, captured)
+            except Exception:  # noqa: BLE001 - keep the real failure visible
+                known = None
+            if known is not None:
+                raise known
         warning = command_failure(step, code)
         if warning:
             emit("[!] " + warning)

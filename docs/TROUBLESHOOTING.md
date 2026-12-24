@@ -771,6 +771,35 @@ in TWRP on amonet v1.1.0, the step refuses and tells you to reboot to Fire OS
 and run the default unlock; an unknown reading asks you to wait a few seconds
 for TWRP to finish starting.
 
+### firebreak stops with `did not mount slot a's system`
+
+firebreak's default `unlock` mounts the active system slot to read the installed
+Fire OS before it writes anything. If TWRP cannot mount it, firebreak stops
+with `did not mount slot a's system` and leaves the Echo in TWRP. Its Fire OS
+and data are as they were. Running the same target again stops at the same
+point, because the default target still tries to read that slot.
+
+Rebirth checks for this after a failed firebreak unlock (from the output or
+with the same read-only slot and mount check firebreak makes in TWRP), shows
+the recovery steps below, and offers the erased target. In the desktop app,
+the error screen has a **Use Fire OS 6 + TWRP, erased** button. In the CLI,
+Rebirth asks whether to switch to `--option factory-reset`.
+
+1. Keep the Echo on USB and power. If it left TWRP, return to TWRP with the
+   button gesture from the Modes step (Echo Dot 2: unplug it, hold VOLUME UP,
+   plug the micro-USB cable back in and let go when the ring turns white).
+2. Use the **Fire OS 6 + TWRP, erased** target: run
+   `rebirth unlock biscuit --option factory-reset`, or choose that target in
+   step 2 of the desktop app. Use the Echo's own codename in place of `biscuit`
+   (`radar` for Echo 2, `donut` for Echo Dot 3).
+3. That target runs `firebreak unlock fireos6 --factory-reset`. It writes
+   Fire OS 6 and TWRP without reading the broken slot, and it erases the
+   Echo's setup and data.
+
+If the new install still cannot mount the slot, the eMMC may be failing.
+firebreak's `report` and `write-test` commands and its support thread cover
+that case; Rebirth's **Ready check** can still describe the device state.
+
 ### The firebreak window closes right after `yes`
 
 Firebreak's default `unlock` keeps the Dot's Fire OS setup by copying it for

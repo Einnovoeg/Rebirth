@@ -167,6 +167,14 @@ Targets:
 The Fire OS 5 target is unique to biscuit: firebreak declares its LK, its TWRP,
 and the hash of that TWRP, so it can tell whether the chain is the one it wrote.
 
+If `unlock` stops with `did not mount slot a's system`, TWRP could not mount the
+active system slot, so firebreak could not read the installed Fire OS. It
+writes nothing and leaves the Echo in TWRP. Run the erased target
+(`unlock fireos6 --factory-reset`, shown as **Fire OS 6 + TWRP, erased**) to
+write Fire OS 6 and TWRP without reading that slot. Rebirth shows these
+recovery steps after a failed unlock and offers that target in the desktop app
+and the CLI.
+
 ### Ring colours
 
 ```

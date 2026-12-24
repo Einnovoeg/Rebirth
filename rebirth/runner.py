@@ -28,10 +28,14 @@ from .state import DeviceJournal, JournalError, State
 
 
 class Stop(Exception):
-    def __init__(self, message: str, hint: str = ""):
+    def __init__(self, message: str, hint: str = "", offer: str = ""):
         super().__init__(message)
         self.message = message
         self.hint = hint
+        # Optional firmware option id the person can switch to from this
+        # failure. The CLI asks before switching and the desktop app adds a
+        # button for it. Empty means no offer.
+        self.offer = offer
 
 
 @dataclass
@@ -112,6 +116,10 @@ class Step:
     gate: Optional[Callable[[Context], Optional[str]]] = None
     prepare: Optional[Callable[[Context], None]] = None
     already: Optional[Callable[[Context], Optional[str]]] = None  # outcome on the device -> note
+    # Called when the command exits nonzero, with the captured output. Return a
+    # Stop with a specific explanation (and an optional target offer), or None
+    # for the generic error. A diagnosis must be read-only.
+    diagnose: Optional[Callable[[Context, List[str]], Optional[Stop]]] = None
     confirm: str = ""
     note: str = ""
 
@@ -424,6 +432,16 @@ class Runner:
             capture=not step.console,
             output=captured,
         )
+        if code != 0 and step.diagnose is not None:
+            # A known failure gets its own explanation before the generic
+            # "command exited" error. A broken diagnosis must never hide the
+            # real failure, so any error here falls back to the generic path.
+            try:
+                known = step.diagnose(ctx, captured)
+            except Exception:  # noqa: BLE001 - keep the real failure visible
+                known = None
+            if known is not None:
+                raise known
         warning = command_failure(step, code)
         if warning:
             ui.warning(warning)

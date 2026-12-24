@@ -102,6 +102,17 @@ macOS.
 
 ### Fixed
 
+- When firebreak's unlock stops with `did not mount slot a's system`, Rebirth
+  no longer says only "Command exited with code 1" and "run it again". The
+  firebreak unlock step now diagnoses that failure (from the captured output
+  when available, otherwise with the same read-only slot and mount check
+  firebreak makes in TWRP) and shows the recovery steps: keep the Echo in
+  TWRP, use the erased target, and know that it erases the Echo. It offers
+  the existing **Fire OS 6 + TWRP, erased** target (`factory-reset`): the
+  desktop app adds a **Use Fire OS 6 + TWRP, erased** button on the error
+  screen, and the CLI asks whether to switch to it. The same target failed on
+  the default unlock for Echo Dot 2, Echo Dot 3 and Echo 2. Other targets and
+  failures keep the normal error.
 - TWRP steps now fail on TWRP output instead of trusting the adb exit code.
   `adb shell twrp install`, `twrp backup`, `twrp restore` and `adb sideload`
   can exit 0 after TWRP or the zip updater printed an error such as
