@@ -84,12 +84,12 @@ LINUX_OPTIONS = ("postmarketos", "echomuse", "postmarketos-stock")
 
 def _firebreak_command(target: str) -> Optional[List[str]]:
     """Prefer uvx; fall back to an installed firebreak module."""
-    uvx = shutil.which("uvx")
+    uvx = detect.find_tool("uvx")
     if uvx:
         command = [uvx, "--managed-python", "firebreak@latest"]
         command.extend(target.split())
         return command
-    uv = shutil.which("uv")
+    uv = detect.find_tool("uv")
     if uv:
         # --python makes uv fetch a managed interpreter instead of reusing a
         # Microsoft Store Python, which adb and fastboot cannot read files from.
@@ -104,7 +104,7 @@ def _firebreak_command(target: str) -> Optional[List[str]]:
 
 
 def _firebreak_present() -> bool:
-    return bool(shutil.which("uvx") or shutil.which("uv")) or _module_present()
+    return bool(detect.find_tool("uvx") or detect.find_tool("uv")) or _module_present()
 
 
 def _module_present() -> bool:

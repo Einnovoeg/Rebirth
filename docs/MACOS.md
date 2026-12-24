@@ -71,7 +71,7 @@ open the app. If the download carries a quarantine flag, right-click the app and
 choose **Open**, or run:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/Rebirth.app
+xattr -dr com.apple.quarantine ~/Applications/Rebirth.app
 ```
 
 ## What is wired for macOS

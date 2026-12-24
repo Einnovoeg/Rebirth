@@ -249,7 +249,7 @@ terminal version) from the Releases page, or run `./build-macos.sh` on a Mac.
 Both files are universal2 builds for Intel and Apple Silicon Macs. The app has
 an ad-hoc signature only. On first open, right-click the app and choose
 **Open**, or clear the quarantine flag:
-`xattr -dr com.apple.quarantine /Applications/Rebirth.app`. Interactive scripts
+`xattr -dr com.apple.quarantine ~/Applications/Rebirth.app`. Interactive scripts
 open in Terminal.app and `caffeinate` keeps the Mac awake during flash steps.
 The desktop wizard, CLI, Terminal.app launch, `caffeinate`, USB detection,
 larger macOS text and buttons, and Echo Dot 2 USB recognition were tested on an

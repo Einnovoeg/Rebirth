@@ -157,7 +157,9 @@ def check_fastboot() -> ToolCheck:
 
 
 def check_uv() -> ToolCheck:
-    path = shutil.which("uv")
+    # A desktop app does not get the shell PATH, so check the folders uv
+    # installs into as well as PATH.
+    path = detect.find_tool("uv")
     version = ""
     if path:
         code, out, err = detect.run([path, "--version"])

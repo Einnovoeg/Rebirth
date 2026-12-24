@@ -102,6 +102,9 @@ macOS.
 
 ### Fixed
 
+- macOS ready check and Echo Dot 2 setup find tools in the user install
+  folders (`~/.local/bin` and `~/.cargo/bin`) as well as PATH. A packaged app
+  starts with a small PATH, so it no longer reports an installed uv as missing.
 - macOS ready check and Echo Dot 2 setup no longer depend on winget. Missing
   adb, fastboot or uv now get an Install button that runs Homebrew when it is
   available, and the Echo Dot 2 and Echo (2nd gen) plans offer Homebrew for uv

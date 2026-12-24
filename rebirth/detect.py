@@ -89,6 +89,8 @@ def find_tool(name: str) -> Optional[str]:
         ]
     else:
         candidates += [
+            os.path.expanduser("~/.local/bin/" + name),
+            os.path.expanduser("~/.cargo/bin/" + name),
             "/usr/local/bin/" + name,
             "/opt/homebrew/bin/" + name,
             os.path.expanduser("~/Library/Android/sdk/platform-tools/" + name),
