@@ -700,6 +700,23 @@ def _biscuit_slots(option: FirmwareOption) -> List[FileSlot]:
                 auto=True,
             ),
         ]
+    if option.id == "postmarketos-reinstall":
+        return [
+            FileSlot(
+                key="pmos_stock",
+                label="amazon-biscuit-stock-restore.zip",
+                hint="From the same release as the postmarketOS install zip.",
+                pattern="amazon-biscuit-stock-restore.zip",
+                auto=True,
+            ),
+            FileSlot(
+                key="pmos",
+                label="pmos-amazon-biscuit ZIP",
+                hint="pmos-amazon-biscuit-vX.Y.zip from the port's releases.",
+                pattern="pmos-amazon-biscuit-*.zip",
+                auto=True,
+            ),
+        ]
     if option.id == "postmarketos-stock":
         return [
             FileSlot(

@@ -102,6 +102,10 @@ macOS.
 
 ### Fixed
 
+- Echo Dot 2 has a **Reinstall postmarketOS** target for a Dot that already
+  has postmarketOS but does not boot. It uses the existing backup folder,
+  restores the stock layout, streams the install zip with `adb sideload`, and
+  skips Fire OS and a new backup.
 - The Echo Dot 2 postmarketOS plan always unlocks with `unlock fireos6
   --factory-reset`. postmarketOS erases Fire OS anyway, and this avoids the
   default unlock failing when the old system slot does not mount.

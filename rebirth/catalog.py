@@ -671,6 +671,31 @@ BISCUIT = Device(
             family="Linux",
         ),
         FirmwareOption(
+            id="postmarketos-reinstall",
+            name="Reinstall postmarketOS (existing backup)",
+            tagline="Already on postmarketOS and it stopped booting: restore the stock layout, then install postmarketOS again.",
+            detail=(
+                "Upstream's clean reinstall path. It uses the biscuit-backup folder "
+                "from the earlier install, restores the stock partition layout with "
+                "amazon-biscuit-stock-restore.zip, then streams the postmarketOS zip "
+                "with adb sideload. It does not flash Fire OS and does not take a new "
+                "backup. Settings on the Dot are erased; the backup on the computer "
+                "stays."
+            ),
+            risk=(
+                "Erases postmarketOS and everything on it. It needs the original "
+                "biscuit-backup folder; without it the stock-restore zip cannot run."
+            ),
+            needs=(
+                "a Dot in TWRP on amonet v2 (hold VOLUME UP while plugging in)",
+                "the biscuit-backup folder from the earlier install",
+                "amazon-biscuit-stock-restore.zip",
+                "pmos-amazon-biscuit-*.zip",
+                "SHA256SUMS from the same release",
+            ),
+            family="Linux",
+        ),
+        FirmwareOption(
             id="echomuse",
             name="EchoMuse / emOS (Linux, keeps the stock boot image)",
             tagline="Amazon's software gone, the Dot as a Home Assistant voice satellite.",

@@ -77,7 +77,22 @@ ECHOMUSE = "https://github.com/wilbowes/EchoMuse"
 ECHOMUSE_GUIDE = ECHOMUSE + "/blob/main/docs/quickstart.md"
 
 # Targets that do not go through firebreak's unlock at all.
-LINUX_OPTIONS = ("postmarketos", "echomuse", "postmarketos-stock")
+LINUX_OPTIONS = (
+    "postmarketos",
+    "postmarketos-reinstall",
+    "echomuse",
+    "postmarketos-stock",
+)
+
+# Files a stock restore needs from the biscuit-backup folder.
+BACKUP_RAW_FILES = (
+    "gpt-head.bin",
+    "gpt-tail.bin",
+    "persist.img",
+    "boot_a.img",
+    "boot_b.img",
+    "misc.img",
+)
 
 
 # --------------------------------------------------------------------------- firebreak
@@ -642,9 +657,66 @@ def prepare_pmos_undo(ctx: Context) -> None:
     ensure_fireos_ota(ctx)
 
 
+def prepare_pmos_reinstall(ctx: Context) -> None:
+    """Fetch the two zips and find the backup folder from the first install.
+
+    Upstream's reinstall path needs amazon-biscuit-stock-restore.zip and the
+    postmarketOS zip from the same release, plus the existing biscuit-backup
+    folder. No Fire OS update and no new backup are needed.
+    """
+    ctx.extra["pmos"] = _fetch(
+        ctx, "pmos", "pmos-amazon-biscuit-*.zip", "pmos-amazon-biscuit-*.zip",
+        "pmos-amazon-biscuit",
+    ) or ""
+    ctx.extra["pmos_stock"] = _fetch(
+        ctx, "pmos_stock", "amazon-biscuit-stock-restore.zip",
+        "amazon-biscuit-stock-restore.zip", "amazon-biscuit-stock-restore",
+    ) or ""
+    sums = _ensure_sums(ctx)
+    if not sums:
+        ui.warning("SHA256SUMS could not be read, so the zips cannot be checked automatically.")
+    for key, label in (("pmos", "pmos-amazon-biscuit"), ("pmos_stock", "amazon-biscuit-stock-restore")):
+        path = ctx.extra.get(key)
+        if path and sums:
+            _verify(path, sums, label)
+    folder = _backup_dir(ctx)
+    if not folder:
+        raise Stop(
+            "The biscuit-backup folder from the earlier install was not found.",
+            "Copy the `biscuit-backup/<serial>` folder into:\n  %s\n"
+            "or pass its path with `--pmos-backup-dir PATH`. The stock-restore "
+            "zip needs its raw/gpt-head.bin, gpt-tail.bin, persist.img, "
+            "boot_a.img, boot_b.img and misc.img." % ctx.workdir,
+        )
+    missing = [
+        name for name in BACKUP_RAW_FILES
+        if not os.path.isfile(os.path.join(folder, "raw", name))
+    ]
+    if missing:
+        raise Stop(
+            "The backup folder is incomplete: it has no raw/%s." % missing[0],
+            "Use the full biscuit-backup/<serial> folder from the earlier "
+            "install, not a partial copy.",
+        )
+    ctx.extra["pmos_backup_dir"] = folder
+    ui.ok("Using the existing backup: %s" % folder)
+
+
 def _backup_dir(ctx: Context) -> Optional[str]:
-    for match in sorted(glob.glob(os.path.join(ctx.workdir, "biscuit-backup", "*", "info.txt"))):
-        return os.path.dirname(match)
+    """Find the original biscuit-backup/<serial> folder on this computer."""
+    explicit = ctx.extra.get("pmos_backup_dir")
+    if explicit:
+        path = os.path.abspath(os.path.expanduser(explicit))
+        if os.path.isfile(path) and os.path.basename(path) == "info.txt":
+            path = os.path.dirname(path)
+        if os.path.isfile(os.path.join(path, "info.txt")):
+            return path
+    roots = [ctx.workdir]
+    home = os.path.expanduser("~")
+    roots += [os.path.join(home, name) for name in ("Documents", "Downloads", "Desktop")]
+    for root in roots:
+        for match in sorted(glob.glob(os.path.join(root, "biscuit-backup", "*", "info.txt"))):
+            return os.path.dirname(match)
     return None
 
 
@@ -811,6 +883,182 @@ def _pmos_stock_command(ctx: Context) -> str:
             "%s shell twrp install /tmp/%s" % (prefix, name),
         ]
     )
+
+
+def gate_pmos_stock_restored(ctx: Context) -> Optional[str]:
+    """Check the stock-restore zip's own report before starting sideload."""
+    adb = _adb()
+    code, out, _ = detect.run(
+        [adb] + _select(ctx) + ["shell", "cat", "/tmp/biscuit-stock-restore.txt"],
+        timeout=20,
+    )
+    text = out or ""
+    if "The stock layout and this Echo's own partitions are back." not in text:
+        raise Stop(
+            "The stock-restore zip did not report success.",
+            "Its log is /tmp/biscuit-stock-restore.txt and "
+            "/tmp/biscuit-stock-restore.log while TWRP is still running. Pull "
+            "them and fix the cause before trying again. Nothing later ran.",
+        )
+    ui.ok("The stock-restore zip reported: the stock layout is back.")
+    return None
+
+
+def _reinstall_stock_command(ctx: Context) -> str:
+    """Put the stock layout back, keeping the backup in /tmp for sideload."""
+    prefix = _adb_prefix(ctx)
+    folder = ctx.extra.get("pmos_backup_dir") or _backup_dir(ctx)
+    if not folder:
+        raise Stop(
+            "The biscuit-backup folder from the earlier install was not found.",
+            "Copy `biscuit-backup/<serial>` into the workspace or Documents, "
+            "then run this step again.",
+        )
+    serial_dir = os.path.basename(folder.rstrip(os.sep))
+    if device_name(serial_dir, "") != serial_dir:
+        raise Stop(
+            "The backup folder name is not a plain serial: %s" % serial_dir,
+            "Rename it to the Dot's serial, as it was inside biscuit-backup.",
+        )
+    zip_path = _pmos_file(
+        ctx, "pmos_stock", "The stock-restore zip", "Reinstall postmarketOS"
+    )
+    name = device_name(zip_path)
+    remote = "/tmp/biscuit-backup/%s" % serial_dir
+    return " && ".join(
+        [
+            "%s push %s /tmp/biscuit-backup/" % (prefix, quote(folder)),
+            "%s shell touch %s/COPIED" % (prefix, quote(remote)),
+            "%s push %s /tmp/%s" % (prefix, quote(zip_path), name),
+            "%s shell twrp install /tmp/%s" % (prefix, name),
+        ]
+    )
+
+
+def _reinstall_sideload_command(ctx: Context) -> str:
+    """Stream the install zip from the computer, as upstream recommends.
+
+    After stock-restore TWRP has no /sdcard, and /tmp cannot hold both the
+    backup and the install zip, so the zip is sent with adb sideload instead
+    of being pushed. adb sideload exits 0 even when the zip stops with an
+    error, so the next step reads /tmp/biscuit-install.txt.
+    """
+    path = _pmos_file(ctx, "pmos", "The postmarketOS zip", "Reinstall postmarketOS")
+    prefix = _adb_prefix(ctx)
+    return " && ".join(
+        [
+            "%s shell twrp sideload" % prefix,
+            "%s wait-for-sideload" % prefix,
+            "%s sideload %s" % (prefix, quote(path)),
+            "%s wait-for-recovery" % prefix,
+        ]
+    )
+
+
+def _postmarketos_reinstall_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
+    return [
+        _modes_step(),
+        Step(
+            id="reinstall-files",
+            title="Check TWRP, the existing backup and the zips",
+            what=(
+                "Find the biscuit-backup folder from the earlier install and "
+                "fetch the stock-restore and postmarketOS zips."
+            ),
+            why=(
+                "A Dot already on postmarketOS has the merged partition layout, "
+                "so the install zip refuses to run over it. Upstream's clean "
+                "reinstall restores the stock layout from the original backup, "
+                "then installs postmarketOS again. No new backup is taken."
+            ),
+            do=(
+                "Keep the Dot in TWRP. Rebirth looks for the backup in its "
+                "workspace, Documents, Downloads and Desktop, or uses the path "
+                "given with --pmos-backup-dir."
+            ),
+            expect="TWRP answers adb, both zips match SHA256SUMS, and the backup has its raw files.",
+            risk="None. This step only reads and downloads.",
+            source=PMOS_GUIDE,
+            gate=gate_twrp,
+            prepare=prepare_pmos_reinstall,
+        ),
+        Step(
+            id="reinstall-stock",
+            title="Restore the stock layout",
+            what="Flash amazon-biscuit-stock-restore.zip from the existing backup. About three minutes.",
+            why=(
+                "This puts back the stock amonet v2 partition table and this "
+                "Dot's own persist, boot and misc partitions, and clears the "
+                "merged postmarketOS area. amonet and TWRP stay installed."
+            ),
+            do="Nothing. Do not unplug the Dot.",
+            expect="The zip prints that the stock layout and this Echo's own partitions are back.",
+            risk="Erases postmarketOS and everything on it. The backup on the computer stays.",
+            source=PMOS_GUIDE,
+            confirm="Erase postmarketOS and restore the stock layout?",
+            command=_reinstall_stock_command,
+            destructive=True,
+        ),
+        Step(
+            id="reinstall-install",
+            title="Reinstall postmarketOS",
+            what="Stream pmos-amazon-biscuit through adb sideload from the computer.",
+            why=(
+                "TWRP has no /sdcard after stock-restore, and /tmp cannot hold "
+                "both the backup and the install zip. adb sideload sends the zip "
+                "without storing it on the Dot. The zip rebuilds the merged "
+                "layout, writes postmarketOS, and restores this Echo's firmware "
+                "and sounds from the backup."
+            ),
+            do="Nothing. It takes about five minutes. Do not unplug the Dot.",
+            expect="The install log ends with 'postmarketOS is installed.'",
+            risk="Erases everything on the Dot's storage. The backup on the computer stays.",
+            source=PMOS_GUIDE,
+            gate=gate_pmos_stock_restored,
+            confirm="Reinstall postmarketOS now? This erases the Dot.",
+            command=_reinstall_sideload_command,
+            destructive=True,
+        ),
+        Step(
+            id="reinstall-verify",
+            title="Verify the install",
+            what="Read the installer's own report from TWRP.",
+            why="adb sideload reports success even when the zip stopped with an error.",
+            do="Nothing. Do not unplug the Dot.",
+            expect="postmarketOS is installed.",
+            risk="None.",
+            source=PMOS_GUIDE,
+            gate=gate_pmos_installed,
+        ),
+        Step(
+            id="reinstall-reboot",
+            title="Reboot into postmarketOS",
+            what="Start the reinstalled system for the first time.",
+            why="It boots in about ninety seconds, opens a Wi-Fi network and chimes.",
+            do="Nothing.",
+            expect="The ring lights; about a minute and a half later a `biscuit-XXXX` network appears.",
+            risk="None.",
+            source=PMOS_GUIDE,
+            command=lambda ctx: _adb_args(ctx, "reboot"),
+        ),
+        Step(
+            id="reinstall-setup",
+            title="Set it up from a phone",
+            what="Join the Dot's own network and use its setup page.",
+            why=(
+                "The setup page creates your account, joins your Wi-Fi and "
+                "installs the optional voice and music apps. Until it finishes "
+                "the Dot has postmarketOS's default account (user / 147147)."
+            ),
+            do=(
+                "Join `biscuit-XXXX` from a phone; the page opens by itself, or "
+                "browse to http://192.168.4.1/. Password must be WPA2."
+            ),
+            expect="PROVISIONING COMPLETE, and the ring fills and turns white.",
+            risk="None.",
+            source=PMOS_GUIDE,
+        ),
+    ]
 
 
 def gate_pmos_installed(ctx: Context) -> Optional[str]:
@@ -1442,6 +1690,8 @@ def steps(option: FirmwareOption, ctx: Context) -> List[Step]:
         return _postmarketos_steps(option, ctx)
     if option.id == "postmarketos-stock":
         return _postmarketos_stock_steps(option, ctx)
+    if option.id == "postmarketos-reinstall":
+        return _postmarketos_reinstall_steps(option, ctx)
     if option.id == "echomuse":
         return _echomuse_steps(option, ctx)
     return _fireos_steps(option, ctx)

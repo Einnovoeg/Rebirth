@@ -377,6 +377,11 @@ NEXT_STEPS = {
         "Keep the echomuse-stock-boot-*.img the wizard downloaded: it restores the original boot image in about ten seconds.",
         "Volume Up while applying power reaches TWRP; on amonet v1 it is Mute instead.",
     ],
+    ("biscuit", "postmarketos-reinstall"): [
+        "postmarketOS is installed again. The stock layout was restored from the existing backup first.",
+        "Settings and files on the Dot were erased. The backup on the computer was kept.",
+        "Join the `biscuit-XXXX` network from a phone and finish setup to replace the default account.",
+    ],
     ("biscuit", "postmarketos-stock"): [
         "The stock layout and Fire OS 6 are back. amonet and TWRP are still installed, so the Dot is still unlocked.",
         "Run `rebirth unlock biscuit --option fireos6` if you want root adb again.",

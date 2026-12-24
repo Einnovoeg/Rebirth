@@ -1262,6 +1262,11 @@ def build_parser() -> argparse.ArgumentParser:
     unlock.add_argument("--pmos", default=None, help="postmarketOS install ZIP (biscuit)")
     unlock.add_argument("--pmos-backup", default=None, help="amazon-biscuit-backup.zip (biscuit)")
     unlock.add_argument("--pmos-stock", default=None, help="amazon-biscuit-stock-restore.zip (biscuit)")
+    unlock.add_argument(
+        "--pmos-backup-dir",
+        default=None,
+        help="existing biscuit-backup/<serial> folder for the reinstall target (biscuit)",
+    )
     unlock.add_argument("--fireos", default=None, help="Fire OS 6 update .bin (biscuit)")
 
     queue_cmd = sub.add_parser(
@@ -1413,6 +1418,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             ("pmos", getattr(args, "pmos", None)),
             ("pmos_backup", getattr(args, "pmos_backup", None)),
             ("pmos_stock", getattr(args, "pmos_stock", None)),
+            ("pmos_backup_dir", getattr(args, "pmos_backup_dir", None)),
             ("fireos", getattr(args, "fireos", None)),
         ):
             if value:
