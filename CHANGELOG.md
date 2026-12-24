@@ -102,6 +102,16 @@ macOS.
 
 ### Fixed
 
+- TWRP steps now fail on TWRP output instead of trusting the adb exit code.
+  `adb shell twrp install`, `twrp backup`, `twrp restore` and `adb sideload`
+  can exit 0 after TWRP or the zip updater printed an error such as
+  `Updater process ended with ERROR: 7`, `Error installing zip file`,
+  `Backup Failed`, `createTarFork() process ended with ERROR` or
+  `Error applying update`. Rebirth captures the output of these commands in
+  both the CLI and the desktop app, shows the error line, and stops the step
+  before it is saved as completed, so a failed flash or backup is retried
+  instead of skipped. TWRP restore points and restores use the same check.
+  The GApps signature warning is not treated as an error.
 - Shared text and commands across the app now cover every supported Amazon
   device instead of one model: `rebirth detect` shows the next command for
   any recognised device and lists every codename on an unknown name, the CLI

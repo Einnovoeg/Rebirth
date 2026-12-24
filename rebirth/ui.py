@@ -258,6 +258,11 @@ def warning(text: str) -> None:
     _emit("  " + paint("[!]   ", "yellow") + paint(text, "yellow"))
 
 
+def echo(text: str = "") -> None:
+    """Print one line from a child command, as is, with no prefix."""
+    _emit(text)
+
+
 def danger(text: str) -> None:
     _emit("  " + paint("[RISK]", "red", "bold") + " " + paint(text, "red"))
 

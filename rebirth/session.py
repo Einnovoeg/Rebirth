@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
 from . import downloads
+from . import twrp as twrp_rules
 from . import macterminal
 from .catalog import Device, FirmwareOption
 from .keepawake import keep_awake as keep_awake_guard
@@ -57,6 +58,7 @@ def run_command(
     title: str = "Step",
     keep_awake: bool = False,
     detached: bool = False,
+    output: Optional[List[str]] = None,
 ) -> int:
     """Run a step command, streaming its output, and return the exit code.
 
@@ -75,10 +77,13 @@ def run_command(
     keep_awake holds Windows' sleep block for the life of the child. It is on
     for console steps and destructive flashes; the guard releases it in finally,
     so a failed or cancelled step cannot leave the request stuck.
+
+    output collects every captured output line when the caller needs to check
+    it, for example to fail a TWRP step that exited 0 after printing an error.
     """
     emit("$ " + pretty_command(command))
     with keep_awake_guard(keep_awake, emit):
-        return _run_command(command, cwd, console, emit, title, detached)
+        return _run_command(command, cwd, console, emit, title, detached, output)
 
 
 def _run_command(
@@ -88,6 +93,7 @@ def _run_command(
     emit: Callable[[str], None],
     title: str,
     detached: bool = False,
+    output: Optional[List[str]] = None,
 ) -> int:
     if console and IS_MACOS:
         # A .app has no terminal of its own. Terminal.app runs the interactive
@@ -186,6 +192,8 @@ def _run_command(
             line = line.rstrip("\r\n")
             if line:
                 emit(line)
+                if output is not None:
+                    output.append(line)
     return child.wait()
 
 
@@ -295,6 +303,7 @@ class Session:
         if command is None:
             self.mark_done(step)
             return True
+        captured: List[str] = []
         code = run_command(
             command,
             self.workdir,
@@ -303,10 +312,17 @@ class Session:
             title=step.title,
             keep_awake=step.needs_keep_awake,
             detached=step.detached,
+            output=captured,
         )
         warning = command_failure(step, code)
         if warning:
             emit("[!] " + warning)
+        if not step.detached:
+            # TWRP and adb sideload often exit 0 after printing an updater
+            # error. Fail here before mark_done so the step stays pending.
+            problem = twrp_rules.twrp_step_failure(command, captured)
+            if problem:
+                raise Stop(problem, twrp_rules.TWRP_FAILURE_HINT)
         if step.detached:
             # Launching a console is not proof that the exploit worked. Keep
             # this step pending; the next step's gate confirms it and journals

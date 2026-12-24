@@ -37,6 +37,7 @@ import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import detect
+from . import twrp as twrp_rules
 from .runner import Stop, pretty_command
 
 NAME_PREFIX = "lineage-preflash"
@@ -767,11 +768,20 @@ def create(
             "Backing up system and boot with TWRP %s. This can take ten minutes "
             "on the Show's eMMC; do not unplug it." % twrp
         )
-        code, _out, _err = _run(
+        code, out, err = _run(
             emit,
             [adb, "-s", serial, "shell", "twrp", "backup", BACKUP_PARTS, requested],
             TRANSFER_TIMEOUT,
         )
+        # TWRP can print a backup error and still let adb exit 0. Stop here
+        # so the failed backup is never treated as a finished restore point.
+        failure = twrp_rules.twrp_failure((out or "") + "\n" + (err or ""))
+        if failure:
+            raise Stop(
+                "TWRP reported an error while making the backup: %s" % failure,
+                "Nothing was wiped. Check that the Show is still in TWRP and the "
+                "USB cable is connected, then run this step again.",
+            )
         if code != 0:
             emit(
                 "[!] TWRP's backup command exited with code %d. "
@@ -999,14 +1009,7 @@ def restore(
     ]
     code, out, err = _run(emit, command, TRANSFER_TIMEOUT)
     output = (out or "") + (err or "")
-    failed_marker = any(
-        marker in output
-        for marker in (
-            "Unable to locate backup",
-            "Error during restore",
-            "restore_error",
-        )
-    )
+    failed_marker = twrp_rules.twrp_failure(output)
     if code != 0 or failed_marker:
         raise Stop(
             "TWRP did not accept the restore command.",

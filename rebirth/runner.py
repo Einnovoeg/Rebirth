@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import ui
+from . import twrp, ui
 from .catalog import Device, FirmwareOption
 from .keepawake import keep_awake as keep_awake_guard
 from .state import DeviceJournal, JournalError, State
@@ -193,23 +193,60 @@ def _execute(
     cwd: Optional[str] = None,
     keep_awake: bool = False,
     detached: bool = False,
+    capture: bool = False,
+    output: Optional[List[str]] = None,
 ) -> int:
+    """Run one command and return its exit code.
+
+    Console steps keep this terminal so a person can type into them. Other
+    steps are captured and echoed line by line, which lets the caller check
+    TWRP output for an updater error even when adb exits 0. When `output` is
+    given, every captured line is also appended to it.
+    """
     ui.info("$ " + pretty_command(command))
     if detached:
         return _spawn_detached(command, cwd)
     with keep_awake_guard(keep_awake, ui.warning):
+        child = None
         try:
-            if isinstance(command, str):
-                completed = subprocess.run(command, cwd=cwd, shell=True)
-            else:
-                completed = subprocess.run(command, cwd=cwd)
-            return completed.returncode
+            if not capture:
+                if isinstance(command, str):
+                    completed = subprocess.run(command, cwd=cwd, shell=True)
+                else:
+                    completed = subprocess.run(command, cwd=cwd)
+                return completed.returncode
+            child = subprocess.Popen(
+                command,
+                cwd=cwd,
+                shell=isinstance(command, str),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+            )
+            if child.stdout is not None:
+                for raw in child.stdout:
+                    line = raw.rstrip("\r\n")
+                    if not line:
+                        continue
+                    ui.echo(line)
+                    if output is not None:
+                        output.append(line)
+            return child.wait()
         except FileNotFoundError:
             raise Stop(
                 "Command not found: %s" % pretty_command(command),
                 "Install it and run again, or use `rebirth doctor` to see what is missing.",
             )
         except KeyboardInterrupt:
+            if child is not None:
+                try:
+                    child.kill()
+                except OSError:
+                    pass
             raise Stop(
                 "Stopped by you.",
                 "Nothing after this point ran. Re-run to resume; if the device was "
@@ -378,15 +415,24 @@ class Runner:
         ui.blank()
         if ctx.assume_yes:
             ui.info("Running unattended: " + pretty_command(command))
+        captured: List[str] = []
         code = _execute(
             command,
             cwd=ctx.workdir,
             keep_awake=step.needs_keep_awake,
             detached=step.detached,
+            capture=not step.console,
+            output=captured,
         )
         warning = command_failure(step, code)
         if warning:
             ui.warning(warning)
+        if not step.detached:
+            # TWRP and adb sideload often exit 0 after printing an updater
+            # error. Fail here so the step is never journaled as completed.
+            problem = twrp.twrp_step_failure(command, captured)
+            if problem:
+                raise Stop(problem, twrp.TWRP_FAILURE_HINT)
         if step.detached:
             # The console keeps running on its own. Do not journal this step as
             # done here: the next step's gate proves whether it worked. That
