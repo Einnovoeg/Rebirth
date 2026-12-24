@@ -187,20 +187,9 @@ def apply_theme(name: str) -> str:
     return key
 
 
-WINGET = {
-    "adb": [
-        "winget", "install", "--id", "Google.PlatformTools", "-e",
-        "--accept-source-agreements", "--accept-package-agreements",
-    ],
-    "fastboot": [
-        "winget", "install", "--id", "Google.PlatformTools", "-e",
-        "--accept-source-agreements", "--accept-package-agreements",
-    ],
-    "uv": [
-        "winget", "install", "--id", "astral-sh.uv", "-e",
-        "--accept-source-agreements", "--accept-package-agreements",
-    ],
-}
+# Tools the ready check can install with one click. preflight builds the
+# platform command (winget on Windows, Homebrew on macOS).
+INSTALLABLE_TOOLS = ("adb", "fastboot", "uv")
 
 STEP_SLOTS = {
     "amonet": ("amonet",),
@@ -4186,13 +4175,24 @@ class RebirthApp:
             if not good and check.key == "drivers" and os.name == "nt":
                 install = self._small_button(row, "Install drivers", self._install_drivers)
                 install.pack(side="right", anchor="n")
-            elif not good and check.key in WINGET and os.name == "nt":
-                install = self._small_button(
-                    row,
-                    "Install",
-                    lambda key=check.key: self._install_tool(key),
-                )
-                install.pack(side="right", anchor="n")
+            elif not good and check.key in INSTALLABLE_TOOLS:
+                command = preflight.install_tool_command(check.key)
+                if command:
+                    install = self._small_button(
+                        row,
+                        "Install",
+                        lambda key=check.key: self._install_tool(key),
+                    )
+                    install.pack(side="right", anchor="n")
+                    Tooltip(
+                        install,
+                        "Install %s with %s: %s"
+                        % (
+                            check.name,
+                            preflight.install_tool_name(check.key),
+                            " ".join(command),
+                        ),
+                    )
             column.pack(side="left", fill="x", expand=True, padx=(10, 0))
 
         if self.device.codename in ("checkers", "crown", "cronos"):
@@ -4521,24 +4521,44 @@ class RebirthApp:
         )
 
     def _install_tool(self, key: str) -> None:
-        command = WINGET.get(key)
-        if not command or os.name != "nt":
+        """Run the host package manager for adb, fastboot or uv.
+
+        Windows opens winget in its own console window. macOS runs Homebrew in
+        the background because the package manager prints to this process.
+        """
+        command = preflight.install_tool_command(key)
+        if not command:
             return
-        try:
-            process = subprocess.Popen(
-                command,
-                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
-            )
-        except OSError as error:
-            messagebox.showerror("Rebirth", "Could not start winget:\n%s" % error)
-            return
+        manager = preflight.install_tool_name(key)
+        if os.name == "nt":
+            try:
+                process = subprocess.Popen(
+                    command,
+                    creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+                )
+            except OSError as error:
+                messagebox.showerror("Rebirth", "Could not start winget:\n%s" % error)
+                return
+        else:
+            try:
+                process = subprocess.Popen(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError as error:
+                messagebox.showerror(
+                    "Rebirth", "Could not start %s:\n%s" % (manager, error)
+                )
+                return
         threading.Thread(
             target=self._await_install, args=(process,), daemon=True
         ).start()
         messagebox.showinfo(
             "Rebirth",
-            "A console window is installing %s. This screen rechecks itself as soon "
-            "as that finishes." % key,
+            "%s is installing %s. This screen rechecks itself as soon as that "
+            "finishes." % (manager, key),
         )
 
     def _await_install(self, process) -> None:
@@ -7156,7 +7176,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(
                 "Rebirth's desktop app needs tkinter, which this Python does not include.\n"
                 "Install Python from python.org (tkinter is part of it), or use the "
-                "terminal app: py -3 -m rebirth",
+                "terminal app: %s"
+                % ("py -3 -m rebirth" if os.name == "nt" else "python3 -m rebirth"),
                 file=sys.stderr,
             )
         return 1

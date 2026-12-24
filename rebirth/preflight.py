@@ -52,6 +52,64 @@ def _os_install(windows: str, macos: str, linux: str) -> str:
     return linux
 
 
+def install_tool_command(key: str):
+    """Return the host package-manager command for a missing tool, or None.
+
+    Windows uses winget. macOS uses Homebrew when it is installed. Linux has
+    several package managers, so this returns None and the install hint names
+    the command the person should run by hand.
+    """
+    if key not in ("adb", "fastboot", "uv"):
+        return None
+    if os.name == "nt":
+        winget = shutil.which("winget")
+        if not winget:
+            return None
+        package = "astral-sh.uv" if key == "uv" else "Google.PlatformTools"
+        return [
+            winget,
+            "install",
+            "--id",
+            package,
+            "-e",
+            "--accept-source-agreements",
+            "--accept-package-agreements",
+        ]
+    if sys.platform == "darwin":
+        brew = shutil.which("brew") or next(
+            (
+                path
+                for path in ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")
+                if os.path.isfile(path)
+            ),
+            None,
+        )
+        if not brew:
+            return None
+        if key == "uv":
+            return [brew, "install", "uv"]
+        return [brew, "install", "--cask", "android-platform-tools"]
+    return None
+
+
+def install_tool_name(key: str) -> str:
+    """Name the installer shown in prompts for this host."""
+    if os.name == "nt":
+        return "winget"
+    if sys.platform == "darwin":
+        return "Homebrew"
+    return "your package manager"
+
+
+def install_uv_hint() -> str:
+    """Short command that installs uv on this operating system."""
+    return _os_install(
+        "winget install astral-sh.uv",
+        "brew install uv",
+        "curl -LsSf https://astral.sh/uv/install.sh | sh",
+    )
+
+
 def check_python() -> ToolCheck:
     version = "%d.%d.%d" % sys.version_info[:3]
     return ToolCheck(

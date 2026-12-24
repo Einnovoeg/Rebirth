@@ -255,6 +255,8 @@ The desktop wizard, CLI, Terminal.app launch, `caffeinate`, USB detection,
 larger macOS text and buttons, and Echo Dot 2 USB recognition were tested on an
 Apple Silicon Mac with macOS 27. Real Echo flashing, Fire and Kindle hardware
 have not been tested on macOS yet.
+Missing adb, fastboot or uv gets an **Install** button on the ready check that
+uses Homebrew when it is installed, and the Echo plans offer Homebrew for uv.
 Data lives in
 `~/Library/Application Support/Rebirth`. See [docs/MACOS.md](docs/MACOS.md).
 

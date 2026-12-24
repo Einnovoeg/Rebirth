@@ -79,7 +79,11 @@ xattr -dr com.apple.quarantine /Applications/Rebirth.app
 * USB detection uses `system_profiler` and checks Homebrew tool folders.
   macOS 27 reports USB devices under `SPUSBHostDataType`; Rebirth reads that
   type first and falls back to `SPUSBDataType` on older releases.
-* `rebirth doctor` shows Homebrew install commands for missing tools.
+* `rebirth doctor` shows Homebrew install commands for missing tools. On the
+  ready check, a missing adb, fastboot or uv gets an **Install** button that
+  runs Homebrew when it is found. The Echo Dot 2 and Echo (2nd gen) setup steps
+  offer Homebrew for uv, and the fallback hints use `python3` rather than
+  `winget` or `py -3`.
 * Interactive steps (`fastbrick.sh`, `unlock.sh` and similar) open in
   Terminal.app from the desktop app, and the app waits for the script status.
   A closed Terminal window records a non-zero status. The wait also has a

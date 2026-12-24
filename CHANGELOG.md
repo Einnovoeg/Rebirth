@@ -102,6 +102,11 @@ macOS.
 
 ### Fixed
 
+- macOS ready check and Echo Dot 2 setup no longer depend on winget. Missing
+  adb, fastboot or uv now get an Install button that runs Homebrew when it is
+  available, and the Echo Dot 2 and Echo (2nd gen) plans offer Homebrew for uv
+  instead of refusing when winget is absent. Install hints, the firebreak
+  command error and the missing-tkinter message now name `python3` on macOS.
 - **postmarketOS can be installed straight from TWRP.** A Dot already in
   TWRP on amonet v2 no longer has to reboot to Fire OS so the unlock step can
   skip itself. Rebirth reads `ro.boot.lk_build_desc` and `ro.twrp.version`,

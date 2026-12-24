@@ -11,9 +11,10 @@ README describes, and this module only sequences it and checks the result.
 
 from __future__ import annotations
 
+import os
 from typing import List, Optional
 
-from .. import detect, drivers, guides, modes
+from .. import detect, drivers, guides, modes, preflight
 from ..catalog import Device, FirmwareOption
 from ..runner import Context, Step, Stop
 from . import biscuit
@@ -34,10 +35,12 @@ def target_for(option: FirmwareOption) -> str:
 def _command(ctx: Context) -> List[str]:
     command = biscuit._firebreak_command(target_for(ctx.option))
     if command is None:
+        pip = "py -3" if os.name == "nt" else "python3"
         raise Stop(
             "firebreak is not installed.",
-            "Install uv (winget install astral-sh.uv) or firebreak "
-            "(py -3 -m pip install --user firebreak), then run this step again.",
+            "Install uv (%s) or firebreak (%s -m pip install --user firebreak), "
+            "then run this step again."
+            % (preflight.install_uv_hint(), pip),
         )
     return command
 

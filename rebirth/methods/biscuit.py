@@ -124,31 +124,23 @@ def gate_runner(ctx: Context) -> Optional[str]:
     if _firebreak_present():
         return None
     ui.warning("Neither uv nor the firebreak module is installed.")
+    pip = "py -3" if os.name == "nt" else "python3"
+    manual = (
+        "firebreak is required and is not installed. Install uv (%s) or "
+        "firebreak (%s -m pip install --user firebreak), then run again."
+        % (preflight.install_uv_hint(), pip)
+    )
     if ctx.assume_yes or ctx.dry_run:
-        return (
-            "firebreak is required and is not installed. Install uv (winget install "
-            "astral-sh.uv) or firebreak (py -3 -m pip install --user firebreak), "
-            "then run again."
-        )
-    if ui.confirm("Install uv now with winget? (recommended)", default=True):
-        winget = shutil.which("winget")
-        if not winget:
-            return "winget is not available. Install uv from https://docs.astral.sh/uv/ and run again."
+        return manual
+    command = preflight.install_tool_command("uv")
+    manager = preflight.install_tool_name("uv")
+    if command is None:
+        return manual
+    if ui.confirm("Install uv now with %s? (recommended)" % manager, default=True):
         try:
-            code = subprocess.run(
-                [
-                    winget,
-                    "install",
-                    "--id",
-                    "astral-sh.uv",
-                    "-e",
-                    "--accept-source-agreements",
-                    "--accept-package-agreements",
-                ],
-                check=False,
-            ).returncode
+            code = subprocess.run(command, check=False).returncode
         except OSError as error:
-            return "Could not start winget: %s" % error
+            return "Could not start %s: %s" % (manager, error)
         if code != 0:
             return "uv installation did not complete. Install it manually and run again."
         preflight.refresh_path()
@@ -159,10 +151,7 @@ def gate_runner(ctx: Context) -> Optional[str]:
             "uv was installed but is not on this shell's PATH yet. Close this window, "
             "open a new terminal, and run the same command again."
         )
-    return (
-        "firebreak is required. Install uv (winget install astral-sh.uv) or "
-        "firebreak (py -3 -m pip install --user firebreak), then run again."
-    )
+    return manual
 
 
 def gate_admin(ctx: Context) -> Optional[str]:
