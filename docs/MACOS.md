@@ -133,5 +133,6 @@ xattr -dr com.apple.quarantine /Applications/Rebirth.app
   sizes, Retina high-DPI settings, Intel Macs and Linux desktops are not checked
   by a person yet.
 * The workflow builds artifacts only; the local test suite is not uploaded to
-  the repository.
+  the repository. The full local suite passed all 505 tests on Windows on
+  24 December 2026 after the USB-only device filtering and picker updates.
 * Builds are ad-hoc signed only and not notarized.

@@ -102,6 +102,9 @@ macOS.
 
 ### Fixed
 
+- The full local test suite passed all 505 tests on Windows on 24 December
+  2026 after the USB-only device filtering and picker updates. The suite stays
+  local and is not uploaded.
 - Both desktop visual defects from the 22 December check were fixed and
   rechecked in the installed packaged macOS app (v1.0.0) on macOS 27 in dark
   and light themes: after a device is selected, the Connected device drop-down

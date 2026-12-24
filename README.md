@@ -1003,8 +1003,10 @@ a plan with a device you care about.
 * **Build checks do not cover every screen.** `.github/workflows/build.yml`
   builds the Windows and macOS artifacts on pushes and pull requests. The
   macOS job checks both CPU architectures and runs `RebirthCLI --version`. The
-  test suite stays local and is not uploaded to GitHub. The desktop GUI and
-  the device steps still need testing by hand.
+  test suite stays local and is not uploaded to GitHub. On 24 December 2026
+  the full local suite passed all 505 tests on Windows after the USB-only
+  device filtering and picker updates. The desktop GUI and the device steps
+  still need testing by hand.
 
 ---
 
