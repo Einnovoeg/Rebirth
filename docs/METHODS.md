@@ -237,7 +237,10 @@ Wi-Fi, the `biscuit-XXXX` hotspot and its page at `192.168.4.1` close, so that
 page stops loading or keeps retrying. Use the settings page on the normal
 network instead: `http://<name>.local:8080` (or the Dot's IP address with
 `:8080`), over plain HTTP. Port 80 is not used and a browser that forces HTTPS
-cannot open it. The optional voice assistant (port 6053) and Bluetooth proxy
+cannot open it. The desktop app's **Find my Dot on Wi-Fi** button scans the
+local network for port 8080, recognises the settings page by its
+`biscuit-settings` server name and shows the Dot's IP address and URL.
+The optional voice assistant (port 6053) and Bluetooth proxy
 (port 6054) stay closed until they are installed or switched on in settings.
 
 ### EchoMuse / emOS

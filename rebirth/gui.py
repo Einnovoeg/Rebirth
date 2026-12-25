@@ -31,6 +31,7 @@ from . import (
     diagnostics,
     downloads,
     drivers,
+    finddot,
     modes,
     preflight,
     recovery,
@@ -810,6 +811,8 @@ class RebirthApp:
         self.diagnostics_busy = False
         self.recovery_link: Optional[tk.Label] = None
         self.recovery_busy = False
+        self.finddot_busy = False
+        self.finddot_link: Optional[tk.Label] = None
         self.build_text = ""
         self._chips: Dict[str, tk.Label] = {}
         self.stage_widgets = []
@@ -1901,6 +1904,7 @@ class RebirthApp:
         self.firmware_label = None
         self.diagnostics_link = None
         self.recovery_link = None
+        self.finddot_link = None
         self.step_chip = None
         self.complete_box = None
         self._chips = {}
@@ -2184,6 +2188,18 @@ class RebirthApp:
             "ghost",
             tip="Clear the search so every device shows again.",
         ).pack(side="left", padx=(8, 0))
+        self.finddot_link = self._small_button(
+            search_row,
+            "Find my Dot on Wi-Fi",
+            self._find_dot,
+            "ghost",
+            tip=(
+                "Search your Wi-Fi network for a postmarketOS Echo Dot. "
+                "It looks for the Dot's settings page on port 8080 and "
+                "shows the IP address and URL."
+            ),
+        )
+        self.finddot_link.pack(side="left", padx=(8, 0))
         self.search_var.trace_add("write", lambda *args: self._apply_wiki_filter())
 
         # Live detected-device panel, rebuilt by _update_detection_ui().
@@ -6432,6 +6448,25 @@ class RebirthApp:
                 )
                 bullet_note.pack(side="left", fill="x", expand=True, padx=(8, 0))
                 self._fit_wrap(bullet_note, bullet, reserve=24, floor=140)
+        # A postmarketOS Dot gets its address from DHCP, so show the Wi-Fi
+        # helper right here on the finished screen as well as on the welcome
+        # screen. The button finds the Dot and opens the IP and URL dialog.
+        if (
+            self.device is not None
+            and self.device.codename == "biscuit"
+            and self.option is not None
+            and self.option.id in ("postmarketos", "postmarketos-reinstall")
+        ):
+            self._small_button(
+                body,
+                "Find my Dot on Wi-Fi",
+                self._find_dot,
+                "ghost",
+                tip=(
+                    "Search your Wi-Fi network for the Dot's settings page "
+                    "on port 8080 and show its IP address and URL."
+                ),
+            ).pack(anchor="w", pady=(10, 0))
 
         log_button = self._button(
             left, "View log", self._open_log, "ghost", tip="Open the run log file."
@@ -6503,6 +6538,178 @@ class RebirthApp:
                 self.queue.put(("diagnostics", bundle, ""))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _find_dot(self) -> None:
+        """Search the local Wi-Fi network for a postmarketOS Echo Dot.
+
+        The scan takes a few seconds, so it runs in a background thread and
+        sends the result through the normal UI queue. While it runs the
+        button label changes, and a second click does nothing.
+        """
+        if self.finddot_busy:
+            return
+        self.finddot_busy = True
+        link = self.finddot_link
+        if link is not None:
+            try:
+                link.configure(text="Searching Wi-Fi...")
+            except tk.TclError:
+                link = None
+                self.finddot_link = None
+
+        def work():
+            try:
+                found = finddot.find_dots()
+            except Exception as error:  # noqa: BLE001 - shown in a dialog
+                self.queue.put(("finddot", None, str(error)))
+            else:
+                self.queue.put(("finddot", found, ""))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _find_dot_ready(self, found, error) -> None:
+        """Show the found Echo Dot address, or explain what to check."""
+        self.finddot_busy = False
+        link = self.finddot_link
+        if link is not None:
+            try:
+                link.configure(text="Find my Dot on Wi-Fi")
+            except tk.TclError:
+                self.finddot_link = None
+        if error:
+            messagebox.showerror(
+                "Rebirth",
+                "Could not search the local network:\n\n%s" % error,
+                parent=self.root,
+            )
+            return
+        found = list(found or [])
+
+        window = tk.Toplevel(self.root)
+        window.title("Rebirth - find my Dot on Wi-Fi")
+        window.configure(bg=BG)
+        self._place_dialog(window, 640, 460 if found else 360)
+        window.transient(self.root)
+
+        tk.Label(
+            window, text="FIND MY DOT ON WI-FI", bg=BG, fg=ACCENT, font=self.f_tag
+        ).pack(anchor="w", padx=24, pady=(22, 2))
+        if found:
+            count = "%d Echo Dot%s found" % (
+                len(found),
+                "" if len(found) == 1 else "s",
+            )
+        else:
+            count = "No Echo Dot found"
+        tk.Label(
+            window,
+            text=count,
+            bg=BG,
+            fg=TEXT,
+            font=self.f_h2,
+            justify="left",
+            wraplength=592,
+        ).pack(anchor="w", padx=24)
+        blurb = (
+            "Open the settings URL in your browser. Use plain HTTP, not HTTPS."
+            if found
+            else (
+                "Rebirth scanned this computer's Wi-Fi network for the Dot's "
+                "settings page on port 8080. Check that the Dot finished setup "
+                "and joined the same Wi-Fi as this computer, then scan again."
+            )
+        )
+        tk.Label(
+            window,
+            text=blurb,
+            bg=BG,
+            fg=MUTED,
+            font=self.f_small,
+            justify="left",
+            wraplength=592,
+        ).pack(anchor="w", padx=24, pady=(4, 10))
+
+        footer = tk.Frame(window, bg=BG)
+        footer.pack(side="bottom", fill="x", padx=24, pady=(8, 20))
+        self._button(
+            footer,
+            "Close",
+            window.destroy,
+            "ghost",
+            tip="Close this window. The Dot keeps running.",
+        ).pack(side="right")
+        self._button(
+            footer,
+            "Scan again",
+            lambda: (window.destroy(), self._find_dot()),
+            "ghost",
+            tip="Search the local network again for the Dot settings page.",
+        ).pack(side="right", padx=(0, 8))
+
+        if not found:
+            return
+        body = tk.Frame(window, bg=BG)
+        body.pack(fill="both", expand=True, padx=24, pady=(0, 8))
+        for entry in found:
+            card = tk.Frame(
+                body, bg=PANEL, highlightthickness=1, highlightbackground=BORDER
+            )
+            card.pack(fill="x", pady=(0, 8))
+            inner = tk.Frame(card, bg=PANEL)
+            inner.pack(fill="x", padx=16, pady=12)
+            rows = (
+                ("IP ADDRESS", entry.get("ip", "")),
+                ("SETTINGS URL", entry.get("url", "")),
+            )
+            for label, value in rows:
+                row = tk.Frame(inner, bg=PANEL)
+                row.pack(fill="x", pady=2)
+                tk.Label(
+                    row,
+                    text=label,
+                    bg=PANEL,
+                    fg=SUBTLE,
+                    font=self.f_tag,
+                    width=12,
+                    anchor="w",
+                ).pack(side="left")
+                is_url = label == "SETTINGS URL"
+                value_label = tk.Label(
+                    row,
+                    text=value,
+                    bg=PANEL,
+                    fg=LINK if is_url else TEXT,
+                    font=self.f_body,
+                    justify="left",
+                    anchor="w",
+                    cursor="hand2" if is_url else "",
+                    wraplength=400,
+                )
+                value_label.pack(side="left", fill="x", expand=True)
+                if is_url:
+                    # The URL is plain HTTP on the local network; the click
+                    # handler opens it in the system browser and the tooltip
+                    # says what the page is for.
+                    value_label.bind(
+                        "<Button-1>",
+                        lambda event, url=value: webbrowser.open(url),
+                    )
+                    Tooltip(
+                        value_label,
+                        "Open the Dot's postmarketOS settings page in your browser.",
+                    )
+            url = entry.get("url", "")
+            if url:
+                self._small_button(
+                    inner,
+                    "Open settings page",
+                    lambda target=url: webbrowser.open(target),
+                    "primary",
+                    tip=(
+                        "Open %s in your browser. Use plain HTTP, not HTTPS."
+                        % url
+                    ),
+                ).pack(anchor="w", pady=(10, 0))
 
     def _show_recovery(self) -> None:
         """Open the read-only recovery report, scanning in the background."""
@@ -7069,6 +7276,8 @@ class RebirthApp:
             self._diagnostics_ready(message[1], message[2])
         elif kind == "recovery":
             self._recovery_ready(message[1], message[2])
+        elif kind == "finddot":
+            self._find_dot_ready(message[1], message[2])
         elif kind == "download_cancelled":
             self._spinner_stop()
             self.auto_run = False

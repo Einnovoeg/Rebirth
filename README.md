@@ -653,6 +653,7 @@ The first screen is a searchable list of supported devices:
 * **Keyboard and hover hints**: Tab moves from the search box to Clear, then through the device rows and footer buttons. Up and Down move through the visible rows and update the detail panel, Home and End jump to the first or last match, and Enter or Space selects the focused row. Up from the first row returns to the search box. Every row has a hover hint, and the focused row gets a thicker orange outline in every theme. The Queue **Add a device** dialog also starts with focus on the device list: use Up and Down to pick a model, Tab to the target list, and Enter to add it.
 * **Autodetect panel**: while the app is open it rescans USB every few seconds. When a device is found it appears at the top with its image, name, model/year/codename, serial/build, specs, **boot mode** (Fire OS normal, Recovery/TWRP, ADB unauthorized/offline, Fastboot, MediaTek BootROM, preloader or MTP storage) and the options available for it. Each option has a **Use** button that jumps straight to the ready check, so no scrolling through the device list is needed. Unknown USB devices and MTP Kindles also show their mode and what to do next, and an unnamed BootROM, preloader or fastboot device points to the full device list so you can pick any model.
 * **Boot-mode shortcut**: if a Fire tablet or Stick is already in fastboot after its unlock, the step runner marks the adb-only steps done and continues at TWRP instead of replaying them. The detected mode is also printed in `rebirth detect`.
+* **Find my Dot on Wi-Fi**: searches the local network for a postmarketOS Echo Dot's settings page on port 8080 and shows its IP address and URL with an Open button. The page is plain HTTP, not HTTPS.
 * **CLI**: `rebirth search kfonwi` prints the wiki cards for matching devices.
 
 ### Models added in the late-2026 research pass
@@ -732,7 +733,10 @@ build:
 
 * **postmarketOS** (`--option postmarketos`) - Linux on the Dot: a voice
   satellite, a Music Assistant speaker, a Bluetooth speaker, the ring and the
-  buttons, with a settings page at `http://<name>.local:8080`. It needs an Echo
+  buttons, with a settings page at `http://<name>.local:8080`. The desktop app
+  has a **Find my Dot on Wi-Fi** button on the device picker and on the finished
+  screen: it scans the local network for port 8080, finds the Dot's settings
+  page and shows its IP address and URL. It needs an Echo
   unlocked with **amonet v2** and running Fire OS 6; the plan's first step runs
   firebreak's default `unlock` (amonet v2, TWRP, root adb) when the Dot is not
   unlocked yet. A Dot already in TWRP on amonet v2 skips the unlock step and

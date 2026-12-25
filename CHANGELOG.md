@@ -77,6 +77,13 @@ macOS.
 
 ### Added and improved
 
+- **Find my Dot on Wi-Fi helper.** The desktop app has a **Find my Dot on
+  Wi-Fi** button on the device picker and on the finished postmarketOS screen.
+  It scans this computer's local network for the Dot's settings page on port
+  8080, recognises it by the `biscuit-settings` server name, and shows the IP
+  address and the `http://<ip>:8080/` URL with an **Open settings page**
+  button. It uses only the Python standard library and sends one read-only
+  HTTP GET per open port.
 - One-click automatic running with Pause all, Auto-advance, spinner, elapsed
   time and taskbar attention only when the device needs a person.
 - Desktop wizard with searchable device wiki, device images, option cards,
