@@ -6,6 +6,10 @@ After the Dot joins your Wi-Fi, its settings page listens on plain HTTP port
 subnet of each local IPv4 interface for that page and returns the address so
 the desktop app can show the IP and the URL to open.
 
+It also recognises the Dot's own ``biscuit-XXXX`` setup hotspot: when this
+computer is joined to it (an address in 192.168.4.0/24), the setup page is
+``http://192.168.4.1/``.
+
 It only uses the Python standard library: UDP sockets to learn the local
 addresses, a short TCP connect per host, and one small HTTP GET per open port.
 No external command and no third-party package is needed.
@@ -117,6 +121,23 @@ def local_addresses() -> List[str]:
     except OSError:
         pass
     return found
+
+
+def hotspot_url(addresses: Optional[List[str]] = None) -> Optional[str]:
+    """Return the Dot's setup hotspot page when this computer is on it.
+
+    Before the Dot joins a normal network it opens its own open Wi-Fi named
+    ``biscuit-XXXX`` with the setup page at ``http://192.168.4.1/`` on port
+    80. An address in 192.168.4.0/24 means this computer joined that hotspot,
+    so the setup page is what to open first. The caller uses this to tell the
+    person which page to open instead of looking for port 8080, which does
+    not exist until the Dot joins their Wi-Fi.
+    """
+    local = list(addresses) if addresses is not None else local_addresses()
+    for ip in local:
+        if ip.startswith("192.168.4."):
+            return "http://192.168.4.1/"
+    return None
 
 
 def _subnet_hosts(addresses: List[str]) -> List[str]:

@@ -77,6 +77,13 @@ macOS.
 
 ### Added and improved
 
+- **Post-install network check for postmarketOS.** Both postmarketOS plans now
+  end with a **Find the Dot on Wi-Fi and open its page** step after the reboot
+  and phone setup. It waits up to three minutes for the Dot to answer on port
+  8080, then prints its IP address and the exact settings URL to open. If this
+  computer joined the Dot's own `biscuit-XXXX` hotspot, it prints the setup
+  page at `http://192.168.4.1/` instead. If the Dot is not found, the step
+  stops with the hotspot instructions and can be run again.
 - **Find my Dot on Wi-Fi helper.** The desktop app has a **Find my Dot on
   Wi-Fi** button on the device picker and on the finished postmarketOS screen.
   It scans this computer's local network for the Dot's settings page on port

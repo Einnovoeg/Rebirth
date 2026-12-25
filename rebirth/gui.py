@@ -369,7 +369,7 @@ NEXT_STEPS = {
         "The Dot is erased and back on Amazon's firmware, with the bootloader locked again.",
     ],
     ("biscuit", "postmarketos"): [
-        "The Dot runs postmarketOS: its settings page is http://<name>.local:8080.",
+        "The Dot runs postmarketOS. The last step finds its IP and prints the settings URL (http://<ip>:8080/); the Find my Dot on Wi-Fi button finds it again later.",
         "Updates come over the network from that page; a new install zip is only needed for a fresh install.",
         "Keep the biscuit-backup folder from the install: it is the only way back to Fire OS.",
     ],
@@ -379,7 +379,7 @@ NEXT_STEPS = {
         "Volume Up while applying power reaches TWRP; on amonet v1 it is Mute instead.",
     ],
     ("biscuit", "postmarketos-reinstall"): [
-        "postmarketOS is installed again, in place, with no backup step.",
+        "postmarketOS is installed again, in place, with no backup step. The last step finds the Dot's IP and prints the settings URL (http://<ip>:8080/).",
         "Settings and files on the Dot were erased. Its firmware and sounds were kept from its settings store.",
         "Join the `biscuit-XXXX` network from a phone and finish setup to replace the default account.",
     ],

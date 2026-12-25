@@ -229,6 +229,12 @@ The route, as the `postmarketos` target implements it:
 4. The installer's report at `/tmp/biscuit-install.txt` must end with
    `postmarketOS is installed.` Anything else is a failure, and the undo zip is
    the way back.
+5. After the reboot and phone setup, the last step searches the local network
+   for the settings page on port 8080 for up to three minutes. It prints the
+   Dot's IP address and the `http://<ip>:8080/` URL to open. If the computer is
+   joined to the Dot's `biscuit-XXXX` hotspot, it prints the setup page
+   `http://192.168.4.1/` instead. The same check ends the in-place reinstall
+   plan.
 
 Known issues are upstream's, not Rebirth's: Bluetooth audio starves 2.4 GHz Wi-Fi,
 the clock resets to 2010 after a power loss without NTP, and music playback can

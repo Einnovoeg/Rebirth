@@ -21,10 +21,11 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from typing import Dict, List, Optional
 
-from .. import detect, downloads, drivers, guides, modes, preflight, ui
+from .. import detect, downloads, drivers, finddot, guides, modes, preflight, ui
 from ..catalog import BISCUIT, FirmwareOption
 from ..runner import Context, Step, Stop
 from ..shellquote import device_name, quote
@@ -38,6 +39,126 @@ PMOS_RELEASES = PMOS_REPO + "/releases"
 PMOS_GUIDE = PMOS_REPO + "/blob/main/installer/INSTALL.md"
 FIRMWARE_ID = "com.amazon.biscuit.android.os"
 FIREOS_PATTERN = "update-kindle-biscuit*.bin"
+
+# The post-install network check waits for the Dot to boot (about ninety
+# seconds) and for the phone setup to join it to Wi-Fi. Three minutes covers
+# both with some slack. The check asks the local network every few seconds.
+PMOS_NETWORK_WAIT = 180
+PMOS_NETWORK_INTERVAL = 4
+PMOS_HOTSPOT_URL = "http://192.168.4.1/"
+
+
+def check_pmos_network(ctx: Context) -> None:
+    """Find the postmarketOS Dot on Wi-Fi and print the page to open.
+
+    Runs as the prepare step after a postmarketOS reboot and setup. It waits
+    for the Dot to answer on port 8080 (the settings page), or notices when
+    this computer is joined to the Dot's own ``biscuit-XXXX`` hotspot, where
+    the setup page is ``http://192.168.4.1/``. On success it prints the IP
+    address and the exact URL to open. On timeout it stops with the hotspot
+    instructions so the step can be run again once the Dot is on Wi-Fi.
+    """
+    if ctx.dry_run:
+        return
+    hotspot = finddot.hotspot_url()
+    if hotspot:
+        ctx.extra["pmos_url"] = hotspot
+        ui.ok("This computer is on the Echo Dot's own Wi-Fi.")
+        ui.ok("Open the setup page to finish setup: %s" % hotspot)
+        ui.info(
+            "The Dot's own IP address on the normal Wi-Fi appears after Setup "
+            "finishes. Reconnect this computer to your normal Wi-Fi and run "
+            "this step again, or use Find my Dot on Wi-Fi."
+        )
+        return
+    ui.info(
+        "Looking for the Echo Dot on this Wi-Fi on port 8080. This can take "
+        "up to %d seconds while the Dot boots and joins the network."
+        % PMOS_NETWORK_WAIT
+    )
+    ui.info(
+        "If setup is not finished, join biscuit-XXXX from a phone and open %s "
+        "first." % PMOS_HOTSPOT_URL
+    )
+    deadline = time.monotonic() + PMOS_NETWORK_WAIT
+    while True:
+        if ctx.cancel is not None and ctx.cancel():
+            raise Stop(
+                "The network search was stopped by you.",
+                "Run this step again to search for the Dot.",
+            )
+        found = finddot.find_dots(timeout=0.35, workers=128)
+        if found:
+            dot = found[0]
+            ctx.extra["pmos_ip"] = dot["ip"]
+            ctx.extra["pmos_url"] = dot["url"]
+            ui.ok("Found the Echo Dot at IP address %s." % dot["ip"])
+            if len(found) > 1:
+                ui.info(
+                    "More than one settings page answered: %s"
+                    % ", ".join(item["url"] for item in found)
+                )
+            ui.ok("Open this page in a browser: %s" % dot["url"])
+            ui.info(
+                "Use plain HTTP, not HTTPS. Open it from a phone or computer "
+                "on the same Wi-Fi as the Dot."
+            )
+            return
+        # The computer may have joined the Dot's hotspot during the wait. In
+        # that case the setup page is at 192.168.4.1, not on port 8080.
+        hotspot = finddot.hotspot_url()
+        if hotspot:
+            ctx.extra["pmos_url"] = hotspot
+            ui.ok("This computer is on the Echo Dot's own Wi-Fi.")
+            ui.ok("Open the setup page to finish setup: %s" % hotspot)
+            ui.info(
+                "After Setup finishes, reconnect this computer to your normal "
+                "Wi-Fi and run this step again to get the Dot's IP address."
+            )
+            return
+        if time.monotonic() >= deadline:
+            raise Stop(
+                "The Echo Dot did not answer on this Wi-Fi within %d seconds."
+                % PMOS_NETWORK_WAIT,
+                "Set the Dot up from a phone first: join `biscuit-XXXX` and open "
+                "%s. Then check that this computer is on the same Wi-Fi as the "
+                "Dot and run this step again. You can also press Find my Dot on "
+                "Wi-Fi." % PMOS_HOTSPOT_URL,
+            )
+        time.sleep(PMOS_NETWORK_INTERVAL)
+
+
+def _pmos_network_step(step_id: str) -> Step:
+    """The post-install network check shared by both postmarketOS plans."""
+    return Step(
+        id=step_id,
+        title="Find the Dot on Wi-Fi and open its page",
+        what=(
+            "Search the local network for the Dot's settings page on port 8080 "
+            "and print the IP address and URL to open."
+        ),
+        why=(
+            "After setup the Dot joins your Wi-Fi and gets an address from the "
+            "router. The address can change, and `<name>.local` does not work "
+            "on every network, so Rebirth asks the network for the Dot's "
+            "settings server and prints the exact page to open."
+        ),
+        do=(
+            "Finish setup on your phone first if you have not: join "
+            "`biscuit-XXXX` and open http://192.168.4.1/. Keep this computer "
+            "on the same Wi-Fi as the Dot. Rebirth checks for up to three "
+            "minutes. If this computer is joined to the Dot's own hotspot, it "
+            "prints http://192.168.4.1/ instead."
+        ),
+        expect=(
+            "The step prints the Dot's IP address and its settings URL, "
+            "http://<ip>:8080/, or the setup page http://192.168.4.1/ when "
+            "this computer is on the Dot's hotspot."
+        ),
+        risk="None. This step only reads the local network.",
+        source=PMOS_GUIDE,
+        prepare=check_pmos_network,
+    )
 
 
 def fireos_ota_asset() -> Optional[downloads.Asset]:
@@ -1181,13 +1302,14 @@ def _postmarketos_reinstall_steps(option: FirmwareOption, ctx: Context) -> List[
                 "Join `biscuit-XXXX` from a phone; the page opens by itself, or "
                 "browse to http://192.168.4.1/. Password must be WPA2. After "
                 "Connect, the hotspot closes and the setup page stops loading; "
-                "on your Wi-Fi open http://<name>.local:8080 (or the Dot's IP "
-                "with `:8080`) over plain HTTP."
+                "the next step finds the Dot on your Wi-Fi and prints the "
+                "settings URL (http://<ip>:8080/) to open over plain HTTP."
             ),
             expect="PROVISIONING COMPLETE, and the ring fills and turns white.",
             risk="None.",
             source=PMOS_GUIDE,
         ),
+        _pmos_network_step("reinstall-network"),
     ]
 
 
@@ -1631,9 +1753,9 @@ def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
                 "Join `biscuit-XXXX` from a phone; the page opens by itself, or browse "
                 "to http://192.168.4.1/. Password must be WPA2: WPA3-only networks fail. "
                 "After Connect, the Dot joins your Wi-Fi and the setup hotspot closes, "
-                "so the setup page stops loading. On your normal Wi-Fi open "
-                "http://<name>.local:8080 (port 8080, plain HTTP). If `.local` does not "
-                "resolve, use the Dot's IP address with `:8080`."
+                "so the setup page stops loading. The next step finds the Dot on your "
+                "Wi-Fi and prints the settings URL (http://<ip>:8080/) to open over "
+                "plain HTTP."
             ),
             expect="PROVISIONING COMPLETE, and the ring fills and turns white.",
             risk="None.",
@@ -1644,6 +1766,7 @@ def _postmarketos_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
                 "browser that forces HTTPS cannot open the settings page."
             ),
         ),
+        _pmos_network_step("pmos-network"),
     ]
 
 

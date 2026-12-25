@@ -736,7 +736,11 @@ build:
   buttons, with a settings page at `http://<name>.local:8080`. The desktop app
   has a **Find my Dot on Wi-Fi** button on the device picker and on the finished
   screen: it scans the local network for port 8080, finds the Dot's settings
-  page and shows its IP address and URL. It needs an Echo
+  page and shows its IP address and URL. Both postmarketOS plans also end with
+  a network-check step after the reboot and phone setup: it waits for the Dot
+  on port 8080, prints the IP address and the `http://<ip>:8080/` URL to open,
+  and prints `http://192.168.4.1/` when the computer is on the Dot's own
+  `biscuit-XXXX` hotspot. It needs an Echo
   unlocked with **amonet v2** and running Fire OS 6; the plan's first step runs
   firebreak's default `unlock` (amonet v2, TWRP, root adb) when the Dot is not
   unlocked yet. A Dot already in TWRP on amonet v2 skips the unlock step and
