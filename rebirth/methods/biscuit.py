@@ -433,6 +433,49 @@ def _adb_recovery(adb: str, serial: str = "") -> bool:
     return False
 
 
+def _adb_state(adb: str, serial: str = "") -> str:
+    """Return the adb state for this serial (for example recovery, sideload), or "".
+
+    A Dot left in TWRP's sideload mode answers adb with state `sideload`, not
+    `recovery`. Both are TWRP; tools that run `adb shell` only work in recovery.
+    """
+    _code, out, _ = detect.run([adb, "devices"], timeout=10)
+    for line in (out or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and (not serial or serials_match(parts[0], serial)):
+            return parts[1]
+    return ""
+
+
+def gate_twrp_reinstall(ctx: Context) -> Optional[str]:
+    """Accept TWRP in recovery or already waiting in sideload mode.
+
+    A stopped sideload leaves the Dot in TWRP's sideload mode. The reinstall
+    step streams the zip with `adb sideload` directly, so it can continue from
+    there instead of failing on `adb shell twrp sideload`.
+    """
+    adb = detect.find_tool("adb")
+    if not adb:
+        raise Stop(
+            "adb is not installed, so TWRP cannot be reached.",
+            "Install Android platform-tools (winget install Google.PlatformTools) "
+            "and run again.",
+        )
+    state = _adb_state(adb, ctx.serial)
+    if state in ("recovery", "sideload"):
+        ui.ok("TWRP is answering adb (%s)." % state)
+        return None
+    raise Stop(
+        "TWRP is not answering adb.",
+        "A Dot that is still locked has no TWRP: run the unlock step first, or "
+        "`rebirth unlock biscuit --option fireos6`, which installs amonet v2 and "
+        "TWRP. On the amonet v2 unlock, unplug the Dot, hold VOLUME UP, plug the "
+        "micro-USB cable back in and let go when the ring turns white. On amonet "
+        "v1 (installed by `unlock fireos5`) the TWRP button is MUTE instead, but "
+        "postmarketOS needs amonet v2. Then run the same command again.",
+    )
+
+
 def gate_twrp(ctx: Context) -> Optional[str]:
     adb = detect.find_tool("adb")
     if not adb:
@@ -1044,14 +1087,20 @@ def _reinstall_sideload_command(ctx: Context) -> str:
     """
     path = _pmos_reinstall_zip(ctx)
     prefix = _adb_prefix(ctx)
-    return " && ".join(
-        [
+    adb = detect.find_tool("adb") or "adb"
+    parts: List[str] = []
+    if _adb_state(adb, ctx.serial) != "sideload":
+        # Only recovery answers `adb shell`; entering sideload again while the
+        # Dot already waits there fails with "error: closed".
+        parts += [
             "%s shell twrp sideload" % prefix,
             "%s wait-for-sideload" % prefix,
-            "%s sideload %s" % (prefix, quote(path)),
-            "%s wait-for-recovery" % prefix,
         ]
-    )
+    parts += [
+        "%s sideload %s" % (prefix, quote(path)),
+        "%s wait-for-recovery" % prefix,
+    ]
+    return " && ".join(parts)
 
 
 def _postmarketos_reinstall_steps(option: FirmwareOption, ctx: Context) -> List[Step]:
@@ -1075,7 +1124,7 @@ def _postmarketos_reinstall_steps(option: FirmwareOption, ctx: Context) -> List[
             expect="TWRP answers adb, the zip matches SHA256SUMS, and the reinstall zip is built.",
             risk="None. This step only reads and downloads.",
             source=PMOS_GUIDE,
-            gate=gate_twrp,
+            gate=gate_twrp_reinstall,
             prepare=prepare_pmos_reinstall,
         ),
         Step(

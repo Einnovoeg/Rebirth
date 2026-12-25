@@ -22,7 +22,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from .catalog import Device, device_for_product, fire_device, resolve
+from .catalog import Device, device_for_product, fire_device, normalise
 from .state import serial_token
 
 AMAZON_VID = "1949"
@@ -213,6 +213,29 @@ def is_wireless_serial(serial: str) -> bool:
     # A hostname with a port is a TCP endpoint too. USB serials do not have a
     # colon; the synthetic "usb:" prefix in adb -l is handled before this call.
     return ":" in text and not text.startswith("usb:")
+
+
+def device_for_usb_name(name: str) -> Optional[Device]:
+    """Map a USB product string to a device, without guessing from a family word.
+
+    USB descriptors can be as vague as "Echo" or "Android". `catalog.resolve`
+    matches substrings, so "Echo" would become the first Echo alias in the
+    catalogue (Echo Show 5). A USB string only names a device here when it
+    matches an alias, a device name or a model exactly.
+    """
+    key = normalise(name or "")
+    if not key:
+        return None
+    from .catalog import ALIASES, DEVICES
+
+    if key in ALIASES:
+        return DEVICES[ALIASES[key]]
+    if key in DEVICES:
+        return DEVICES[key]
+    for device in DEVICES.values():
+        if key in (normalise(device.name), normalise(device.model)):
+            return device
+    return None
 
 
 def is_amazon_detected(item: "Detected") -> bool:
@@ -600,6 +623,26 @@ def detect() -> List[Detected]:
         seen.add(key)
         unique.append(item)
 
+    # The same physical device can appear twice: an Echo Dot in TWRP sideload
+    # answers adb and also exposes a USB interface (18d1:4ee2) whose serial is
+    # the Dot's. That USB entry is the same device, not a second one in
+    # fastboot, so drop it when its serial already answered adb or fastboot.
+    claimed = {
+        item.serial.upper()
+        for item in found
+        if item.serial and item.source in ("adb", "fastboot")
+    }
+    found = [
+        item
+        for item in found
+        if not (
+            item.kind == "fastboot"
+            and item.source != "fastboot"
+            and item.serial
+            and item.serial.upper() in claimed
+        )
+    ]
+
     # Fill in a codename for a fastboot device. Ask fastboot for the product
     # only when fastboot itself listed that serial; a USB-only fastboot entry
     # (for example postmarketOS on the Echo Dot 2) would otherwise block until
@@ -613,11 +656,11 @@ def detect() -> List[Detected]:
             item.product = product or item.product
             item.device = device_for_product(product)
             if item.device is None and item.name:
-                item.device = resolve(item.name)
+                item.device = device_for_usb_name(item.name)
             if item.device:
                 item.codename = item.device.codename
         elif item.kind in ("bootrom", "preloader") and not item.device and item.name:
-            item.device = resolve(item.name)
+            item.device = device_for_usb_name(item.name)
             if item.device:
                 item.codename = item.device.codename
 

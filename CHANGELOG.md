@@ -102,6 +102,20 @@ macOS.
 
 ### Fixed
 
+- The Current mode bar and device list no longer show a phantom Echo Show 5.
+  A Dot in TWRP sideload also exposes a USB interface named only "Echo"
+  (`18D1:4EE2`) with the Dot's serial. The detector matched the bare word
+  "Echo" to the first Echo in the catalogue. A USB product string now maps to
+  a device only on an exact alias, device name or model, and a USB interface
+  whose serial already answered adb or fastboot is not listed again. An
+  Android phone on USB is still ignored.
+- **Reinstall postmarketOS** now continues when the Dot is already in TWRP's
+  sideload mode. A stopped run left the Dot in sideload, and the next attempt
+  ran `adb shell twrp sideload`, which fails with `error: closed` on a device
+  already in sideload, so the app stopped at the install step with "Command
+  exited with code 1". The reinstall check accepts recovery or sideload, and
+  the install command streams the zip with `adb sideload` directly when the
+  Dot is already waiting in sideload.
 - When firebreak's unlock stops with `did not mount slot a's system`, Rebirth
   no longer says only "Command exited with code 1" and "run it again". The
   firebreak unlock step now diagnoses that failure (from the captured output
