@@ -24,6 +24,7 @@ from . import (
 from .catalog import DEVICES, Device, FirmwareOption, all_devices, firmware_verdict, resolve
 from .methods import build_steps
 from .queue import DeviceQueue, FAILED, PASSED, PENDING, RUNNING, SKIPPED
+from . import entry
 from .runner import Context, Stop, run_steps
 from .state import JournalError, State, clean_serial, data_dir, serial_token, serials_match
 
@@ -344,6 +345,25 @@ def run_target(
     switch_to: Optional[FirmwareOption] = None
     try:
         steps = build_steps(device, option, ctx)
+        # Start from the detected boot mode, not always from step 1. The same
+        # rule the desktop app uses: TWRP or hacked fastboot proves the unlock
+        # already ran, stock fastboot skips only the button gestures, and a
+        # normal Fire OS boot changes nothing. --restart keeps the old start.
+        if not dry_run and not getattr(args, "restart", False):
+            try:
+                start = entry.landing(
+                    device, option, steps, serial=serial or "", ctx=ctx
+                )
+            except Exception:  # noqa: BLE001 - a probe must not stop the run
+                start = None
+            if start is not None:
+                for step_id in start.skip_ids:
+                    ctx.journal.mark(option.id, step_id)
+                for step_id in start.reset_ids:
+                    ctx.journal.unmark(option.id, step_id)
+                ui.info(start.note)
+                if start.mode in ("hacked-fastboot", "stock-fastboot"):
+                    ctx.extra["fastboot"] = detect.find_tool("fastboot") or "fastboot"
         run_steps(ctx, steps)
         if not dry_run:
             record_outcome(ctx, "done")

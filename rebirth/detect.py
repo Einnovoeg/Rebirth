@@ -37,6 +37,8 @@ KNOWN_IDS: Dict[Tuple[str, str], Tuple[str, str]] = {
     ("0bb4", "0c01"): ("fastboot", "Amazon / MediaTek fastboot"),
     ("18d1", "4ee2"): ("fastboot", "Android fastboot"),
     ("18d1", "d001"): ("fastboot", "Android fastboot"),
+    ("1949", "05e0"): ("fastboot", "Amazon unlocked fastboot (kaeru)"),
+    ("1949", "0580"): ("fastboot", "Amazon unlocked fastboot (kaeru)"),
     ("1949", "0007"): ("adb", "Amazon ADB interface"),
     ("1949", "0006"): ("mtp", "Amazon MTP storage (Kindle / Fire tablet)"),
     ("1949", "0004"): ("mtp", "Amazon MTP storage (Kindle / Fire tablet)"),
@@ -132,6 +134,10 @@ class Detected:
     # which step the device is already past.
     mode: str = ""
     recovery_name: str = ""
+    # Fastboot subtype from the bootloader itself: "hacked" when the amonet
+    # kaeru bootloader answers, "stock" when the bootloader has no kaeru.
+    # Empty when no fastboot probe ran or the mode is not fastboot.
+    fastboot_kind: str = ""
     # True when adb reached the device over a network (TCP/IP or mDNS).
     # The connected-device UI lists only devices attached by USB.
     wireless: bool = False
@@ -159,7 +165,11 @@ def mode_label(kind: str, state: str = "", item: Optional[Detected] = None) -> s
     """A short name for the boot mode the device is in right now."""
     if kind == "adb":
         if state == "recovery":
-            return "TWRP recovery (adb)" if getattr(item, "recovery_name", "") == "twrp" else "Recovery (adb)"
+            return (
+                "TWRP recovery (adb)"
+                if getattr(item, "recovery_name", "") == "twrp"
+                else "Stock recovery (adb)"
+            )
         if state == "sideload":
             return "ADB sideload (recovery)"
         if state == "unauthorized":
@@ -169,8 +179,10 @@ def mode_label(kind: str, state: str = "", item: Optional[Detected] = None) -> s
         if state == "device":
             return "Fire OS / Android (normal boot)"
         return "ADB (%s)" % (state or "unknown")
+    if kind == "fastboot" and getattr(item, "fastboot_kind", "") == "hacked":
+        return "Hacked fastboot (kaeru)"
     return {
-        "fastboot": "Fastboot / bootloader",
+        "fastboot": "Stock fastboot / bootloader",
         "bootrom": "MediaTek BootROM (download mode)",
         "preloader": "MediaTek preloader",
         "mtp": "MTP storage (Kindle / Fire tablet)",
@@ -405,6 +417,53 @@ def fastboot_product(serial: str) -> str:
         return ""
     code, out, err = run([fastboot, "-s", serial, "getvar", "product"], timeout=10)
     return getvar_value((out or "") + "\n" + (err or ""), "product")
+
+
+# Bootloader interfaces that only exist after the amonet/kaeru unlock. Seeing
+# one of these proves the device is in hacked fastboot even if the getvar probe
+# is slow or the bootloader does not answer it.
+HACKED_FASTBOOT_IDS = {"1949:05E0", "1949:0580"}
+
+
+def fastboot_kaeru(serial: str) -> str:
+    """Kaeru build string when this fastboot device runs the unlocked bootloader.
+
+    Stock bootloaders answer the kaeru-version getvar with an empty line or an
+    error. A non-empty value proves amonet's patched LK is running, which means
+    the unlock already happened. The read is short and read-only.
+    """
+    fastboot = find_tool("fastboot")
+    if not fastboot or not serial:
+        return ""
+    code, out, err = run(
+        [fastboot, "-s", serial, "getvar", "kaeru-version"], timeout=6
+    )
+    return getvar_value((out or "") + "\n" + (err or ""), "kaeru-version")
+
+
+def fastboot_kind_for(item: "Detected", kaeru: str = "") -> str:
+    """Classify one fastboot entry as hacked (kaeru) or stock.
+
+    A kaeru version or an unlocked-only USB interface is hacked fastboot.
+    A real fastboot answer without kaeru is stock fastboot, unless the model has
+    no stock fastboot at all (Fire tablets and Fire TV after the unlock), where
+    any fastboot entry is the hacked bootloader.
+    """
+    if kaeru or (item.vid_pid or "").upper() in HACKED_FASTBOOT_IDS:
+        return "hacked"
+    if item.device is None and item.source != "fastboot":
+        return ""
+    codename = item.device.codename if item.device is not None else ""
+    if codename in (
+        "trona", "onyx", "raspite", "quartz", "maverick", "sunstone",
+        "tungsten", "kara", "karat", "sheldon", "mantis", "tank", "ford",
+        "austin", "mustang", "ariel", "aston", "memphis", "thebes", "giza",
+        "douglas", "suez", "karnak", "athena", "cupcake", "brownie",
+        "cannoli", "laser", "bueller", "sloane", "needle", "stark", "raven",
+        "gazelle", "thor", "apollo",
+    ):
+        return "hacked"
+    return "stock"
 
 
 # --------------------------------------------------------------------------- USB
@@ -649,16 +708,25 @@ def detect() -> List[Detected]:
     # fastboot's timeout. Those entries can still name the model in their USB
     # product string, so match that against the catalogue.
     for item in unique:
-        if item.kind == "fastboot" and not item.device:
-            product = ""
+        if item.kind == "fastboot":
+            kaeru = ""
+            if not item.device:
+                product = ""
+                if item.serial and item.serial in fastboot_serials:
+                    product = fastboot_product(item.serial)
+                item.product = product or item.product
+                item.device = device_for_product(product)
+                if item.device is None and item.name:
+                    item.device = device_for_usb_name(item.name)
+                if item.device:
+                    item.codename = item.device.codename
+            # Only ask the bootloader itself for the kaeru marker when the
+            # fastboot tool listed this serial. A USB-only entry (for example a
+            # Dot running postmarketOS U-Boot) must not block the scan.
             if item.serial and item.serial in fastboot_serials:
-                product = fastboot_product(item.serial)
-            item.product = product or item.product
-            item.device = device_for_product(product)
-            if item.device is None and item.name:
-                item.device = device_for_usb_name(item.name)
-            if item.device:
-                item.codename = item.device.codename
+                kaeru = fastboot_kaeru(item.serial)
+            item.fastboot_kind = fastboot_kind_for(item, kaeru)
+            item.mode = mode_label(item.kind, item.state, item)
         elif item.kind in ("bootrom", "preloader") and not item.device and item.name:
             item.device = device_for_usb_name(item.name)
             if item.device:

@@ -95,6 +95,31 @@ The stock fastboot is reached with the three-key gesture. That is not a
 convenience: Fire OS on this model has no adb, so the bootloader is the first
 execution context a user can reach.
 
+### Starting from the mode the device is in
+
+`rebirth/entry.py` chooses the first step of any plan from the live USB mode.
+It reads TWRP recovery, ADB sideload, stock recovery, stock fastboot and
+amonet's hacked fastboot (the `kaeru-version` getvar or an unlocked-only USB
+interface), then skips only the steps that mode proves are already done:
+
+* TWRP or sideload means the unlock is installed. The plan lands on its first
+  recovery step (for example `pmos-prereq` on a Dot, `flash-recovery` on a
+  tablet, or `twrp-verify` on a Show). On the Dot's postmarketOS target the
+  skip still requires the amonet v2 TWRP probe; an unproven chain stops at the
+  unlock gate.
+* Hacked fastboot also means the unlock is installed. A LineageOS target on a
+  tablet lands on `flash-recovery`, an unlock target on `twrp`, and a Show
+  `rooted-stock` target on `bootroot` or `fastboot-flags`.
+* Stock fastboot does not prove an unlock. A Show skips only the button and
+  mode steps, then keeps the build check, drivers, amonet package and
+  `fastbrick`.
+* A normal Fire OS boot, stock recovery, BootROM or preloader changes nothing.
+
+Both the desktop app and the CLI apply the same rule before the first step and
+print the detected mode and the landing step. `--restart` in the CLI keeps the
+old start at step 1, and the app's step list still lets you jump or skip by
+hand.
+
 After the unlock the keys change (Volume Up = TWRP, Volume Down = fastboot), and
 amonet v2 adds a fourth mode: **MUTE + VOL- at power-on exposes an insecure
 preloader USBDL port**, which is the recovery door if a later flash goes wrong.

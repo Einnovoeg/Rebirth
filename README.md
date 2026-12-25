@@ -42,6 +42,14 @@ the exact command, what success looks like, and what the risk is. If a run stops
 `rebirth recover` reads USB, adb, fastboot and the last saved journal step and
 prints the next action without changing the device.
 
+Rebirth also starts from the mode the device is already in. When an Amazon
+device answers in TWRP, ADB sideload, stock recovery, stock fastboot or amonet's
+hacked fastboot, the app and the CLI label that mode and mark the steps the mode
+proves are already done. A Dot in TWRP goes straight to the postmarketOS or
+Magisk step you pick, and a Show in stock fastboot skips only the button
+gestures. A normal Fire OS boot still starts at step 1. The mode rules cover
+every catalogue device and every target, not only the Echo Dot 2.
+
 It is a front end for other people's exploits. It contains no exploit code of its
 own and repackages nothing. The exploits, jailbreaks and recovery tools are the
 work of their own authors; this app only puts them in one place and runs them.

@@ -681,12 +681,42 @@ def gate_fire(ctx: Context) -> Optional[str]:
             "then run this step again.",
         )
     if not _serial(ctx):
+        # A device in fastboot cannot answer adb. Say so instead of telling the
+        # person to turn on USB debugging on a screen that is a bootloader.
+        try:
+            in_fastboot = bool(detect.fastboot_serials(ctx.device.codename))
+        except Exception:  # noqa: BLE001 - the normal message still works
+            in_fastboot = False
+        if in_fastboot:
+            raise Stop(
+                "%s is in fastboot, not Fire OS." % ctx.device.name,
+                "This plan needs Fire OS booted with ADB debugging on. Reboot "
+                "the device to Fire OS, or choose an unlock or LineageOS target "
+                "that starts from fastboot.",
+            )
         raise Stop(
             "No Fire device answers adb.",
             "On the device: Settings > Device Options > Developer Options > USB "
             "debugging (on a Fire TV it is Settings > My Fire TV > Developer "
             "Options > ADB debugging). Accept the computer's RSA prompt, then run "
             "this step again.",
+        )
+    state = ""
+    try:
+        adb = detect.find_tool("adb") or "adb"
+        code, out, _err = detect.run(
+            [adb, "-s", _serial(ctx), "get-state"], timeout=8
+        )
+        if code == 0:
+            state = (out or "").strip()
+    except Exception:  # noqa: BLE001 - keep the normal path if adb stalls
+        state = ""
+    if state == "recovery":
+        raise Stop(
+            "%s is in recovery, not Fire OS." % ctx.device.name,
+            "This plan needs Fire OS booted with ADB debugging on. In TWRP "
+            "choose Reboot > System, or choose an unlock or LineageOS target "
+            "that starts from recovery.",
         )
     props = _props(ctx)
     if "amazon" not in props.get("ro.product.manufacturer", "").lower():

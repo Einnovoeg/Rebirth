@@ -460,7 +460,11 @@ def guide(device: Device) -> List[Tuple[str, str, str]]:
 
 
 def match_mode(
-    device: Device, kind: str, state: str = "", recovery_name: str = ""
+    device: Device,
+    kind: str,
+    state: str = "",
+    recovery_name: str = "",
+    fastboot_kind: str = "",
 ) -> Optional[BootMode]:
     """Return the BootMode row for a live detection result, or None."""
     wanted: Tuple[str, ...] = ()
@@ -476,7 +480,12 @@ def match_mode(
         elif state == "sideload":
             wanted = ("twrp", "recovery")
     elif kind == "fastboot":
-        wanted = ("fastboot", "hacked-fastboot")
+        if fastboot_kind == "hacked":
+            wanted = ("hacked-fastboot", "fastboot")
+        elif fastboot_kind == "stock":
+            wanted = ("fastboot", "hacked-fastboot")
+        else:
+            wanted = ("fastboot", "hacked-fastboot")
     elif kind == "bootrom":
         wanted = ("bootrom", "usbdl", "preloader")
     elif kind == "preloader":

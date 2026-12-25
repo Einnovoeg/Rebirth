@@ -31,6 +31,7 @@ from . import (
     diagnostics,
     downloads,
     drivers,
+    entry,
     finddot,
     modes,
     preflight,
@@ -1418,6 +1419,7 @@ class RebirthApp:
                     item.get("kind", ""),
                     item.get("state", ""),
                     item.get("recovery_name", ""),
+                    item.get("fastboot_kind", ""),
                 )
                 if matched is not None and matched.screen:
                     full += "  -  Looks: " + matched.screen
@@ -4822,8 +4824,8 @@ class RebirthApp:
         except OSError:
             pass
         try:
-            jump_note = self._fastboot_jump(self.session)
             rewind_note = rewind_stale_fastbrick(self.session)
+            jump_note = self._fastboot_jump(self.session)
         except Stop as error:
             messagebox.showerror("Rebirth", error.message, parent=self.root)
             return
@@ -4839,7 +4841,7 @@ class RebirthApp:
             self._log_line(jump_note, "ok")
             if self.status_label is not None:
                 self.status_label.configure(
-                    text="Device is in fastboot: earlier steps skipped.", fg=OK
+                    text="Device mode detected: earlier steps skipped.", fg=OK
                 )
         # One click starts the whole plan. Safe steps, downloads and console
         # scripts run by themselves; the run stops only at a real device
@@ -5522,141 +5524,29 @@ class RebirthApp:
         """
         if self.device is None:
             return ""
-        codename = self.device.codename
-        if codename == "biscuit":
-            # postmarketOS installs from TWRP. A Dot already in amonet v2's
-            # TWRP has passed the unlock step, so do not send it back to Fire
-            # OS first. The same properties firebreak reads prove amonet v2;
-            # amonet v1's TWRP is refused by the unlock gate instead.
-            if (
-                session.option.id != "postmarketos"
-                or not session.ctx.journal.identified
-            ):
-                return ""
-            from .methods import biscuit
-
-            try:
-                ready = biscuit.twrp_amonet_v2(session.ctx)
-            except Exception:  # noqa: BLE001 - keep the run usable if adb stalls
-                ready = False
-            if not ready:
-                return ""
-            ids = [step.id for step in session.steps]
-            if "pmos-unlock" not in ids:
-                return ""
-            target = (
-                ids.index("pmos-prereq")
-                if "pmos-prereq" in ids
-                else ids.index("pmos-unlock") + 1
-            )
-            for step in session.steps[:target]:
-                if not session.is_done(step):
-                    session.mark_done(step)
-            return (
-                "Device is in TWRP on amonet v2, so the unlock already "
-                "happened. Rebirth marked the earlier steps complete and "
-                "continues at the TWRP check."
-            )
-        from .methods import fire_unlock
-
-        fire_unlock_device = codename in fire_unlock.PROFILES
-        if codename != "trona" and not fire_unlock_device:
-            return ""
-        if not session.ctx.journal.identified:
-            # Without the serial there is no trusted journal to update. The
-            # Skip step button still lets the person move past a blocked step.
-            return ""
+        # Start from the live mode for every device and every target: TWRP,
+        # sideload, stock fastboot and hacked fastboot all mark the steps the
+        # mode proves are already done. A normal Fire OS boot changes nothing.
         try:
-            in_fastboot = bool(detect.fastboot_serials(codename))
+            result = entry.landing(
+                self.device,
+                session.option,
+                session.steps,
+                serial=session.ctx.serial,
+                ctx=session.ctx,
+            )
         except Exception:  # noqa: BLE001 - a USB probe must not stop the run
-            in_fastboot = False
-        option_id = session.option.id
-        ids = [step.id for step in session.steps]
-        if fire_unlock_device and not in_fastboot:
-            # A TWRP recovery means the unlock already ran too. Mark the adb
-            # and exploit steps done and land on the TWRP step, which passes
-            # its gate immediately and moves to the backup.
-            try:
-                in_twrp = any(
-                    item.kind == "adb" and item.mode == "TWRP recovery (adb)"
-                    for item in detect.adb_devices()
-                )
-            except Exception:  # noqa: BLE001
-                in_twrp = False
-            if in_twrp and "twrp" in ids:
-                target = ids.index("twrp")
-                for step in session.steps[:target]:
-                    if not session.is_done(step):
-                        session.mark_done(step)
-                return (
-                    "Device is in TWRP, so the unlock already happened. Rebirth "
-                    "marked the earlier steps complete and continues at the "
-                    "TWRP check."
-                )
-        if not in_fastboot:
+            result = None
+        if result is None:
             return ""
-        if option_id == "lineageos" and "flash-recovery" in ids:
-            # Seeing fastboot means adb-only steps (unlock and downloads) are
-            # already behind this run. Start at flashing LineageOS recovery.
-            target = ids.index("flash-recovery")
-            for step in session.steps[:target]:
-                if not session.is_done(step):
-                    session.mark_done(step)
-            target_step = session.steps[target]
-            if session.is_done(target_step):
-                # The tablet is in fastboot, so a recovery flashed earlier is
-                # not running now. Make the flash step runnable again.
-                session.mark_pending(target_step)
+        for step in session.steps:
+            if step.id in result.skip_ids and not session.is_done(step):
+                session.mark_done(step)
+            if step.id in result.reset_ids and session.is_done(step):
+                session.mark_pending(step)
+        if result.mode in ("hacked-fastboot", "stock-fastboot"):
             session.ctx.extra["fastboot"] = detect.find_tool("fastboot") or "fastboot"
-            return (
-                "Device is in fastboot. Steps that need adb (unlock and files) "
-                "were already done, so Rebirth marked them complete and "
-                "starts at step %d: %s." % (target + 1, target_step.title)
-            )
-        if fire_unlock_device:
-            # These plans unlock from normal Fire OS. Seeing fastboot means the
-            # unlock already ran, so mark the adb-only steps done and stop at
-            # the TWRP check instead of failing through each gate again.
-            if "unlock" in ids:
-                target = ids.index("unlock")
-                for step in session.steps[: target + 1]:
-                    if not session.is_done(step):
-                        session.mark_done(step)
-                next_step = session.steps[target + 1] if target + 1 < len(session.steps) else None
-                return (
-                    "Device is in fastboot, so the unlock already happened. "
-                    "Rebirth marked the earlier steps complete%s."
-                    % (
-                        " and starts at: " + next_step.title
-                        if next_step is not None
-                        else ""
-                    )
-                )
-            return ""
-        if option_id == "root" and "root-magisk" in ids:
-            target = ids.index("root-magisk")
-            for step in session.steps[:target]:
-                if not session.is_done(step):
-                    session.mark_done(step)
-            target_step = session.steps[target]
-            if session.is_done(target_step):
-                session.mark_pending(target_step)
-            session.ctx.extra["fastboot"] = detect.find_tool("fastboot") or "fastboot"
-            return (
-                "Device is in fastboot. Rebirth marked the file step complete "
-                "and starts at step %d: %s." % (target + 1, target_step.title)
-            )
-        if option_id == "unlock" and "unlock" in ids:
-            target = ids.index("unlock")
-            for step in session.steps[: target + 1]:
-                if not session.is_done(step):
-                    session.mark_done(step)
-            return (
-                "Device is in fastboot, so the unlock already happened. The "
-                "earlier steps were marked complete. Reboot to TWRP to finish "
-                "the last check."
-            )
-        return ""
+        return result.note
 
     def _step_needs_run(self, step) -> bool:
         return step_needs_run(step)
@@ -7163,6 +7053,7 @@ class RebirthApp:
                     "name": device.name if device is not None else (item.name or item.label()),
                     "kind": item.kind,
                     "mode": item.mode or item.kind,
+                    "fastboot_kind": getattr(item, "fastboot_kind", ""),
                     "serial": item.serial,
                     "model": item.model,
                     "build": item.build,

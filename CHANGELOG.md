@@ -77,6 +77,28 @@ macOS.
 
 ### Added and improved
 
+- **Start any plan from the mode the device is already in.** Rebirth reads the
+  live USB mode before the first step of every target on every Amazon device,
+  not only the Echo Dot 2. TWRP recovery, ADB sideload, stock recovery, stock
+  fastboot and amonet's hacked fastboot each get their own detection label.
+  Fastboot is split with the bootloader's `kaeru-version` getvar and the
+  unlocked-only `1949:05e0` / `1949:0580` interfaces. A device in TWRP,
+  sideload or hacked fastboot has the pre-unlock steps and the unlock step
+  marked done, then lands on the first usable step for the chosen target: a
+  Dot in TWRP starts postmarketOS at its TWRP check, Magisk at the flash, and
+  the Fire OS targets at their root check; an onyx or trona tablet in hacked
+  fastboot starts LineageOS at `flash-recovery`; a Show in hacked fastboot
+  starts `rooted-stock` at the boot image or flags step; a Show in stock
+  fastboot skips only the button gestures and keeps the build and package
+  checks before `fastbrick`. BootROM, preloader, stock recovery and normal
+  Fire OS boot still start at step 1. The desktop app and the CLI apply the
+  same rule and print the detected mode and landing step; the CLI `--restart`
+  keeps the old start at step 1.
+- **Clear stop when a Fire OS plan is run from the wrong mode.** A Fire OS
+  debloat or Google Play plan now says the device is in fastboot or recovery
+  and points to an unlock or LineageOS target, instead of asking for USB
+  debugging on a bootloader or TWRP screen. The stock recovery label is now
+  **Stock recovery (adb)**, not just **Recovery (adb)**.
 - **Post-install network check for postmarketOS.** Both postmarketOS plans now
   end with a **Find the Dot on Wi-Fi and open its page** step after the reboot
   and phone setup. It waits up to three minutes for the Dot to answer on port

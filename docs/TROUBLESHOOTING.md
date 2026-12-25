@@ -105,6 +105,19 @@ Journals are keyed by the physical USB serial, so identical devices keep
 separate progress. In the CLI, when several matching devices are connected,
 `unlock` lists them and stops; pass `--serial <serial>` to choose one.
 
+### A device already in TWRP, sideload or fastboot
+
+Rebirth detects the live mode before the first step. The device list and the
+mode bar show **TWRP recovery**, **ADB sideload**, **Stock recovery**,
+**Stock fastboot** or **Hacked fastboot (kaeru)**. In TWRP, sideload or hacked
+fastboot the app and CLI mark the pre-unlock steps and the unlock step done, and
+start at the first usable step for the target you chose: for a Dot, postmarketOS
+starts at its TWRP check, Magisk at the flash, and the Fire OS targets at their
+root check. A plan that still needs Fire OS or TWRP stops with a message that
+names the current mode instead of asking for USB debugging on a bootloader screen.
+A Show in stock fastboot skips only the button gestures and keeps the build and
+package checks before `fastbrick`.
+
 ### No serial, or progress kept for this run only
 
 Serial numbers come from adb or fastboot. A device that has not reached either
